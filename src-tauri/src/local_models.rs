@@ -59,16 +59,28 @@ mod macos {
     struct ModelSpec {
         id: &'static str,
         archive: FileSpec,
-        model: FileSpec,
-        tokens: FileSpec,
+        /// Files taken from the archive; `name` is the path below the archive's top directory.
+        files: Vec<FileSpec>,
         vad: FileSpec,
     }
     fn pinned_spec() -> ModelSpec {
+        let file = |name, size, sha256| FileSpec {
+            name,
+            url: "",
+            size,
+            sha256,
+        };
         ModelSpec {
             id: MODEL_DIR_NAME,
-            archive: FileSpec { name: "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2", url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2", size: 163002883, sha256: "7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e" },
-            model: FileSpec { name: "model.int8.onnx", url: "", size: 239233841, sha256: "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51" },
-            tokens: FileSpec { name: "tokens.txt", url: "", size: 315894, sha256: "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc" },
+            archive: FileSpec { name: "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2", url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2", size: 878702423, sha256: "393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96" },
+            files: vec![
+                file("conv_frontend.onnx", 44148281, "d22dc4423e0940e49884e903d2ea2f7e5567c14fc1aed97e4e26d6b8f208ef9e"),
+                file("encoder.int8.onnx", 182491662, "60748d3e6744a57c9c91e1b17424a6c2990567e8adceb0783940c03ed98fa9d9"),
+                file("decoder.int8.onnx", 755914231, "4f6885be5959ae26af3089d38ee7972c5fafbeeb1cf8d5e76eab6d8b61ca5771"),
+                file("tokenizer/merges.txt", 1671853, "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"),
+                file("tokenizer/tokenizer_config.json", 12487, "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c"),
+                file("tokenizer/vocab.json", 2776833, "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"),
+            ],
             vad: FileSpec { name: "silero_vad.onnx", url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx", size: 643854, sha256: "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6" },
         }
     }
@@ -133,7 +145,7 @@ mod macos {
         let manifest = std::fs::read(dir.join("manifest.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Manifest>(&bytes).ok());
-        let files = [&inner.spec.model, &inner.spec.tokens, &inner.spec.vad];
+        let files = installed_files(&inner.spec);
         if manifest.is_some_and(|m| {
             m.model_id == inner.spec.id
                 && m.files.len() == files.len()
@@ -156,6 +168,9 @@ mod macos {
         } else {
             LocalModelState::NotDownloaded
         }
+    }
+    fn installed_files(spec: &ModelSpec) -> Vec<&FileSpec> {
+        spec.files.iter().chain([&spec.vad]).collect()
     }
     fn clean_stale(root: &Path) -> Result<(), String> {
         let entries = match std::fs::read_dir(root) {
@@ -222,6 +237,9 @@ mod macos {
             });
             *inner.state.lock().unwrap() = disk_state(&inner);
             Self(inner)
+        }
+        pub fn model_dir(&self) -> PathBuf {
+            self.0.root.join(self.0.spec.id)
         }
         pub fn status(&self) -> LocalModelState {
             let state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -423,8 +441,8 @@ mod macos {
     fn extract(inner: &Inner, archive: &Path, dir: &Path) -> Result<(), String> {
         let file = std::fs::File::open(archive).map_err(io_error)?;
         let mut archive = tar::Archive::new(BzDecoder::new(file));
-        let specs = [&inner.spec.model, &inner.spec.tokens];
-        let mut found = [false; 2];
+        let specs = &inner.spec.files;
+        let mut found = vec![false; specs.len()];
         for entry in archive
             .entries()
             .map_err(|_| "Invalid local model archive")?
@@ -441,17 +459,25 @@ mod macos {
             {
                 continue;
             }
-            let Some(i) = specs
-                .iter()
-                .position(|s| path.file_name().is_some_and(|n| n == s.name))
-            else {
+            // Drop the archive's top directory; what is left must match a pinned file exactly.
+            let relative = path
+                .components()
+                .skip(1)
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            let Some(i) = specs.iter().position(|s| s.name == relative) else {
                 continue;
             };
             if found[i] {
                 return Err("Duplicate file in local model archive".into());
             }
             found[i] = true;
-            let mut output = std::fs::File::create(dir.join(specs[i].name)).map_err(io_error)?;
+            let target = dir.join(specs[i].name);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(io_error)?;
+            }
+            let mut output = std::fs::File::create(target).map_err(io_error)?;
             let mut hash = Sha256::new();
             let mut count = 0u64;
             let mut buf = [0u8; 65536];
@@ -547,8 +573,8 @@ mod macos {
                 total,
             },
         );
-        let files = [&inner.spec.model, &inner.spec.tokens, &inner.spec.vad]
-            .iter()
+        let files = installed_files(&inner.spec)
+            .into_iter()
             .map(|f| ManifestFile {
                 name: f.name.into(),
                 size: f.size,
@@ -582,19 +608,28 @@ mod macos {
         fn digest(bytes: &[u8]) -> &'static str {
             Box::leak(format!("{:x}", Sha256::digest(bytes)).into_boxed_str())
         }
+        const FILES: [(&str, &[u8]); 6] = [
+            ("conv_frontend.onnx", b"conv"),
+            ("encoder.int8.onnx", b"encoder"),
+            ("decoder.int8.onnx", b"decoder"),
+            ("tokenizer/merges.txt", b"merges"),
+            ("tokenizer/tokenizer_config.json", b"config"),
+            ("tokenizer/vocab.json", b"vocab"),
+        ];
         fn archive() -> Vec<u8> {
             let encoder = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::best());
             let mut tar = tar::Builder::new(encoder);
-            for (name, bytes) in [
-                ("top/model.int8.onnx", &b"model"[..]),
-                ("top/tokens.txt", &b"tokens"[..]),
-                ("top/junk", &b"junk"[..]),
-            ] {
+            let named: Vec<(String, &[u8])> = FILES
+                .iter()
+                .map(|(name, bytes)| (format!("top/{name}"), *bytes))
+                .chain([("top/junk".to_string(), &b"junk"[..])])
+                .collect();
+            for (name, bytes) in named {
                 let mut header = tar::Header::new_gnu();
                 header.set_size(bytes.len() as u64);
                 header.set_mode(0o644);
                 header.set_cksum();
-                tar.append_data(&mut header, name, bytes).unwrap();
+                tar.append_data(&mut header, &name, bytes).unwrap();
             }
             tar.into_inner().unwrap().finish().unwrap()
         }
@@ -659,18 +694,15 @@ mod macos {
                     size: archive.len() as u64,
                     sha256: digest(archive),
                 },
-                model: FileSpec {
-                    name: "model.int8.onnx",
-                    url: "",
-                    size: 5,
-                    sha256: digest(b"model"),
-                },
-                tokens: FileSpec {
-                    name: "tokens.txt",
-                    url: "",
-                    size: 6,
-                    sha256: digest(b"tokens"),
-                },
+                files: FILES
+                    .iter()
+                    .map(|(name, bytes)| FileSpec {
+                        name,
+                        url: "",
+                        size: bytes.len() as u64,
+                        sha256: digest(bytes),
+                    })
+                    .collect(),
                 vad: FileSpec {
                     name: "vad",
                     url: url("vad"),
@@ -733,17 +765,16 @@ mod macos {
                 .unwrap();
             assert_eq!(finish(&manager).await, LocalModelState::Ready);
             let dir = root.join(MODEL_DIR_NAME);
-            assert_eq!(
-                std::fs::read(dir.join("model.int8.onnx")).unwrap(),
-                b"model"
-            );
-            assert_eq!(std::fs::read(dir.join("tokens.txt")).unwrap(), b"tokens");
+            for (name, bytes) in FILES {
+                assert_eq!(std::fs::read(dir.join(name)).unwrap(), bytes);
+            }
             assert_eq!(std::fs::read(dir.join("silero_vad.onnx")).unwrap(), b"vad");
+            assert!(!dir.join("top").exists());
             assert!(!dir.join("archive").exists());
             let manifest: Manifest =
                 serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
             assert_eq!(manifest.model_id, MODEL_DIR_NAME);
-            assert_eq!(manifest.files.len(), 3);
+            assert_eq!(manifest.files.len(), 7);
             assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
             let values: Vec<_> = events
                 .lock()
@@ -764,9 +795,9 @@ mod macos {
                 Arc::new(|| ()),
             );
             assert_eq!(restarted.status(), LocalModelState::Ready);
-            std::fs::write(dir.join("tokens.txt"), b"bad").unwrap();
+            std::fs::write(dir.join("tokenizer/vocab.json"), b"bad").unwrap();
             assert_eq!(restarted.status(), LocalModelState::NotDownloaded);
-            std::fs::write(dir.join("tokens.txt"), b"tokens").unwrap();
+            std::fs::write(dir.join("tokenizer/vocab.json"), b"vocab").unwrap();
             std::fs::remove_file(dir.join("manifest.json")).unwrap();
             assert_eq!(restarted.status(), LocalModelState::NotDownloaded);
             assert_eq!(
@@ -940,8 +971,18 @@ mod macos {
             for (name, kind, contents) in [
                 ("../evil.txt", tar::EntryType::Regular, &b"evil"[..]),
                 ("/absolute.txt", tar::EntryType::Regular, &b"evil"[..]),
-                ("model.int8.onnx", tar::EntryType::Symlink, &b""[..]),
-                ("tokens.txt", tar::EntryType::Directory, &b""[..]),
+                ("top/conv_frontend.onnx", tar::EntryType::Symlink, &b""[..]),
+                (
+                    "top/tokenizer/vocab.json",
+                    tar::EntryType::Directory,
+                    &b""[..],
+                ),
+                ("conv_frontend.onnx", tar::EntryType::Regular, &b"conv"[..]),
+                (
+                    "top/tokenizer/../vocab.json",
+                    tar::EntryType::Regular,
+                    &b"vocab"[..],
+                ),
             ] {
                 let mut header = tar::Header::new_gnu();
                 header.as_mut_bytes()[..name.len()].copy_from_slice(name.as_bytes());
@@ -975,12 +1016,12 @@ mod macos {
             std::fs::create_dir(&dir).unwrap();
             let encoder = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::best());
             let mut tar = tar::Builder::new(encoder);
-            for name in ["first/model.int8.onnx", "second/model.int8.onnx"] {
+            for name in ["first/conv_frontend.onnx", "second/conv_frontend.onnx"] {
                 let mut header = tar::Header::new_gnu();
-                header.set_size(5);
+                header.set_size(4);
                 header.set_mode(0o644);
                 header.set_cksum();
-                tar.append_data(&mut header, name, &b"model"[..]).unwrap();
+                tar.append_data(&mut header, name, &b"conv"[..]).unwrap();
             }
             let archive_path = root.join("duplicate.tar.bz2");
             std::fs::write(&archive_path, tar.into_inner().unwrap().finish().unwrap()).unwrap();
@@ -1012,26 +1053,19 @@ mod macos {
             );
             let dir = root.join(MODEL_DIR_NAME);
             std::fs::create_dir_all(&dir).unwrap();
-            for (name, contents) in [
-                ("model.int8.onnx", &b"model"[..]),
-                ("tokens.txt", &b"tokens"[..]),
-                ("silero_vad.onnx", &b"vad"[..]),
-            ] {
+            std::fs::create_dir_all(dir.join("tokenizer")).unwrap();
+            for (name, contents) in FILES.into_iter().chain([("silero_vad.onnx", &b"vad"[..])]) {
                 std::fs::write(dir.join(name), contents).unwrap();
             }
             assert_eq!(manager.status(), LocalModelState::NotDownloaded);
-            let files = [
-                &manager.0.spec.model,
-                &manager.0.spec.tokens,
-                &manager.0.spec.vad,
-            ]
-            .iter()
-            .map(|f| ManifestFile {
-                name: f.name.into(),
-                size: f.size,
-                sha256: f.sha256.into(),
-            })
-            .collect();
+            let files = installed_files(&manager.0.spec)
+                .into_iter()
+                .map(|f| ManifestFile {
+                    name: f.name.into(),
+                    size: f.size,
+                    sha256: f.sha256.into(),
+                })
+                .collect();
             let manifest = Manifest {
                 model_id: MODEL_DIR_NAME.into(),
                 files,
@@ -1051,7 +1085,7 @@ mod macos {
                 Arc::new(|| ()),
             );
             assert_eq!(restarted.status(), LocalModelState::Ready);
-            std::fs::write(dir.join("tokens.txt"), b"short").unwrap();
+            std::fs::write(dir.join("decoder.int8.onnx"), b"short").unwrap();
             assert_eq!(restarted.status(), LocalModelState::NotDownloaded);
             std::fs::remove_dir_all(root).unwrap();
         }
@@ -1059,3 +1093,19 @@ mod macos {
 }
 #[cfg(target_os = "macos")]
 pub use macos::LocalModelManager;
+
+/// The directory the local provider loads its model from, for `provider` only.
+pub fn model_dir_for(app: &tauri::AppHandle, provider: &str) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    if provider == crate::stt::config::LOCAL_SENSEVOICE_PROVIDER {
+        use tauri::Manager;
+        return Some(
+            app.state::<LocalModelManager>()
+                .model_dir()
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    let _ = (app, provider);
+    None
+}

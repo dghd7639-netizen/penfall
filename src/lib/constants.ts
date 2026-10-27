@@ -95,6 +95,7 @@ export const CUE_SOUNDS: readonly { id: string; label: string; description: stri
 ]
 
 export const CUSTOM_WHISPER_PROVIDER = 'custom-whisper' as const
+export const LOCAL_SENSEVOICE_PROVIDER = 'local-sensevoice' as const
 export const APPLE_SPEECH_PROVIDER = 'apple-speech' as const
 
 export const CUSTOM_STT_DEFAULTS = {
@@ -127,6 +128,7 @@ export const STT_PROVIDERS: { value: string; labelKey: string }[] = [
   { value: 'groq-whisper', labelKey: 'providers.stt.groqWhisper' },
   { value: 'siliconflow', labelKey: 'providers.stt.siliconflow' },
   { value: APPLE_SPEECH_PROVIDER, labelKey: 'providers.stt.appleSpeech' },
+  { value: LOCAL_SENSEVOICE_PROVIDER, labelKey: 'providers.stt.localSensevoice' },
   { value: CUSTOM_WHISPER_PROVIDER, labelKey: 'providers.stt.customWhisper' },
   { value: 'cloud', labelKey: 'providers.stt.cloud' },
 ] as const
@@ -146,6 +148,7 @@ export const ONBOARDING_STT_PROVIDERS = STT_PROVIDERS.filter(
   (provider) =>
     provider.value !== CUSTOM_WHISPER_PROVIDER &&
     provider.value !== APPLE_SPEECH_PROVIDER &&
+    provider.value !== LOCAL_SENSEVOICE_PROVIDER &&
     provider.value !== 'cloud',
 )
 

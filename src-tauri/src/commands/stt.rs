@@ -1043,7 +1043,20 @@ pub async fn test_stt_connection(
     provider_region: Option<String>,
     token_store: tauri::State<'_, SessionTokenStore>,
     client: tauri::State<'_, reqwest::Client>,
+    #[cfg(target_os = "macos")] manager: tauri::State<'_, crate::local_models::LocalModelManager>,
 ) -> Result<bool, String> {
+    if provider == stt::config::LOCAL_SENSEVOICE_PROVIDER {
+        #[cfg(target_os = "macos")]
+        {
+            if manager.status() != crate::local_models::LocalModelState::Ready {
+                return Err("Local recognition model is not downloaded".into());
+            }
+            stt::local_sensevoice::test_model(&manager.model_dir()).await?;
+            return Ok(true);
+        }
+        #[cfg(not(target_os = "macos"))]
+        return Err("Local recognition is macOS-only".into());
+    }
     if provider.is_empty() {
         return Ok(false);
     }
@@ -1118,7 +1131,6 @@ pub async fn test_stt_connection(
                 .await
                 .is_ok(),
         ),
-        stt::config::LOCAL_SENSEVOICE_PROVIDER => Ok(false),
         stt::config::APPLE_SPEECH_PROVIDER => {
             let authorization = stt::apple_speech::request_apple_speech_authorization()
                 .map_err(|e| e.to_string())?;
@@ -1365,7 +1377,20 @@ pub async fn bench_stt_connection(
     provider_region: Option<String>,
     token_store: tauri::State<'_, SessionTokenStore>,
     client: tauri::State<'_, reqwest::Client>,
+    #[cfg(target_os = "macos")] manager: tauri::State<'_, crate::local_models::LocalModelManager>,
 ) -> Result<u32, String> {
+    if provider == stt::config::LOCAL_SENSEVOICE_PROVIDER {
+        #[cfg(target_os = "macos")]
+        {
+            if manager.status() != crate::local_models::LocalModelState::Ready {
+                return Err("Local recognition model is not downloaded".into());
+            }
+            let elapsed = stt::local_sensevoice::test_model(&manager.model_dir()).await?;
+            return Ok(elapsed);
+        }
+        #[cfg(not(target_os = "macos"))]
+        return Err("Local recognition is macOS-only".into());
+    }
     if provider.is_empty() {
         return Err("No provider specified".to_string());
     }
@@ -1463,11 +1488,6 @@ pub async fn bench_stt_connection(
             check_aliyun_qwen_audio_connection(&api_key, provider_region).await?;
             Ok(t0.elapsed().as_millis() as u32)
         }
-        stt::config::LOCAL_SENSEVOICE_PROVIDER => Err(if cfg!(target_os = "macos") {
-            "Local recognition model is not downloaded".to_string()
-        } else {
-            "Local recognition is macOS-only".to_string()
-        }),
         stt::config::APPLE_SPEECH_PROVIDER => {
             if stt::apple_speech::is_available_on_current_platform() {
                 Ok(0)

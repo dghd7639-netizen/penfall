@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { isMacPlatform, useAppStore } from '../../stores/appStore'
 import { getCredentialStatus, testLlmConnection, testSttConnection } from '../../lib/tauri'
 import { saveDashscopeSetup } from '../../lib/dashscope-setup'
+import { useLocalModel } from '../../hooks/useLocalModel'
+import { LocalModelCard } from './LocalModelCard'
 
 export function DashscopeSetup({ onSaved }: { onSaved?: () => void }) {
   const config = useAppStore((s) => s.config)
@@ -10,6 +12,9 @@ export function DashscopeSetup({ onSaved }: { onSaved?: () => void }) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const localModel = useLocalModel()
+  const isLocal = config.stt_provider === 'local-sensevoice'
+  const localReady = localModel.state?.state === 'ready'
   const update = useAppStore((s) => s.updateConfig)
   const setConfig = useAppStore((s) => s.setConfig)
   const setSavedConfig = useAppStore((s) => s.setSavedConfig)
@@ -40,14 +45,17 @@ export function DashscopeSetup({ onSaved }: { onSaved?: () => void }) {
       setSavedConfig(saved)
       if (test) {
         try {
-          const sttOk = await testSttConnection(
-            '',
-            saved.stt_provider,
-            undefined,
-            undefined,
-            undefined,
-            saved.stt_aliyun_qwen_region,
-          )
+          const sttOk =
+            saved.stt_provider === 'local-sensevoice'
+              ? await testSttConnection('', saved.stt_provider)
+              : await testSttConnection(
+                  '',
+                  saved.stt_provider,
+                  undefined,
+                  undefined,
+                  undefined,
+                  saved.stt_aliyun_qwen_region,
+                )
           if (!sttOk) throw new Error('stt')
           const llmOk =
             !saved.polish_enabled ||
@@ -86,37 +94,52 @@ export function DashscopeSetup({ onSaved }: { onSaved?: () => void }) {
           >
             <option value="aliyun-qwen3-asr">阿里云 Qwen3 实时识别</option>
             {isMacPlatform() && <option value="apple-speech">Apple Speech（系统备用）</option>}
+            {isMacPlatform() && (
+              <option value="local-sensevoice">本地识别（Qwen3-ASR，不联网）</option>
+            )}
           </select>
         </label>
-        <label className="block space-y-1">
-          <span>阿里云地域（与密钥一致）</span>
-          <select
-            className={inputStyle}
-            value={config.stt_aliyun_qwen_region}
-            onChange={(e) =>
-              update({
-                stt_aliyun_qwen_region: e.target.value as typeof config.stt_aliyun_qwen_region,
-              })
-            }
-          >
-            <option value="china-mainland">中国内地</option>
-            <option value="international">国际</option>
-          </select>
-        </label>
-        <label className="block space-y-1">
-          <span>DashScope API Key</span>
-          <input
-            className={inputStyle}
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            value={key}
-            onChange={(e) => setKey(e.target.value)}
-            placeholder={
-              hasKey ? '已保存；留空保留，输入新密钥可替换' : '在此粘贴密钥，不要发送到聊天中'
-            }
-          />
-        </label>
+        {isLocal && <LocalModelCard model={localModel} />}
+        {!isLocal && (
+          <label className="block space-y-1">
+            <span>阿里云地域（与密钥一致）</span>
+            <select
+              className={inputStyle}
+              value={config.stt_aliyun_qwen_region}
+              onChange={(e) =>
+                update({
+                  stt_aliyun_qwen_region: e.target.value as typeof config.stt_aliyun_qwen_region,
+                })
+              }
+            >
+              <option value="china-mainland">中国内地</option>
+              <option value="international">国际</option>
+            </select>
+          </label>
+        )}
+        {(!isLocal || config.polish_enabled) && (
+          <>
+            {isLocal && (
+              <p className="text-text-secondary">
+                润色会把转写文字发送到阿里云，需要 DashScope API Key
+              </p>
+            )}
+            <label className="block space-y-1">
+              <span>DashScope API Key</span>
+              <input
+                className={inputStyle}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+                placeholder={
+                  hasKey ? '已保存；留空保留，输入新密钥可替换' : '在此粘贴密钥，不要发送到聊天中'
+                }
+              />
+            </label>
+          </>
+        )}
         <label className="flex gap-2 items-center">
           <input
             type="checkbox"
@@ -154,6 +177,7 @@ export function DashscopeSetup({ onSaved }: { onSaved?: () => void }) {
           <button
             type="button"
             onClick={() => void save(false)}
+            disabled={isLocal && !localReady}
             className="px-4 py-2 rounded-full bg-accent text-on-accent disabled:opacity-50"
           >
             {busy ? '处理中…' : onSaved ? '保存并继续' : '保存服务配置'}
@@ -161,11 +185,29 @@ export function DashscopeSetup({ onSaved }: { onSaved?: () => void }) {
           <button
             type="button"
             onClick={() => void save(true)}
-            className="px-4 py-2 rounded-full border border-border"
+            disabled={isLocal && !localReady}
+            className="px-4 py-2 rounded-full border border-border disabled:opacity-50"
           >
             保存并测试连接（可能计费）
           </button>
+          {isLocal && (
+            <button
+              type="button"
+              disabled={localModel.busy}
+              onClick={async () => {
+                if (localModel.state?.state === 'downloading' && !(await localModel.cancel()))
+                  return
+                update({ stt_provider: 'aliyun-qwen3-asr' })
+                setError('')
+                setMessage('已改回阿里云；以后可以在设置里改用本地识别')
+              }}
+              className="px-4 py-2 rounded-full border border-border disabled:opacity-50"
+            >
+              以后再下载
+            </button>
+          )}
         </div>
+        {isLocal && !localReady && <p className="text-text-secondary">请先下载模型</p>}
       </fieldset>
       {error && (
         <p role="alert" className="text-error">
@@ -180,6 +222,7 @@ export function DashscopeSetup({ onSaved }: { onSaved?: () => void }) {
       <p className="text-text-tertiary text-[12px]">
         选择阿里云时，录音发送至阿里云；启用润色时，转写文字也会发送至阿里云。历史记录仅存本机，默认保留
         30 天。Apple Speech 是否离线取决于系统和语言资源；备用模式需要手动选择。
+        选择本地识别时，录音不会发送出去；启用润色时，转写文字仍会发送至阿里云。
       </p>
     </div>
   )

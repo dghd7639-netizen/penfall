@@ -1,4 +1,40 @@
 {
+  "localModel": {
+    "title": "로컬 인식 (Qwen3-ASR-0.6B, int8)",
+    "description": "오프라인으로 작동하며 음성은 컴퓨터 밖으로 전송되지 않습니다. 중국어와 영어는 잘 인식되며 다른 언어도 작동할 수 있습니다. 모델이 로드된 동안 약 1.6 GB의 메모리를 사용하고, 10분간 사용하지 않으면 메모리를 해제합니다. 이후 첫 받아쓰기에서는 모델을 로드하는 동안 약 2초를 기다려야 합니다.",
+    "size": "다운로드 약 880 MB, 디스크 사용량 약 970 MB. 다운로드 중 약 2 GB의 디스크 여유 공간이 필요합니다.",
+    "status": {
+      "loading": "불러오는 중",
+      "notDownloaded": "다운로드 안 됨",
+      "downloading": "다운로드 중",
+      "ready": "준비됨",
+      "failed": "실패",
+      "unsupported": "macOS만 지원"
+    },
+    "stages": {
+      "model": "모델 다운로드",
+      "verifying": "확인 중",
+      "vad": "음성 감지 다운로드",
+      "installing": "설치 중"
+    },
+    "downloaded": "{{downloaded}} / {{total}} MB 다운로드됨",
+    "download": "다운로드",
+    "retry": "다시 다운로드",
+    "cancel": "취소",
+    "delete": "삭제",
+    "confirmDelete": "삭제 확인 (880 MB 재다운로드 필요)",
+    "errors": {
+      "incomplete": "파일이 불완전하거나 변경되었습니다. 다시 다운로드하세요",
+      "space": "디스크 공간이 부족합니다",
+      "network": "네트워크 연결에 실패했습니다. 확인 후 다시 시도하세요",
+      "alreadyDownloading": "이미 다운로드 중입니다",
+      "invalidMirror": "미러 주소는 https://로 시작해야 합니다",
+      "failed": "다운로드 실패"
+    },
+    "advanced": "고급",
+    "mirror": "미러 주소 (선택, https://…)",
+    "testSuccess": "테스트 성공, 로딩 시간 {{ms}} ms"
+  },
   "app": {
     "name": "Penfall",
     "tagline": "AI 음성 입력"
@@ -897,6 +933,7 @@
   },
   "providers": {
     "stt": {
+      "localSensevoice": "로컬 인식 (Qwen3-ASR, 오프라인)",
       "deepgram": "Deepgram Nova-3",
       "assemblyai": "AssemblyAI",
       "aliyunQwen3Asr": "Aliyun Qwen3 Realtime ASR",

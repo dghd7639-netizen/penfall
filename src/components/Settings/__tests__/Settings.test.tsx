@@ -85,6 +85,7 @@ vi.mock('react-i18next', async (importOriginal) => {
 
 // ─── Mock Tauri plugins / lib/tauri ──────────────────────────────────────────
 vi.mock('../../../lib/tauri', () => ({
+  getLocalModelStatus: vi.fn().mockResolvedValue({ state: 'notDownloaded' }),
   getConfig: vi.fn().mockResolvedValue(null),
   getSttRecordingCapability: vi.fn().mockResolvedValue({
     capability: {

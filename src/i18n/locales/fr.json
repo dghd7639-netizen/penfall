@@ -1,4 +1,40 @@
 {
+  "localModel": {
+    "title": "Reconnaissance locale (Qwen3-ASR-0.6B, int8)",
+    "description": "Hors ligne : votre audio ne quitte jamais votre ordinateur. Le chinois et l’anglais fonctionnent bien ; d’autres langues peuvent aussi fonctionner. Le modèle chargé utilise environ 1,6 Go de mémoire, libérée après 10 minutes d’inactivité. La première dictée après cette inactivité nécessite environ 2 secondes d’attente pour charger le modèle.",
+    "size": "Téléchargement : environ 880 Mo ; espace disque utilisé : environ 970 Mo. Prévoyez environ 2 Go d’espace disque libre pendant le téléchargement.",
+    "status": {
+      "loading": "Chargement",
+      "notDownloaded": "Non téléchargé",
+      "downloading": "Téléchargement",
+      "ready": "Prêt",
+      "failed": "Échec",
+      "unsupported": "macOS uniquement"
+    },
+    "stages": {
+      "model": "Téléchargement du modèle",
+      "verifying": "Vérification",
+      "vad": "Téléchargement de la détection vocale",
+      "installing": "Installation"
+    },
+    "downloaded": "{{downloaded}} / {{total}} Mo téléchargés",
+    "download": "Télécharger",
+    "retry": "Retélécharger",
+    "cancel": "Annuler",
+    "delete": "Supprimer",
+    "confirmDelete": "Confirmer la suppression (880 Mo à retélécharger)",
+    "errors": {
+      "incomplete": "Fichier incomplet ou modifié. Téléchargez-le à nouveau.",
+      "space": "Espace disque insuffisant",
+      "network": "Échec réseau. Vérifiez la connexion et réessayez.",
+      "alreadyDownloading": "Téléchargement déjà en cours",
+      "invalidMirror": "L’adresse miroir doit commencer par https://",
+      "failed": "Échec du téléchargement"
+    },
+    "advanced": "Avancé",
+    "mirror": "Adresse miroir (facultative, https://…)",
+    "testSuccess": "Test réussi, chargement en {{ms}} ms"
+  },
   "app": {
     "name": "Penfall",
     "tagline": "Saisie vocale IA"
@@ -897,6 +933,7 @@
   },
   "providers": {
     "stt": {
+      "localSensevoice": "Reconnaissance locale (Qwen3-ASR, hors ligne)",
       "deepgram": "Deepgram Nova-3",
       "assemblyai": "AssemblyAI",
       "aliyunQwen3Asr": "Aliyun Qwen3 Realtime ASR",

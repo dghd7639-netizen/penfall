@@ -1370,7 +1370,10 @@ impl PipelineHandle {
                 chrono::Utc::now().timestamp(),
             ),
             provider_region: stt::provider_region_setting(&config_data),
-            model_dir: None,
+            model_dir: crate::local_models::model_dir_for(
+                &self.app_handle,
+                &config_data.stt_provider,
+            ),
             model: config_data
                 .stt_models
                 .get(&config_data.stt_provider)

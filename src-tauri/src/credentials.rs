@@ -303,6 +303,10 @@ pub fn resolve_stt_config_secret<V: CredentialSecretReader>(
     config: &AppConfig,
     vault: &V,
 ) -> Result<String> {
+    // Local recognition has no key, so there is nothing to look up in the system vault.
+    if config.stt_provider == crate::stt::config::LOCAL_SENSEVOICE_PROVIDER {
+        return Ok(String::new());
+    }
     let provider = stt_credential_provider(config);
     let legacy_secret = if provider == crate::stt::config::CUSTOM_WHISPER_PROVIDER {
         &config.stt_custom_api_key
@@ -325,6 +329,22 @@ mod tests {
     use super::*;
     use anyhow::anyhow;
     use std::sync::Mutex;
+
+    #[test]
+    fn local_recognition_never_reads_the_vault() {
+        struct UnreadableVault;
+        impl CredentialSecretReader for UnreadableVault {
+            fn get_secret(&self, _: &str, _: &str) -> Result<Option<String>> {
+                Err(anyhow!("the vault must not be read"))
+            }
+        }
+        let vault = UnreadableVault;
+        let config = AppConfig {
+            stt_provider: "local-sensevoice".into(),
+            ..Default::default()
+        };
+        assert_eq!(resolve_stt_config_secret(&config, &vault).unwrap(), "");
+    }
 
     #[test]
     fn dashscope_uses_one_vault_entry_for_transcription_and_polish() {

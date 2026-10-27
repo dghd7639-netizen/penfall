@@ -689,3 +689,25 @@ export function previewCueSound(preset: string): Promise<void> {
 export function captureMouseButton(): Promise<number> {
   return invoke('capture_mouse_button')
 }
+
+export type LocalModelState =
+  | { state: 'notDownloaded' }
+  | { state: 'downloading'; stage: string; downloaded: number; total: number }
+  | { state: 'ready' }
+  | { state: 'failed'; reason: string }
+
+export async function getLocalModelStatus(): Promise<LocalModelState> {
+  return invoke('get_local_model_status')
+}
+
+export async function startLocalModelDownload(): Promise<LocalModelState> {
+  return invoke('start_local_model_download')
+}
+
+export async function cancelLocalModelDownload(): Promise<LocalModelState> {
+  return invoke('cancel_local_model_download')
+}
+
+export async function deleteLocalModel(): Promise<LocalModelState> {
+  return invoke('delete_local_model')
+}

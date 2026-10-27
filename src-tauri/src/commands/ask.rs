@@ -658,6 +658,7 @@ fn build_ask_stt_config(
     config: &storage::AppConfig,
     api_key: String,
     operation_id: String,
+    model_dir: Option<String>,
 ) -> SttConfig {
     SttConfig {
         api_key,
@@ -679,7 +680,7 @@ fn build_ask_stt_config(
             chrono::Utc::now().timestamp(),
         ),
         provider_region: stt::provider_region_setting(config),
-        model_dir: None,
+        model_dir,
         model: config.stt_models.get(&config.stt_provider).cloned(),
     }
 }
@@ -1067,7 +1068,9 @@ pub(crate) async fn start_reserved_ask_dictation(
             stt::config::selected_whisper_config(&config)
         };
         let operation_id = synthetic_operation_id();
-        let stt_config = build_ask_stt_config(&config, stt_api_key, operation_id.clone());
+        let model_dir = crate::local_models::model_dir_for(&app, &config.stt_provider);
+        let stt_config =
+            build_ask_stt_config(&config, stt_api_key, operation_id.clone(), model_dir);
         let managed_cloud_session_token =
             (config.stt_provider == "cloud").then(|| stt_config.api_key.clone());
         if let Some(session_token) = managed_cloud_session_token.clone() {
@@ -1915,6 +1918,7 @@ mod tests {
             &config,
             "session-token".to_string(),
             "operation-1".to_string(),
+            None,
         );
 
         assert_eq!(stt_config.api_key, "session-token");
@@ -1933,8 +1937,24 @@ mod tests {
             .insert(config.stt_provider.clone(), "paraformer-realtime-v2".into());
         let saved = serde_json::to_string(&config).unwrap();
         let config: storage::AppConfig = serde_json::from_str(&saved).unwrap();
-        let stt = build_ask_stt_config(&config, "fake-key".into(), "operation".into());
+        let stt = build_ask_stt_config(&config, "fake-key".into(), "operation".into(), None);
         assert_eq!(stt.model.as_deref(), Some("paraformer-realtime-v2"));
+    }
+
+    #[test]
+    fn ask_dictation_passes_the_local_model_directory() {
+        let config = storage::AppConfig {
+            stt_provider: "local-sensevoice".into(),
+            ..Default::default()
+        };
+        let stt = build_ask_stt_config(
+            &config,
+            String::new(),
+            "operation".into(),
+            Some("/models/sensevoice".into()),
+        );
+        assert_eq!(stt.model_dir.as_deref(), Some("/models/sensevoice"));
+        assert!(stt.api_key.is_empty());
     }
 
     #[test]

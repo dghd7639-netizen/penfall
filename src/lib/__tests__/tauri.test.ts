@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
 import {
+  getLocalModelStatus,
+  startLocalModelDownload,
+  cancelLocalModelDownload,
+  deleteLocalModel,
   addCorrectionRule,
   clearCredential,
   commitDictionaryImport,
@@ -180,5 +184,20 @@ describe('dictionary correction commands', () => {
     })
     expect(invoke).toHaveBeenNthCalledWith(3, 'export_dictionary_json')
     expect(invoke).toHaveBeenNthCalledWith(4, 'export_dictionary_csv')
+  })
+})
+
+describe('local model commands', () => {
+  it('invokes each command and returns its state', async () => {
+    vi.mocked(invoke).mockResolvedValue({ state: 'ready' })
+    for (const [fn, command] of [
+      [getLocalModelStatus, 'get_local_model_status'],
+      [startLocalModelDownload, 'start_local_model_download'],
+      [cancelLocalModelDownload, 'cancel_local_model_download'],
+      [deleteLocalModel, 'delete_local_model'],
+    ] as const) {
+      await expect(fn()).resolves.toEqual({ state: 'ready' })
+      expect(invoke).toHaveBeenCalledWith(command)
+    }
   })
 })

@@ -1,4 +1,40 @@
 {
+  "localModel": {
+    "title": "Riconoscimento locale (Qwen3-ASR-0.6B, int8)",
+    "description": "Offline: l’audio non lascia mai il computer. Cinese e inglese funzionano bene; anche altre lingue potrebbero funzionare. Il modello caricato usa circa 1,6 GB di memoria, che viene liberata dopo 10 minuti di inattività. La prima dettatura dopo l’inattività richiede un’attesa di circa 2 secondi per caricare il modello.",
+    "size": "Download di circa 880 MB, spazio su disco occupato circa 970 MB. Durante il download servono circa 2 GB di spazio libero su disco.",
+    "status": {
+      "loading": "Caricamento",
+      "notDownloaded": "Non scaricato",
+      "downloading": "Download in corso",
+      "ready": "Pronto",
+      "failed": "Errore",
+      "unsupported": "Solo macOS"
+    },
+    "stages": {
+      "model": "Download modello",
+      "verifying": "Verifica",
+      "vad": "Download rilevamento vocale",
+      "installing": "Installazione"
+    },
+    "downloaded": "Scaricati {{downloaded}} / {{total}} MB",
+    "download": "Scarica",
+    "retry": "Scarica di nuovo",
+    "cancel": "Annulla",
+    "delete": "Elimina",
+    "confirmDelete": "Conferma eliminazione (serve riscaricare 880 MB)",
+    "errors": {
+      "incomplete": "Il file è incompleto o modificato. Scaricalo di nuovo.",
+      "space": "Spazio su disco insufficiente",
+      "network": "Errore di rete. Controlla la connessione e riprova.",
+      "alreadyDownloading": "Download già in corso",
+      "invalidMirror": "L’indirizzo alternativo deve iniziare con https://",
+      "failed": "Download non riuscito"
+    },
+    "advanced": "Avanzate",
+    "mirror": "Indirizzo alternativo (facoltativo, https://…)",
+    "testSuccess": "Test riuscito, caricamento in {{ms}} ms"
+  },
   "app": {
     "name": "Penfall",
     "tagline": "Input vocale AI"
@@ -897,6 +933,7 @@
   },
   "providers": {
     "stt": {
+      "localSensevoice": "Riconoscimento locale (Qwen3-ASR, offline)",
       "deepgram": "Deepgram Nova-3",
       "assemblyai": "AssemblyAI",
       "aliyunQwen3Asr": "Aliyun Qwen3 Realtime ASR",

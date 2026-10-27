@@ -103,6 +103,7 @@ const mockAppStore = {
     stt_provider: 'deepgram' as string,
     stt_api_key: '',
     stt_custom_api_key: '',
+    stt_local_model_mirror: '',
     stt_language: 'en',
     stt_custom_preset: 'speaches',
     stt_custom_base_url: 'http://localhost:8000/v1',
@@ -116,6 +117,8 @@ const mockAppStore = {
     max_recording_seconds: 600,
   },
   updateConfig: vi.fn(),
+  savedConfig: null as null | Record<string, unknown>,
+  setSavedConfig: vi.fn(),
   sttTestStatus: 'idle' as 'idle' | 'testing' | 'success' | 'error',
   setSttTestStatus: vi.fn(),
   sttLatencyMs: null as number | null,
@@ -138,12 +141,15 @@ const mockAuthStore = {
 }
 
 vi.mock('../../../stores/appStore', () => ({
-  useAppStore: (selector: any) => {
-    if (typeof selector === 'function') {
-      return selector(mockAppStore)
-    }
-    return mockAppStore
-  },
+  useAppStore: Object.assign(
+    (selector: any) => {
+      if (typeof selector === 'function') {
+        return selector(mockAppStore)
+      }
+      return mockAppStore
+    },
+    { getState: () => mockAppStore },
+  ),
 }))
 
 vi.mock('../../../stores/authStore', () => ({
@@ -170,6 +176,7 @@ describe('SttPane', () => {
       stt_provider: 'deepgram',
       stt_api_key: '',
       stt_custom_api_key: '',
+      stt_local_model_mirror: '',
       stt_language: 'en',
       stt_custom_preset: 'speaches',
       stt_custom_base_url: 'http://localhost:8000/v1',
@@ -199,6 +206,7 @@ describe('SttPane', () => {
 
     // Clear all mock function calls
     vi.clearAllMocks()
+    vi.mocked(tauri.getLocalModelStatus).mockResolvedValue({ state: 'notDownloaded' })
     mockAppStore.setSttTestStatus.mockImplementation((status) => {
       mockAppStore.sttTestStatus = status
     })
@@ -232,6 +240,58 @@ describe('SttPane', () => {
       ready: true,
       issues: [],
     })
+  })
+
+  it('shows local model controls without cloud credentials and gates the test on readiness', async () => {
+    mockAppStore.config.stt_provider = 'local-sensevoice'
+    const view = render(<SttPane />)
+    await waitFor(() =>
+      expect(screen.getByText('localModel.status.notDownloaded')).toBeInTheDocument(),
+    )
+    expect(screen.queryByText('API Key')).not.toBeInTheDocument()
+    expect(screen.queryByText('Service region')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Test' })).toBeDisabled()
+    expect(screen.getByText('localModel.advanced').closest('details')).not.toHaveAttribute('open')
+    fireEvent.click(screen.getByText('localModel.advanced'))
+    fireEvent.change(screen.getByLabelText('localModel.mirror'), {
+      target: { value: 'http://example.com' },
+    })
+    expect(mockAppStore.updateConfig).toHaveBeenCalledWith({
+      stt_local_model_mirror: 'http://example.com',
+    })
+    view.unmount()
+    vi.mocked(tauri.getLocalModelStatus).mockResolvedValue({ state: 'ready' })
+    render(<SttPane />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Test' })).toBeEnabled())
+  })
+
+  it('saves only the mirror before starting a download', async () => {
+    mockAppStore.config.stt_provider = 'local-sensevoice'
+    mockAppStore.config.stt_local_model_mirror = 'https://mirror.example'
+    const saved = { ...mockAppStore.config, stt_provider: 'deepgram', stt_local_model_mirror: '' }
+    mockAppStore.savedConfig = saved
+    vi.mocked(tauri.getConfig).mockResolvedValue(saved as never)
+    vi.mocked(tauri.updateConfig).mockResolvedValue(undefined)
+    vi.mocked(tauri.startLocalModelDownload).mockResolvedValue({
+      state: 'downloading',
+      stage: 'model',
+      downloaded: 0,
+      total: 100,
+    })
+    render(<SttPane />)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'localModel.download' })).toBeEnabled(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'localModel.download' }))
+    await waitFor(() => expect(tauri.startLocalModelDownload).toHaveBeenCalledOnce())
+    expect(tauri.updateConfig).toHaveBeenCalledWith({
+      ...saved,
+      stt_local_model_mirror: 'https://mirror.example',
+    })
+    expect(vi.mocked(tauri.updateConfig).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(tauri.startLocalModelDownload).mock.invocationCallOrder[0],
+    )
+    mockAppStore.savedConfig = null
   })
 
   afterEach(() => {

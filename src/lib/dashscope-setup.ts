@@ -1,11 +1,27 @@
 import type { AppConfig } from '../stores/appStore'
-import { getConfig, getCredentialStatus, setCredential, updateConfig } from './tauri'
+import {
+  getConfig,
+  getCredentialStatus,
+  getLocalModelStatus,
+  setCredential,
+  updateConfig,
+} from './tauri'
 
 export async function saveDashscopeSetup(config: AppConfig, typedKey: string): Promise<AppConfig> {
   const key = typedKey.trim()
   if (key && (key.length > 4096 || /\s/.test(key))) throw new Error('请填写有效的 API Key。')
-  if (config.stt_provider !== 'aliyun-qwen3-asr' && config.stt_provider !== 'apple-speech') {
+  if (
+    config.stt_provider !== 'aliyun-qwen3-asr' &&
+    config.stt_provider !== 'apple-speech' &&
+    config.stt_provider !== 'local-sensevoice'
+  ) {
     throw new Error('请选择阿里云或 Apple Speech。')
+  }
+  if (
+    config.stt_provider === 'local-sensevoice' &&
+    (await getLocalModelStatus()).state !== 'ready'
+  ) {
+    throw new Error('请先下载本地识别模型。')
   }
   if (config.polish_enabled && !config.llm_model.trim()) throw new Error('请填写润色模型名称。')
   try {

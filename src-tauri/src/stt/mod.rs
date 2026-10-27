@@ -196,7 +196,7 @@ mod tests {
     fn local_sensevoice_is_platform_gated() {
         let result = create_provider(config::LOCAL_SENSEVOICE_PROVIDER, None, None);
         #[cfg(target_os = "macos")]
-        assert_eq!(result.unwrap().name(), "Local SenseVoice");
+        assert_eq!(result.unwrap().name(), "Local Qwen3-ASR");
         #[cfg(not(target_os = "macos"))]
         assert!(matches!(result, Err(AppError::Config(message)) if message.contains("macOS-only")));
     }

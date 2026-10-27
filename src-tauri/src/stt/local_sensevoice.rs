@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use sherpa_onnx::{
-    OfflineRecognizer, OfflineRecognizerConfig, OfflineSenseVoiceModelConfig, SileroVadModelConfig,
+    OfflineQwen3ASRModelConfig, OfflineRecognizer, OfflineRecognizerConfig, SileroVadModelConfig,
     VadModelConfig, VoiceActivityDetector,
 };
 
@@ -13,7 +13,7 @@ use super::{SttConfig, SttProvider, TranscriptEvent};
 use crate::error::AppError;
 
 pub const LOCAL_SENSEVOICE_PROVIDER: &str = super::config::LOCAL_SENSEVOICE_PROVIDER;
-pub const MODEL_DIR_NAME: &str = "sensevoice-small-int8-2024-07-17";
+pub const MODEL_DIR_NAME: &str = "qwen3-asr-0.6b-int8-2026-03-25";
 pub const IDLE_UNLOAD: Duration = Duration::from_secs(600);
 const SAMPLE_RATE: usize = 16_000;
 const MAX_AUDIO_BYTES: usize = 24 * 1024 * 1024;
@@ -23,8 +23,19 @@ pub fn default_model_dir(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join("local-models").join(MODEL_DIR_NAME)
 }
 
+/// Files the recognizer and the voice detector load, relative to the model directory.
+const MODEL_FILES: [&str; 7] = [
+    "conv_frontend.onnx",
+    "encoder.int8.onnx",
+    "decoder.int8.onnx",
+    "tokenizer/merges.txt",
+    "tokenizer/tokenizer_config.json",
+    "tokenizer/vocab.json",
+    "silero_vad.onnx",
+];
+
 pub fn model_files_ready(dir: &Path) -> bool {
-    ["model.int8.onnx", "tokens.txt", "silero_vad.onnx"]
+    MODEL_FILES
         .iter()
         .all(|name| std::fs::metadata(dir.join(name)).is_ok_and(|m| m.is_file() && m.len() > 0))
 }
@@ -32,8 +43,19 @@ pub fn model_files_ready(dir: &Path) -> bool {
 trait LocalAsrEngine: Send + Sync {
     fn transcribe(&self, samples: &[f32]) -> Result<String, String>;
 }
+/// How readily the voice detector calls a stretch of audio speech.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sensitivity {
+    Normal,
+    /// Second pass for quiet or short speech that the normal pass missed.
+    High,
+}
 trait Segmenter: Send + Sync {
-    fn segments(&self, samples: &[f32]) -> Result<Vec<Range<usize>>, String>;
+    fn segments(
+        &self,
+        samples: &[f32],
+        sensitivity: Sensitivity,
+    ) -> Result<Vec<Range<usize>>, String>;
 }
 struct Loaded {
     engine: Box<dyn LocalAsrEngine>,
@@ -53,13 +75,21 @@ impl LocalAsrEngine for RealEngine {
 }
 struct RealVad(PathBuf);
 impl Segmenter for RealVad {
-    fn segments(&self, samples: &[f32]) -> Result<Vec<Range<usize>>, String> {
+    fn segments(
+        &self,
+        samples: &[f32],
+        sensitivity: Sensitivity,
+    ) -> Result<Vec<Range<usize>>, String> {
+        let (threshold, min_speech_duration) = match sensitivity {
+            Sensitivity::Normal => (0.5, 0.25),
+            Sensitivity::High => (0.3, 0.1),
+        };
         let config = VadModelConfig {
             silero_vad: SileroVadModelConfig {
                 model: Some(self.0.to_string_lossy().into_owned()),
-                threshold: 0.5,
+                threshold,
                 min_silence_duration: 0.25,
-                min_speech_duration: 0.25,
+                min_speech_duration,
                 window_size: 512,
                 max_speech_duration: 30.0,
             },
@@ -90,12 +120,14 @@ fn load_real(dir: &Path) -> Result<Loaded, String> {
     let start = Instant::now();
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4)) as i32;
     let mut config = OfflineRecognizerConfig::default();
-    config.model_config.sense_voice = OfflineSenseVoiceModelConfig {
-        model: Some(dir.join("model.int8.onnx").to_string_lossy().into_owned()),
-        language: Some("auto".into()),
-        use_itn: true,
+    let path = |name: &str| Some(dir.join(name).to_string_lossy().into_owned());
+    config.model_config.qwen3_asr = OfflineQwen3ASRModelConfig {
+        conv_frontend: path("conv_frontend.onnx"),
+        encoder: path("encoder.int8.onnx"),
+        decoder: path("decoder.int8.onnx"),
+        tokenizer: path("tokenizer"),
+        ..Default::default()
     };
-    config.model_config.tokens = Some(dir.join("tokens.txt").to_string_lossy().into_owned());
     config.model_config.num_threads = threads;
     let engine = OfflineRecognizer::create(&config)
         .ok_or_else(|| "Local recognition model could not be loaded".to_string())?;
@@ -283,16 +315,66 @@ fn join_texts(texts: impl IntoIterator<Item = String>) -> String {
     }
     result
 }
+/// The loudest 100 ms of a quiet recording is brought up to this level before detection.
+const TARGET_LEVEL_DB: f32 = -20.0;
+const MAX_GAIN_DB: f32 = 30.0;
+/// Below this RMS (-80 dBFS) the buffer is silence and is left alone.
+const SILENCE_RMS: f32 = 1e-4;
+const LEVEL_WINDOW: usize = SAMPLE_RATE / 10;
+
+struct Level {
+    loudest_db: f32,
+    gain_db: f32,
+}
+
+fn rms(samples: &[f32]) -> f32 {
+    (samples.iter().map(|v| v * v).sum::<f32>() / samples.len().max(1) as f32).sqrt()
+}
+
+/// Raises a quiet recording so that its loudest 100 ms reaches [`TARGET_LEVEL_DB`] (never more
+/// than [`MAX_GAIN_DB`], never lowering anything). Quiet speech near the microphone's noise floor
+/// is otherwise missed by the voice detector. Silence stays silence.
+fn normalize_level(samples: &mut [f32]) -> Level {
+    let loudest = samples.chunks(LEVEL_WINDOW).map(rms).fold(0.0f32, f32::max);
+    let loudest_db = 20.0 * loudest.max(1e-9).log10();
+    let mut gain_db = 0.0;
+    if loudest > SILENCE_RMS && loudest_db < TARGET_LEVEL_DB {
+        gain_db = (TARGET_LEVEL_DB - loudest_db).min(MAX_GAIN_DB);
+        let gain = 10f32.powf(gain_db / 20.0);
+        for v in samples.iter_mut() {
+            *v = (*v * gain).clamp(-0.95, 0.95);
+        }
+    }
+    Level {
+        loudest_db,
+        gain_db,
+    }
+}
+
 fn decode(model: &Loaded, audio: &[u8]) -> Result<String, String> {
     if audio.len() % 2 != 0 {
         return Err("Local recognition received incomplete PCM audio".into());
     }
     let start = Instant::now();
-    let samples: Vec<f32> = audio
+    let mut samples: Vec<f32> = audio
         .chunks_exact(2)
         .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
         .collect();
-    let segments = padded_segments(model.vad.segments(&samples)?, samples.len());
+    let level = normalize_level(&mut samples);
+    let mut sensitivity = Sensitivity::Normal;
+    let mut ranges = model.vad.segments(&samples, sensitivity)?;
+    if ranges.is_empty() {
+        sensitivity = Sensitivity::High;
+        ranges = model.vad.segments(&samples, sensitivity)?;
+    }
+    tracing::info!(
+        "Local ASR level: loudest 100 ms {:.0} dBFS, gain {:+.0} dB, {:?} voice detection found {} segment(s)",
+        level.loudest_db,
+        level.gain_db,
+        sensitivity,
+        ranges.len()
+    );
+    let segments = padded_segments(ranges, samples.len());
     let texts = segments
         .iter()
         .map(|r| model.engine.transcribe(&samples[r.clone()]))
@@ -402,8 +484,30 @@ impl SttProvider for LocalSenseVoiceProvider {
         })
     }
     fn name(&self) -> &str {
-        "Local SenseVoice"
+        "Local Qwen3-ASR"
     }
+}
+
+async fn test_with_provider(
+    dir: &Path,
+    mut provider: LocalSenseVoiceProvider,
+) -> Result<u32, String> {
+    let start = Instant::now();
+    let config = SttConfig {
+        model_dir: Some(dir.to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    provider.connect(&config).await.map_err(|e| e.to_string())?;
+    provider
+        .send_audio(&vec![0; SAMPLE_RATE * 2])
+        .await
+        .map_err(|e| e.to_string())?;
+    provider.disconnect().await.map_err(|e| e.to_string())?;
+    Ok(start.elapsed().as_millis().min(u32::MAX as u128) as u32)
+}
+
+pub async fn test_model(dir: &Path) -> Result<u32, String> {
+    test_with_provider(dir, LocalSenseVoiceProvider::new()).await
 }
 
 #[cfg(test)]
@@ -420,10 +524,17 @@ mod tests {
             Ok("  hello  ".into())
         }
     }
-    struct FakeVad(Vec<Range<usize>>);
+    /// Returns `normal` for the normal pass and `high` for the sensitive second pass.
+    struct FakeVad {
+        normal: Vec<Range<usize>>,
+        high: Vec<Range<usize>>,
+    }
     impl Segmenter for FakeVad {
-        fn segments(&self, _: &[f32]) -> Result<Vec<Range<usize>>, String> {
-            Ok(self.0.clone())
+        fn segments(&self, _: &[f32], s: Sensitivity) -> Result<Vec<Range<usize>>, String> {
+            Ok(match s {
+                Sensitivity::Normal => self.normal.clone(),
+                Sensitivity::High => self.high.clone(),
+            })
         }
     }
     fn fake_cache(
@@ -438,7 +549,10 @@ mod tests {
                 count.fetch_add(1, Ordering::SeqCst);
                 Ok(Loaded {
                     engine: Box::new(FakeEngine(seen.clone())),
-                    vad: Box::new(FakeVad(ranges.clone())),
+                    vad: Box::new(FakeVad {
+                        normal: ranges.clone(),
+                        high: ranges.clone(),
+                    }),
                 })
             }),
         )
@@ -453,7 +567,8 @@ mod tests {
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
             std::fs::create_dir_all(&path).unwrap();
-            for name in ["model.int8.onnx", "tokens.txt", "silero_vad.onnx"] {
+            std::fs::create_dir_all(path.join("tokenizer")).unwrap();
+            for name in MODEL_FILES {
                 std::fs::write(path.join(name), b"fake").unwrap();
             }
             Self(path)
@@ -478,6 +593,91 @@ mod tests {
             seen,
             count,
         )
+    }
+    #[tokio::test]
+    async fn model_test_requires_files_and_reuses_cache() {
+        let dir = ModelDir::new();
+        let (cache, _, count) = fake(vec![], IDLE_UNLOAD);
+        for _ in 0..2 {
+            test_with_provider(&dir.0, LocalSenseVoiceProvider::with_cache(cache.clone()))
+                .await
+                .unwrap();
+        }
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        std::fs::remove_file(dir.0.join("tokenizer/vocab.json")).unwrap();
+        assert!(
+            test_with_provider(&dir.0, LocalSenseVoiceProvider::with_cache(cache))
+                .await
+                .unwrap_err()
+                .contains("not downloaded")
+        );
+    }
+    fn tone(db: f32, samples: usize) -> Vec<f32> {
+        let amp = 10f32.powf(db / 20.0) * 2f32.sqrt();
+        (0..samples)
+            .map(|i| amp * (i as f32 * 0.05).sin())
+            .collect()
+    }
+    #[test]
+    fn quiet_audio_is_raised_and_loud_or_silent_audio_is_left_alone() {
+        let mut quiet = tone(-40.0, SAMPLE_RATE);
+        let level = normalize_level(&mut quiet);
+        assert!((level.loudest_db + 40.0).abs() < 0.5);
+        assert!((level.gain_db - 20.0).abs() < 0.5);
+        assert!((20.0 * rms(&quiet).log10() + 20.0).abs() < 0.5);
+
+        let mut loud = tone(-10.0, SAMPLE_RATE);
+        let before = loud.clone();
+        assert_eq!(normalize_level(&mut loud).gain_db, 0.0);
+        assert_eq!(loud, before);
+
+        let mut silence = vec![0.0f32; SAMPLE_RATE];
+        assert_eq!(normalize_level(&mut silence).gain_db, 0.0);
+        assert!(silence.iter().all(|v| *v == 0.0));
+
+        // The gain is capped and no sample can clip.
+        let mut faint = tone(-70.0, SAMPLE_RATE);
+        assert_eq!(normalize_level(&mut faint).gain_db, MAX_GAIN_DB);
+        let mut spiky = tone(-45.0, SAMPLE_RATE);
+        spiky[100] = 0.2;
+        normalize_level(&mut spiky);
+        assert!(spiky.iter().all(|v| v.abs() <= 0.95));
+    }
+    #[tokio::test]
+    async fn quiet_speech_is_raised_and_found_by_the_second_pass() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let loaded = Loaded {
+            engine: Box::new(FakeEngine(seen.clone())),
+            vad: Box::new(FakeVad {
+                normal: vec![],
+                high: std::iter::once(8_000..24_000).collect(),
+            }),
+        };
+        // 2 s at -42 dBFS, as 16-bit little-endian PCM.
+        let pcm: Vec<u8> = tone(-42.0, SAMPLE_RATE * 2)
+            .iter()
+            .flat_map(|v| ((v * 32767.0) as i16).to_le_bytes())
+            .collect();
+        let text = decode(&loaded, &pcm).unwrap();
+        assert_eq!(text, "hello");
+        let decoded = seen.lock().unwrap().clone();
+        assert_eq!(decoded.len(), 1);
+        // The engine got the raised audio (about -20 dBFS), not the original -42 dBFS.
+        assert!(20.0 * rms(&decoded[0]).log10() > -26.0);
+    }
+    #[tokio::test]
+    async fn nothing_found_by_either_pass_stays_empty() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let loaded = Loaded {
+            engine: Box::new(FakeEngine(seen.clone())),
+            vad: Box::new(FakeVad {
+                normal: vec![],
+                high: vec![],
+            }),
+        };
+        let pcm = vec![0u8; SAMPLE_RATE * 4];
+        assert_eq!(decode(&loaded, &pcm).unwrap(), "");
+        assert!(seen.lock().unwrap().is_empty());
     }
     #[test]
     fn joins_text_by_boundary() {
@@ -531,7 +731,7 @@ mod tests {
     async fn missing_files_and_capacity() {
         let dir = ModelDir::new();
         assert!(model_files_ready(&dir.0));
-        std::fs::write(dir.0.join("tokens.txt"), b"").unwrap();
+        std::fs::write(dir.0.join("tokenizer/vocab.json"), b"").unwrap();
         assert!(!model_files_ready(&dir.0));
         let mut provider = LocalSenseVoiceProvider::new();
         assert!(provider
@@ -598,7 +798,10 @@ mod tests {
                 release_rx.lock().unwrap().recv().unwrap();
                 Ok(Loaded {
                     engine: Box::new(FakeEngine(Arc::new(Mutex::new(Vec::new())))),
-                    vad: Box::new(FakeVad(Vec::new())),
+                    vad: Box::new(FakeVad {
+                        normal: Vec::new(),
+                        high: Vec::new(),
+                    }),
                 })
             }),
         );
@@ -660,42 +863,45 @@ mod tests {
             return;
         };
         let dir = PathBuf::from(dir);
-        let wavs = dir.parent().unwrap().join("test_wavs");
+        let Some(wavs) = std::env::var_os("PENFALL_LOCAL_TEST_WAVS").map(PathBuf::from) else {
+            eprintln!("PENFALL_LOCAL_TEST_WAVS is unset; skipping real model test");
+            return;
+        };
         let config = SttConfig {
             model_dir: Some(dir.to_string_lossy().into_owned()),
             ..Default::default()
         };
         let mut provider = LocalSenseVoiceProvider::new();
         let mut results = Vec::new();
-        for name in ["zh.wav", "long.wav"] {
+        for name in ["noise2.wav", "qiqiu1.wav"] {
             let pcm = read_pcm_wav(&wavs.join(name));
-            if name == "long.wav" {
+            if name == "qiqiu1.wav" {
                 let samples: Vec<_> = pcm
                     .chunks_exact(2)
                     .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
                     .collect();
                 let vad = RealVad(dir.join("silero_vad.onnx"));
-                assert!(padded_segments(vad.segments(&samples).unwrap(), samples.len()).len() >= 3);
+                assert!(
+                    padded_segments(
+                        vad.segments(&samples, Sensitivity::Normal).unwrap(),
+                        samples.len()
+                    )
+                    .len()
+                        >= 3
+                );
             }
             provider.connect(&config).await.unwrap();
             for chunk in pcm.chunks(3200) {
                 provider.send_audio(chunk).await.unwrap();
             }
             let text = provider.disconnect().await.unwrap().unwrap();
-            let english = text.to_lowercase();
-            // 饭/放 sit on the model's decision boundary for this clip: ±0.05 s of padding, or
-            // a second of leading silence, flips it even without VAD. Both spellings count.
+            eprintln!("{name}: {text}");
             results.push((
-                text.matches("开饭时间早上9点至下午5点").count()
-                    + text.matches("开放时间早上9点至下午5点").count(),
-                text.matches("早上9点至下午5点").count(),
-                english.matches("tribal chieftain").count(),
-                english
-                    .matches("presented him with 50 pieces of code")
-                    .count(),
+                text.matches("要拨打的号码").count(),
+                text.matches("各种款式").count(),
             ));
         }
         unload_now();
-        assert_eq!(results, vec![(1, 1, 0, 0), (2, 2, 1, 1)]);
+        assert_eq!(results, vec![(1, 0), (0, 1)]);
     }
 }

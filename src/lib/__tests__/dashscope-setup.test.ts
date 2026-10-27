@@ -1,10 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAppStore } from '../../stores/appStore'
 import { saveDashscopeSetup } from '../dashscope-setup'
-import { getConfig, getCredentialStatus, setCredential, updateConfig } from '../tauri'
+import {
+  getConfig,
+  getCredentialStatus,
+  getLocalModelStatus,
+  setCredential,
+  updateConfig,
+} from '../tauri'
 vi.mock('../tauri', () => ({
   getConfig: vi.fn(),
   getCredentialStatus: vi.fn(),
+  getLocalModelStatus: vi.fn(),
   setCredential: vi.fn(),
   updateConfig: vi.fn(),
 }))
@@ -56,6 +63,17 @@ describe('single DashScope key setup', () => {
     )
     expect(getCredentialStatus).not.toHaveBeenCalled()
     expect(updateConfig).toHaveBeenCalledOnce()
+  })
+  it('requires a ready local model and only asks for a key when polish is enabled', async () => {
+    const local = { ...config(), stt_provider: 'local-sensevoice' as const, polish_enabled: false }
+    vi.mocked(getLocalModelStatus).mockResolvedValueOnce({ state: 'notDownloaded' })
+    await expect(saveDashscopeSetup(local, '')).rejects.toThrow('请先下载本地识别模型。')
+    expect(updateConfig).not.toHaveBeenCalled()
+    vi.mocked(getLocalModelStatus).mockResolvedValue({ state: 'ready' })
+    await saveDashscopeSetup(local, '')
+    expect(getCredentialStatus).not.toHaveBeenCalled()
+    await saveDashscopeSetup({ ...local, polish_enabled: true }, '')
+    expect(getCredentialStatus).toHaveBeenCalledWith('stt', 'aliyun-qwen3-asr')
   })
   it('does not complete when persistence fails', async () => {
     vi.mocked(updateConfig).mockRejectedValue(new Error('disk unavailable'))

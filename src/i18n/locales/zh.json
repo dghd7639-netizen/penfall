@@ -1,4 +1,40 @@
 {
+  "localModel": {
+    "title": "本地识别（Qwen3-ASR-0.6B，int8）",
+    "description": "不联网，声音不离开你的电脑。中文、英文识别效果良好，其他语言也可能可用。模型加载后约占 1.6 GB 内存，空闲 10 分钟后释放；空闲后首次听写需等待约 2 秒加载模型。",
+    "size": "下载约 880 MB，占用磁盘约 970 MB，下载过程中约需 2 GB 可用磁盘空间。",
+    "status": {
+      "loading": "加载中",
+      "notDownloaded": "未下载",
+      "downloading": "下载中",
+      "ready": "已就绪",
+      "failed": "失败",
+      "unsupported": "仅支持 macOS"
+    },
+    "stages": {
+      "model": "下载模型",
+      "verifying": "校验",
+      "vad": "下载语音检测",
+      "installing": "安装"
+    },
+    "downloaded": "已下载 {{downloaded}} / {{total}} MB",
+    "download": "下载",
+    "retry": "重新下载",
+    "cancel": "取消",
+    "delete": "删除",
+    "confirmDelete": "确认删除（需重新下载 880 MB）",
+    "errors": {
+      "incomplete": "下载的文件不完整或被改动，请重新下载",
+      "space": "磁盘空间不足",
+      "network": "网络连接失败，请检查网络后重试",
+      "alreadyDownloading": "已经在下载中",
+      "invalidMirror": "备用下载地址必须是 https:// 开头的地址",
+      "failed": "下载失败"
+    },
+    "advanced": "高级",
+    "mirror": "备用下载地址（可选，https://…）",
+    "testSuccess": "测试成功，加载用时 {{ms}} 毫秒"
+  },
   "app": {
     "name": "Penfall",
     "tagline": "AI 语音输入"
@@ -897,6 +933,7 @@
   },
   "providers": {
     "stt": {
+      "localSensevoice": "本地识别（Qwen3-ASR，不联网）",
       "deepgram": "Deepgram Nova-3",
       "assemblyai": "AssemblyAI",
       "aliyunQwen3Asr": "阿里云 Qwen3 实时语音识别",

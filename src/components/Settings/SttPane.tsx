@@ -6,6 +6,7 @@ import {
   STT_PROVIDERS,
   LANGUAGES,
   APPLE_SPEECH_PROVIDER,
+  LOCAL_SENSEVOICE_PROVIDER,
   CUSTOM_WHISPER_PROVIDER,
   CUSTOM_STT_DEFAULTS,
   CUSTOM_STT_PRESETS,
@@ -13,6 +14,8 @@ import {
 } from '../../lib/constants'
 import {
   benchSttConnection,
+  getConfig,
+  updateConfig as persistConfig,
   fetchSttModels,
   fetchAliyunSttModels,
   type AliyunSttModel,
@@ -24,6 +27,8 @@ import {
   type ResolvedSttRecordingLimit,
   type SttProviderDiagnostics,
 } from '../../lib/tauri'
+import { useLocalModel } from '../../hooks/useLocalModel'
+import { LocalModelCard } from './LocalModelCard'
 import { FormField } from './shared/FormField'
 import { CheckCircle2, XCircle, Loader2, Crown, RefreshCw, ChevronDown } from 'lucide-react'
 
@@ -83,6 +88,11 @@ export function SttPane() {
 
   const isCloud = config.stt_provider === 'cloud'
   const isAppleSpeech = config.stt_provider === APPLE_SPEECH_PROVIDER
+  const isLocal = config.stt_provider === LOCAL_SENSEVOICE_PROVIDER
+  const localModel = useLocalModel()
+  const mirrorInvalid = Boolean(
+    config.stt_local_model_mirror && !config.stt_local_model_mirror.startsWith('https://'),
+  )
   const isCustomWhisper = config.stt_provider === CUSTOM_WHISPER_PROVIDER
   const isVolcengineDoubao = config.stt_provider === 'volcengine-doubao'
   const isAliyunQwen3 = config.stt_provider === 'aliyun-qwen3-asr'
@@ -99,15 +109,20 @@ export function SttPane() {
     ? platformCapabilities.os === 'macos'
     : isMacPlatform()
   const visibleSttProviders = STT_PROVIDERS.filter(
-    (provider) => provider.value !== APPLE_SPEECH_PROVIDER || supportsAppleSpeech,
+    (provider) =>
+      ![APPLE_SPEECH_PROVIDER, LOCAL_SENSEVOICE_PROVIDER].includes(
+        provider.value as typeof APPLE_SPEECH_PROVIDER | typeof LOCAL_SENSEVOICE_PROVIDER,
+      ) || supportsAppleSpeech,
   )
   const appleSpeechReady = sttDiagnostics?.ready === true
   const appleSpeechUnavailable = sttDiagnostics?.ready === false
-  const canTest = isAppleSpeech
-    ? appleSpeechReady
-    : isCustomWhisper
-      ? Boolean(config.stt_custom_base_url.trim() && config.stt_custom_model.trim())
-      : Boolean(apiKeyDraft)
+  const canTest = isLocal
+    ? localModel.state?.state === 'ready'
+    : isAppleSpeech
+      ? appleSpeechReady
+      : isCustomWhisper
+        ? Boolean(config.stt_custom_base_url.trim() && config.stt_custom_model.trim())
+        : Boolean(apiKeyDraft)
   const searchable = isAliyun || SEARCHABLE_STT_PROVIDERS.includes(config.stt_provider)
   const selectedModel = isCustomWhisper
     ? config.stt_custom_model
@@ -707,6 +722,65 @@ export function SttPane() {
             </div>
           ) : (
             <p className="text-[12px] text-text-primary">{t('settings.sttProActive')}</p>
+          )}
+        </div>
+      ) : isLocal ? (
+        <div className="space-y-3">
+          <LocalModelCard
+            model={localModel}
+            beforeStart={async () => {
+              const mirror = config.stt_local_model_mirror
+              if (mirror && !mirror.startsWith('https://'))
+                throw new Error('Local model mirror must be an HTTPS base URL')
+              try {
+                const saved = await getConfig()
+                if (saved.stt_local_model_mirror !== mirror) {
+                  await persistConfig({ ...saved, stt_local_model_mirror: mirror })
+                  const snapshot = useAppStore.getState().savedConfig
+                  if (snapshot)
+                    useAppStore
+                      .getState()
+                      .setSavedConfig({ ...snapshot, stt_local_model_mirror: mirror })
+                }
+              } catch {
+                throw new Error('Local model configuration could not be saved')
+              }
+            }}
+          />
+          <details className="text-[13px]">
+            <summary className="cursor-pointer">{t('localModel.advanced')}</summary>
+            <label className="block mt-2 space-y-1">
+              <span>{t('localModel.mirror')}</span>
+              <input
+                value={config.stt_local_model_mirror}
+                onChange={(e) => updateConfig({ stt_local_model_mirror: e.target.value })}
+                aria-invalid={mirrorInvalid}
+                className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-text-primary"
+              />
+            </label>
+            {mirrorInvalid && (
+              <p role="alert" className="text-error">
+                {t('localModel.errors.invalidMirror')}
+              </p>
+            )}
+          </details>
+          <button
+            type="button"
+            onClick={handleTest}
+            disabled={!canTest || sttTestStatus === 'testing'}
+            className="px-4 py-2.5 bg-accent text-on-accent rounded-[10px] disabled:opacity-40"
+          >
+            {t('settings.test')}
+          </button>
+          {sttTestStatus === 'success' && sttLatencyMs !== null && (
+            <p role="status" className="text-success text-[12px]">
+              {t('localModel.testSuccess', { ms: sttLatencyMs })}
+            </p>
+          )}
+          {(sttTestStatus === 'error' || testErrorMessage) && (
+            <p role="alert" className="text-error text-[12px]">
+              {testErrorMessage || t('settings.connectionFailed')}
+            </p>
           )}
         </div>
       ) : isAppleSpeech ? (

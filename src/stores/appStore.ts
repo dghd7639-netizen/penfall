@@ -24,6 +24,7 @@ export type SttProvider =
   | 'groq-whisper'
   | 'siliconflow'
   | 'apple-speech'
+  | 'local-sensevoice'
   | 'custom-whisper'
   | 'cloud'
 

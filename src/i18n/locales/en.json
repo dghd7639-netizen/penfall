@@ -1,4 +1,40 @@
 {
+  "localModel": {
+    "title": "Local recognition (Qwen3-ASR-0.6B, int8)",
+    "description": "Offline: audio never leaves your computer. Chinese and English work well; other languages may also work. The loaded model uses about 1.6 GB of memory, released after 10 minutes idle. The first dictation after idle waits about 2 seconds for the model to load.",
+    "size": "Download about 880 MB; uses about 970 MB of disk space. About 2 GB of free disk space is needed during download.",
+    "status": {
+      "loading": "Loading",
+      "notDownloaded": "Not downloaded",
+      "downloading": "Downloading",
+      "ready": "Ready",
+      "failed": "Failed",
+      "unsupported": "macOS only"
+    },
+    "stages": {
+      "model": "Download model",
+      "verifying": "Verify",
+      "vad": "Download voice detection",
+      "installing": "Install"
+    },
+    "downloaded": "Downloaded {{downloaded}} / {{total}} MB",
+    "download": "Download",
+    "retry": "Download again",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "confirmDelete": "Confirm deletion (880 MB must be downloaded again)",
+    "errors": {
+      "incomplete": "The file is incomplete or altered. Download it again.",
+      "space": "Not enough disk space",
+      "network": "Network connection failed. Check your connection and try again.",
+      "alreadyDownloading": "Already downloading",
+      "invalidMirror": "The mirror address must start with https://",
+      "failed": "Download failed"
+    },
+    "advanced": "Advanced",
+    "mirror": "Mirror address (optional, https://…)",
+    "testSuccess": "Test successful, loaded in {{ms}} ms"
+  },
   "app": {
     "name": "Penfall",
     "tagline": "AI Voice Input"
@@ -897,6 +933,7 @@
   },
   "providers": {
     "stt": {
+      "localSensevoice": "Local recognition (Qwen3-ASR, offline)",
       "deepgram": "Deepgram Nova-3",
       "assemblyai": "AssemblyAI",
       "aliyunQwen3Asr": "Aliyun Qwen3 Realtime ASR",
