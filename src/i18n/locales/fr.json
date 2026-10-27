@@ -394,6 +394,7 @@
     "aliyunUnsupportedCount": "{{count}} autres non pris en charge",
     "aliyunSearchWorkspaceRequired": "Saisissez un ID d’espace de travail valide, requis pour la recherche en Chine continentale et les tests Qwen-Audio.",
     "sttSearchModelsHint": "La recherche teste chaque modèle avec un audio silencieux et peut entraîner des frais.",
+    "sttSearchTestSuccess": "Test réussi ; {{count}} modèles compatibles trouvés",
     "sttModelProbeSummary": "{{ok}}/{{total}} modèles de reconnaissance vocale connectés",
     "modelProbeSummary": "{{ok}} modèles de langage sur {{total}} connectés",
     "modelsAvailable": "{{count}} modèles disponibles",

@@ -394,6 +394,7 @@
     "aliyunUnsupportedCount": "{{count}} weitere nicht unterstützt",
     "aliyunSearchWorkspaceRequired": "Geben Sie eine gültige Workspace-ID ein. Sie wird für die Modellsuche in Festlandchina und Qwen-Audio-Tests benötigt.",
     "sttSearchModelsHint": "Die Suche testet jedes Modell mit Stille und kann geringe Kosten verursachen.",
+    "sttSearchTestSuccess": "Test erfolgreich; {{count}} unterstützte Modelle gefunden",
     "sttModelProbeSummary": "{{ok}}/{{total}} Spracherkennungsmodelle verbunden",
     "modelProbeSummary": "{{ok}} von {{total}} Sprachmodellen verbunden",
     "modelsAvailable": "{{count}} Modelle verfügbar",

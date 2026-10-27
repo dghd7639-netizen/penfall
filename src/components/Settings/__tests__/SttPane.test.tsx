@@ -18,6 +18,7 @@ vi.mock('react-i18next', () => ({
         'settings.enterApiKey': 'Enter API Key',
         'settings.connectionSuccess': 'Connection successful',
         'settings.connectionFailed': 'Connection failed',
+        'settings.sttSearchTestSuccess': 'Test succeeded; found {{count}} supported models',
         'settings.storedLocally': 'Stored locally',
         'settings.sttLanguage': 'STT Language',
         'settings.maxRecordingDuration': 'Single recording duration',
@@ -198,6 +199,12 @@ describe('SttPane', () => {
 
     // Clear all mock function calls
     vi.clearAllMocks()
+    mockAppStore.setSttTestStatus.mockImplementation((status) => {
+      mockAppStore.sttTestStatus = status
+    })
+    mockAppStore.setSttLatencyMs.mockImplementation((ms) => {
+      mockAppStore.sttLatencyMs = ms
+    })
     vi.mocked(tauri.readCredential).mockResolvedValue(null)
     vi.mocked(tauri.setCredential).mockResolvedValue(undefined)
     vi.mocked(tauri.getSttRecordingCapability).mockResolvedValue({
@@ -307,25 +314,26 @@ describe('SttPane', () => {
       expect(mockAppStore.setSttLatencyMs).toHaveBeenCalledWith(null)
     })
 
-    it('tests Aliyun Qwen3 against the selected region', async () => {
+    it('searches Aliyun Qwen3 against the selected region', async () => {
       mockAppStore.config.stt_provider = 'aliyun-qwen3-asr'
       mockAppStore.config.stt_aliyun_qwen_region = 'international'
-      mockAppStore.config.stt_api_key = 'sk-international'
-      vi.mocked(tauri.benchSttConnection).mockResolvedValueOnce(120)
-
+      mockAppStore.config.stt_api_key = 'fake-key'
+      vi.mocked(tauri.fetchAliyunSttModels).mockResolvedValue([
+        { id: 'qwen3-asr-flash-realtime', supported: true, provider: 'aliyun-qwen3-asr' },
+      ])
+      vi.mocked(tauri.probeSttModel).mockResolvedValue(120)
       render(<SttPane />)
-      fireEvent.click(screen.getAllByRole('button', { name: /test/i })[0])
-
-      await waitFor(() => {
-        expect(tauri.benchSttConnection).toHaveBeenCalledWith(
-          'sk-international',
+      fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
+      await waitFor(() =>
+        expect(tauri.fetchAliyunSttModels).toHaveBeenCalledWith(
+          'fake-key',
           'aliyun-qwen3-asr',
           undefined,
-          undefined,
-          undefined,
           'international',
-        )
-      })
+          '',
+        ),
+      )
+      expect(tauri.benchSttConnection).not.toHaveBeenCalled()
     })
 
     it('shows Apple Speech as a built-in local provider on macOS only', () => {
@@ -755,9 +763,9 @@ describe('SttPane', () => {
       expect(screen.getByDisplayValue('Systran/faster-whisper-large-v3')).toBeInTheDocument()
     })
 
-    it('enables test without an API key when base URL and model are present', () => {
+    it('enables search without an API key when the base URL is present', () => {
       render(<SttPane />)
-      const button = screen.getAllByRole('button', { name: /test/i })[0]
+      const button = screen.getByRole('button', { name: 'settings.searchModels' })
       expect(button).not.toBeDisabled()
     })
 
@@ -791,21 +799,19 @@ describe('SttPane', () => {
       })
     })
 
-    it('passes custom base URL and model to the benchmark command', async () => {
-      const mockBenchStt = vi.mocked(tauri.benchSttConnection)
-      mockBenchStt.mockResolvedValue(123)
-
+    it('searches the custom base URL', async () => {
+      vi.mocked(tauri.fetchSttModels).mockResolvedValue(['local-model'])
+      vi.mocked(tauri.probeSttModel).mockResolvedValue(123)
       render(<SttPane />)
-      fireEvent.click(screen.getAllByRole('button', { name: /test/i })[0])
-
-      await waitFor(() => {
-        expect(mockBenchStt).toHaveBeenCalledWith(
+      fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
+      await waitFor(() =>
+        expect(tauri.fetchSttModels).toHaveBeenCalledWith(
           '',
           'custom-whisper',
           'http://localhost:8000/v1',
-          'Systran/faster-whisper-large-v3',
-        )
-      })
+        ),
+      )
+      expect(tauri.benchSttConnection).not.toHaveBeenCalled()
     })
 
     it('shows compact local endpoint diagnostics', async () => {
@@ -840,23 +846,20 @@ describe('SttPane', () => {
       expect(await screen.findByText('Local endpoint needs setup')).toBeInTheDocument()
     })
 
-    it('does not reuse a hosted STT API key for custom Whisper tests', async () => {
-      const mockBenchStt = vi.mocked(tauri.benchSttConnection)
-      mockBenchStt.mockResolvedValue(123)
-      mockAppStore.config.stt_api_key = 'hosted-secret'
+    it('does not reuse a hosted STT API key for custom Whisper searches', async () => {
+      vi.mocked(tauri.fetchSttModels).mockResolvedValue(['local-model'])
+      vi.mocked(tauri.probeSttModel).mockResolvedValue(123)
+      mockAppStore.config.stt_api_key = 'fake-hosted-secret'
       mockAppStore.config.stt_custom_api_key = ''
-
       render(<SttPane />)
-      fireEvent.click(screen.getAllByRole('button', { name: /test/i })[0])
-
-      await waitFor(() => {
-        expect(mockBenchStt).toHaveBeenCalledWith(
+      fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
+      await waitFor(() =>
+        expect(tauri.fetchSttModels).toHaveBeenCalledWith(
           '',
           'custom-whisper',
           'http://localhost:8000/v1',
-          'Systran/faster-whisper-large-v3',
-        )
-      })
+        ),
+      )
     })
 
     it('stores the custom Whisper API key separately from hosted provider keys', async () => {
@@ -1038,6 +1041,160 @@ describe('SttPane', () => {
     })
   })
   describe('speech model search', () => {
+    it.each([
+      'openai-whisper',
+      'groq-whisper',
+      'siliconflow',
+      'custom-whisper',
+      'aliyun-qwen3-asr',
+      'aliyun-qwen-audio',
+    ])('replaces the separate connection button with search for %s', (provider) => {
+      mockAppStore.config.stt_provider = provider
+      render(<SttPane />)
+      expect(screen.getByRole('button', { name: 'settings.searchModels' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Test' })).not.toBeInTheDocument()
+    })
+
+    it.each(['deepgram', 'assemblyai', 'volcengine-doubao', 'glm-asr'])(
+      'keeps the connection test button for %s',
+      (provider) => {
+        mockAppStore.config.stt_provider = provider
+        render(<SttPane />)
+        expect(screen.getByRole('button', { name: 'Test' })).toBeInTheDocument()
+        expect(
+          screen.queryByRole('button', { name: 'settings.searchModels' }),
+        ).not.toBeInTheDocument()
+      },
+    )
+
+    it('marks search successful at list response even when a model probe fails', async () => {
+      mockAppStore.config.stt_provider = 'groq-whisper'
+      mockAppStore.config.stt_api_key = 'fake-key'
+      let finish!: (value: string[]) => void
+      vi.mocked(tauri.fetchSttModels).mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve
+          }),
+      )
+      vi.mocked(tauri.probeSttModel).mockRejectedValue('HTTP 403')
+      const { container } = render(<SttPane />)
+      mockAppStore.setSttTestStatus.mockClear()
+      const keyArea =
+        container.querySelector('input[type="password"]')!.parentElement!.parentElement!
+      fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
+      expect(mockAppStore.setSttTestStatus).toHaveBeenCalledWith('testing')
+      expect(within(keyArea).getByRole('status')).toHaveTextContent('settings.healthChecking')
+      finish(['whisper-a', 'whisper-b'])
+      expect(
+        await within(keyArea).findByText('Test succeeded; found 2 supported models'),
+      ).toBeInTheDocument()
+      await waitFor(() => expect(tauri.probeSttModel).toHaveBeenCalledTimes(2))
+      expect(await screen.findAllByTitle('HTTP 403')).toHaveLength(2)
+      expect(mockAppStore.setSttTestStatus).toHaveBeenCalledWith('success')
+      expect(mockAppStore.setSttTestStatus).not.toHaveBeenCalledWith('error')
+      expect(
+        within(keyArea).getByText('Test succeeded; found 2 supported models'),
+      ).toBeInTheDocument()
+      expect(screen.getByText(/settings.sttModelProbeSummary/)).toHaveTextContent('0/2')
+    })
+
+    it('shows the list failure under the key and clears it on key change', async () => {
+      mockAppStore.config.stt_provider = 'openai-whisper'
+      mockAppStore.config.stt_api_key = 'fake-key'
+      vi.mocked(tauri.fetchSttModels).mockRejectedValue('HTTP 401')
+      const { container } = render(<SttPane />)
+      const input = container.querySelector('input[type="password"]')!
+      const keyArea = input.parentElement!.parentElement!
+      fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
+      expect(await within(keyArea).findByText('HTTP 401')).toBeInTheDocument()
+      expect(mockAppStore.setSttTestStatus).toHaveBeenCalledWith('error')
+      fireEvent.change(input, { target: { value: 'new-fake-key' } })
+      expect(within(keyArea).queryByText('HTTP 401')).not.toBeInTheDocument()
+      expect(mockAppStore.setSttTestStatus).toHaveBeenLastCalledWith('idle')
+    })
+
+    it('resets a successful search when the key changes', async () => {
+      mockAppStore.config.stt_provider = 'groq-whisper'
+      mockAppStore.config.stt_api_key = 'fake-key'
+      vi.mocked(tauri.fetchSttModels).mockResolvedValue(['whisper-a'])
+      vi.mocked(tauri.probeSttModel).mockResolvedValue(20)
+      const { container } = render(<SttPane />)
+      fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
+      expect(
+        await screen.findByText('Test succeeded; found 1 supported models'),
+      ).toBeInTheDocument()
+      fireEvent.change(container.querySelector('input[type="password"]')!, {
+        target: { value: 'new-fake-key' },
+      })
+      expect(screen.queryByText('Test succeeded; found 1 supported models')).not.toBeInTheDocument()
+      expect(mockAppStore.setSttTestStatus).toHaveBeenLastCalledWith('idle')
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    })
+
+    it.each(['provider', 'url', 'region', 'workspace'])(
+      'clears successful search results when %s changes',
+      async (field) => {
+        const isCustom = field === 'url'
+        mockAppStore.config.stt_provider = isCustom ? 'custom-whisper' : 'aliyun-qwen3-asr'
+        mockAppStore.config.stt_api_key = 'fake-key'
+        mockAppStore.config.stt_aliyun_workspace_id = 'ws-test'
+        if (isCustom) vi.mocked(tauri.fetchSttModels).mockResolvedValue(['whisper-a'])
+        else
+          vi.mocked(tauri.fetchAliyunSttModels).mockResolvedValue([
+            { id: 'qwen3-asr-flash-realtime', supported: true, provider: 'aliyun-qwen3-asr' },
+          ])
+        vi.mocked(tauri.probeSttModel).mockResolvedValue(10)
+        const { rerender } = render(<SttPane />)
+        fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
+        expect(
+          await screen.findByText('Test succeeded; found 1 supported models'),
+        ).toBeInTheDocument()
+        if (field === 'provider') mockAppStore.config.stt_provider = 'deepgram'
+        if (field === 'url') mockAppStore.config.stt_custom_base_url = 'http://localhost:8001/v1'
+        if (field === 'region') mockAppStore.config.stt_aliyun_qwen_region = 'international'
+        if (field === 'workspace') mockAppStore.config.stt_aliyun_workspace_id = 'ws-other'
+        rerender(<SttPane />)
+        await waitFor(() => expect(mockAppStore.setSttTestStatus).toHaveBeenLastCalledWith('idle'))
+        expect(
+          screen.queryByText('Test succeeded; found 1 supported models'),
+        ).not.toBeInTheDocument()
+        expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+      },
+    )
+
+    it('treats an empty list as a failed connection test', async () => {
+      mockAppStore.config.stt_provider = 'groq-whisper'
+      mockAppStore.config.stt_api_key = 'fake-key'
+      vi.mocked(tauri.fetchSttModels).mockResolvedValue([])
+      render(<SttPane />)
+      fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
+      expect(await screen.findByText('Connection failed')).toBeInTheDocument()
+      expect(mockAppStore.setSttTestStatus).toHaveBeenLastCalledWith('error')
+      expect(tauri.probeSttModel).not.toHaveBeenCalled()
+    })
+
+    it('counts only supported Alibaba models in the search success', async () => {
+      mockAppStore.config.stt_provider = 'aliyun-qwen3-asr'
+      mockAppStore.config.stt_api_key = 'fake-key'
+      mockAppStore.config.stt_aliyun_workspace_id = 'ws-test'
+      vi.mocked(tauri.fetchAliyunSttModels).mockResolvedValue([
+        { id: 'qwen3-asr-flash-realtime', supported: true, provider: 'aliyun-qwen3-asr' },
+        {
+          id: 'paraformer-realtime-v2',
+          supported: false,
+          provider: 'aliyun-qwen-audio',
+          reason: 'beijing_only',
+        },
+      ])
+      vi.mocked(tauri.probeSttModel).mockResolvedValue(10)
+      render(<SttPane />)
+      fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
+      expect(
+        await screen.findByText('Test succeeded; found 1 supported models'),
+      ).toBeInTheDocument()
+    })
+
     it('probes four at a time, reports results and selects the exact model', async () => {
       mockAppStore.config.stt_provider = 'groq-whisper'
       mockAppStore.config.stt_api_key = 'test-key'
@@ -1111,9 +1268,14 @@ describe('SttPane', () => {
     it('requires a workspace before mainland Alibaba search', async () => {
       mockAppStore.config.stt_provider = 'aliyun-qwen3-asr'
       mockAppStore.config.stt_api_key = 'fake-key'
-      render(<SttPane />)
+      const { container } = render(<SttPane />)
+      const keyArea =
+        container.querySelector('input[type="password"]')!.parentElement!.parentElement!
       fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
-      expect(await screen.findByText('settings.aliyunSearchWorkspaceRequired')).toBeInTheDocument()
+      expect(
+        await within(keyArea).findByText('settings.aliyunSearchWorkspaceRequired'),
+      ).toBeInTheDocument()
+      expect(mockAppStore.setSttTestStatus).toHaveBeenCalledWith('error')
       expect(tauri.fetchAliyunSttModels).not.toHaveBeenCalled()
     })
 
@@ -1406,21 +1568,24 @@ describe('SttPane', () => {
       expect(tauri.probeSttModel).toHaveBeenCalledTimes(4)
     })
 
-    it('uses the selected Whisper model for the single connection test', async () => {
+    it('searches Whisper models without a separate connection test', async () => {
       mockAppStore.config.stt_provider = 'groq-whisper'
       mockAppStore.config.stt_api_key = 'fake-key'
       mockAppStore.config.stt_models = { 'groq-whisper': 'whisper-new' }
-      vi.mocked(tauri.benchSttConnection).mockResolvedValue(10)
+      vi.mocked(tauri.fetchSttModels).mockResolvedValue(['whisper-new'])
+      vi.mocked(tauri.probeSttModel).mockResolvedValue(10)
       render(<SttPane />)
-      fireEvent.click(screen.getByRole('button', { name: 'Test' }))
+      expect(screen.queryByRole('button', { name: 'Test' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
       await waitFor(() =>
-        expect(tauri.benchSttConnection).toHaveBeenCalledWith(
+        expect(tauri.probeSttModel).toHaveBeenCalledWith(
           'fake-key',
           'groq-whisper',
-          undefined,
           'whisper-new',
+          undefined,
         ),
       )
+      expect(tauri.benchSttConnection).not.toHaveBeenCalled()
     })
 
     it('shows failed status and selects custom models', async () => {

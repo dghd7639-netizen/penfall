@@ -392,6 +392,7 @@
     "aliyunUnsupportedCount": "{{count}} more not supported",
     "aliyunSearchWorkspaceRequired": "Enter a valid Workspace ID. Mainland model search and Qwen-Audio tests require it.",
     "sttSearchModelsHint": "Search tests each model with silent audio and may incur a small charge.",
+    "sttSearchTestSuccess": "Test succeeded; found {{count}} supported models",
     "sttModelProbeSummary": "{{ok}}/{{total}} speech recognition models connected",
     "modelProbeSummary": "{{ok}} of {{total}} language models connected",
     "modelsAvailable": "{{count}} models available",

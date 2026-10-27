@@ -394,6 +394,7 @@
     "aliyunUnsupportedCount": "{{count}} más no compatibles",
     "aliyunSearchWorkspaceRequired": "Introduce un ID de espacio de trabajo válido. Es necesario para buscar modelos en China continental y probar Qwen-Audio.",
     "sttSearchModelsHint": "La búsqueda prueba cada modelo con audio silencioso y puede generar un pequeño coste.",
+    "sttSearchTestSuccess": "Prueba correcta; se encontraron {{count}} modelos compatibles",
     "sttModelProbeSummary": "{{ok}}/{{total}} modelos de reconocimiento de voz conectados",
     "modelProbeSummary": "{{ok}} de {{total}} modelos de lenguaje conectados",
     "modelsAvailable": "{{count}} modelos disponibles",

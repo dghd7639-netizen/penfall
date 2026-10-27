@@ -77,8 +77,9 @@ export function SttPane() {
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
   const [fetchingModels, setFetchingModels] = useState(false)
   const [probingModels, setProbingModels] = useState(false)
-  const [modelsError, setModelsError] = useState<string | null>(null)
+  const [searchedModelCount, setSearchedModelCount] = useState<number | null>(null)
   const modelRunRef = useRef(0)
+  const previousSearchableRef = useRef(false)
 
   const isCloud = config.stt_provider === 'cloud'
   const isAppleSpeech = config.stt_provider === APPLE_SPEECH_PROVIDER
@@ -141,7 +142,13 @@ export function SttPane() {
     setModelMenuOpen(false)
     setFetchingModels(false)
     setProbingModels(false)
-    setModelsError(null)
+    setSearchedModelCount(null)
+    setTestErrorMessage(null)
+    if (searchable || previousSearchableRef.current) {
+      setSttTestStatus('idle')
+      setSttLatencyMs(null)
+    }
+    previousSearchableRef.current = searchable
     return () => {
       modelRunRef.current += 1
     }
@@ -152,6 +159,9 @@ export function SttPane() {
     config.stt_aliyun_workspace_id,
     config.stt_volcengine_resource_id,
     apiKeyDraft,
+    searchable,
+    setSttLatencyMs,
+    setSttTestStatus,
   ])
 
   const handleSearchModels = async () => {
@@ -162,16 +172,19 @@ export function SttPane() {
     setModels([])
     setAliyunModels([])
     setModelProbes({})
-    setModelsError(null)
+    setSearchedModelCount(null)
+    setTestErrorMessage(null)
+    setSttLatencyMs(null)
+    setSttTestStatus('testing')
     setFetchingModels(true)
+    let listAccepted = false
     try {
       if (
         isAliyun &&
         config.stt_aliyun_qwen_region === 'china-mainland' &&
         !config.stt_aliyun_workspace_id.trim()
       ) {
-        setModelsError(t('settings.aliyunSearchWorkspaceRequired'))
-        return
+        throw new Error(t('settings.aliyunSearchWorkspaceRequired'))
       }
       const response = isAliyun
         ? await fetchAliyunSttModels(
@@ -183,11 +196,15 @@ export function SttPane() {
           )
         : await fetchSttModels(apiKeyDraft, provider, baseUrl)
       if (!isCurrent()) return
+      if (response.length === 0) throw new Error(t('settings.connectionFailed'))
       const list = isAliyun
         ? (response as AliyunSttModel[])
             .filter((model) => model.supported && model.provider)
             .map((model) => model.id)
         : (response as string[])
+      listAccepted = true
+      setSearchedModelCount(list.length)
+      setSttTestStatus('success')
       if (isAliyun) setAliyunModels(response as AliyunSttModel[])
       setModels(list)
       setModelMenuOpen(true)
@@ -232,7 +249,12 @@ export function SttPane() {
       await Promise.all(Array.from({ length: Math.min(4, list.length) }, worker))
       if (isCurrent()) setProbingModels(false)
     } catch (error) {
-      if (isCurrent()) setModelsError(error instanceof Error ? error.message : String(error ?? ''))
+      if (isCurrent() && !listAccepted) {
+        setTestErrorMessage(
+          error instanceof Error ? error.message : typeof error === 'string' ? error : null,
+        )
+        setSttTestStatus('error')
+      }
     } finally {
       if (isCurrent()) setFetchingModels(false)
     }
@@ -256,9 +278,6 @@ export function SttPane() {
       })
       setCredentialErrorMessage(null)
     } else updateConfig({ stt_models: { ...config.stt_models, [config.stt_provider]: model } })
-    setSttTestStatus('idle')
-    setSttLatencyMs(null)
-    setTestErrorMessage(null)
   }
 
   const modelField = searchable && (
@@ -404,11 +423,6 @@ export function SttPane() {
       <p className="mt-1.5 text-[11px] text-text-tertiary">
         {t(isAliyun ? 'settings.aliyunSearchModelsHint' : 'settings.sttSearchModelsHint')}
       </p>
-      {modelsError !== null && (
-        <p className="mt-2 text-[12px] text-error">
-          {modelsError || t('settings.connectionFailed')}
-        </p>
-      )}
     </FormField>
   )
 
@@ -530,14 +544,7 @@ export function SttPane() {
     setTestErrorMessage(null)
     try {
       let ms: number
-      if (isCustomWhisper) {
-        ms = await benchSttConnection(
-          apiKeyDraft,
-          config.stt_provider,
-          config.stt_custom_base_url,
-          config.stt_custom_model,
-        )
-      } else if (isVolcengineDoubao) {
+      if (isVolcengineDoubao) {
         ms = await benchSttConnection(
           apiKeyDraft,
           config.stt_provider,
@@ -545,19 +552,6 @@ export function SttPane() {
           undefined,
           volcengineResourceId,
         )
-      } else if (isAliyunQwen3 || isAliyunQwenAudio) {
-        ms = await benchSttConnection(
-          apiKeyDraft,
-          config.stt_provider,
-          undefined,
-          undefined,
-          undefined,
-          isAliyunQwenAudio
-            ? `${config.stt_aliyun_qwen_region}/${config.stt_aliyun_workspace_id.trim()}`
-            : config.stt_aliyun_qwen_region,
-        )
-      } else if (config.stt_models?.[config.stt_provider] && searchable) {
-        ms = await benchSttConnection(apiKeyDraft, config.stt_provider, undefined, selectedModel)
       } else {
         ms = await benchSttConnection(apiKeyDraft, config.stt_provider)
       }
@@ -816,9 +810,6 @@ export function SttPane() {
 
               {modelField}
               <div>
-                <p className="text-[11px] text-text-tertiary mt-1.5">
-                  {t('settings.customSttSetupHint')}
-                </p>
                 {sttDiagnostics && (
                   <p
                     className={`flex items-center gap-1.5 text-[11px] mt-1.5 min-w-0 ${
@@ -941,19 +932,33 @@ export function SttPane() {
                 placeholder={t('settings.enterApiKey')}
                 className="flex-1 px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
               />
-              <button
-                onClick={handleTest}
-                disabled={!canTest || sttTestStatus === 'testing'}
-                className="px-4 py-2.5 bg-accent text-on-accent rounded-[10px] text-[13px] border-none cursor-pointer hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5"
-              >
-                {sttTestStatus === 'testing' && <Loader2 size={14} className="animate-spin" />}
-                {t('settings.test')}
-              </button>
+              {!searchable && (
+                <button
+                  onClick={handleTest}
+                  disabled={!canTest || sttTestStatus === 'testing'}
+                  className="px-4 py-2.5 bg-accent text-on-accent rounded-[10px] text-[13px] border-none cursor-pointer hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5"
+                >
+                  {sttTestStatus === 'testing' && <Loader2 size={14} className="animate-spin" />}
+                  {t('settings.test')}
+                </button>
+              )}
             </div>
+            {searchable && sttTestStatus === 'testing' && (
+              <p
+                className="flex items-center gap-1 text-[12px] text-text-secondary mt-2"
+                role="status"
+              >
+                <Loader2 size={13} className="animate-spin" /> {t('settings.healthChecking')}
+              </p>
+            )}
             {sttTestStatus === 'success' && (
               <p className="flex items-center gap-1 text-[12px] text-success mt-2">
                 <CheckCircle2 size={13} />{' '}
-                {sttLatencyMs !== null ? `${sttLatencyMs}ms` : t('settings.connectionSuccess')}
+                {searchable && searchedModelCount !== null
+                  ? t('settings.sttSearchTestSuccess', { count: searchedModelCount })
+                  : sttLatencyMs !== null
+                    ? `${sttLatencyMs}ms`
+                    : t('settings.connectionSuccess')}
               </p>
             )}
             {(sttTestStatus === 'error' || testErrorMessage) && (

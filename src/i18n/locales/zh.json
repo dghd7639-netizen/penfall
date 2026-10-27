@@ -392,6 +392,7 @@
     "aliyunUnsupportedCount": "另有 {{count}} 个暂不支持",
     "aliyunSearchWorkspaceRequired": "请输入有效的业务空间 ID；中国内地的模型搜索和 Qwen-Audio 测试需要此 ID。",
     "sttSearchModelsHint": "搜索后会向每个模型发送一段静音进行测试，可能产生少量费用。",
+    "sttSearchTestSuccess": "测试成功，找到 {{count}} 个受支持的模型",
     "sttModelProbeSummary": "{{ok}}/{{total}} 个语音识别模型可连通",
     "modelProbeSummary": "{{ok}}/{{total}} 个语言模型可连通",
     "modelsAvailable": "{{count}} 个模型可用",

@@ -394,6 +394,7 @@
     "aliyunUnsupportedCount": "Ещё {{count}} не поддерживаются",
     "aliyunSearchWorkspaceRequired": "Введите действительный ID рабочего пространства: он нужен для поиска в материковом Китае и проверки Qwen-Audio.",
     "sttSearchModelsHint": "Поиск проверяет каждую модель с помощью тихого аудио и может повлечь небольшую плату.",
+    "sttSearchTestSuccess": "Проверка успешна: найдено поддерживаемых моделей: {{count}}",
     "sttModelProbeSummary": "Подключено моделей распознавания речи: {{ok}}/{{total}}",
     "modelProbeSummary": "Подключено {{ok}} из {{total}} языковых моделей",
     "modelsAvailable": "Доступно моделей: {{count}}",

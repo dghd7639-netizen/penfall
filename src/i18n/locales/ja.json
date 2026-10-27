@@ -394,6 +394,7 @@
     "aliyunUnsupportedCount": "他に {{count}} 件が未対応",
     "aliyunSearchWorkspaceRequired": "有効なワークスペース ID を入力してください。中国本土でのモデル検索と Qwen-Audio テストに必要です。",
     "sttSearchModelsHint": "検索後、無音音声で各モデルをテストします。少額の費用が発生する場合があります。",
+    "sttSearchTestSuccess": "テスト成功：対応モデルが {{count}} 件見つかりました",
     "sttModelProbeSummary": "音声認識モデル {{ok}}/{{total}} 件に接続",
     "modelProbeSummary": "{{total}} 件中 {{ok}} 件の言語モデルに接続できました",
     "modelsAvailable": "{{count}}件のモデルが利用可能",
