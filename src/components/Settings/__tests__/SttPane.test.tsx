@@ -251,27 +251,36 @@ describe('SttPane', () => {
       expect(screen.queryByRole('option', { name: /Qwen-Audio/ })).toBeNull()
     })
 
-    it('offers both Alibaba Cloud models and switches between them', () => {
+    it('offers both default Alibaba models in one read-only field before searching', () => {
       mockAppStore.config.stt_provider = 'aliyun-qwen3-asr'
       render(<SttPane />)
 
       const model = screen.getByLabelText('Model')
-      expect(model).toHaveValue('aliyun-qwen3-asr')
+      expect(model).toHaveValue('qwen3-asr-flash-realtime')
+      expect(model).toHaveAttribute('readonly')
+      expect(screen.queryByLabelText('settings.aliyunModelId')).not.toBeInTheDocument()
+      expect(screen.getAllByText('Model')).toHaveLength(1)
       expect(screen.getByLabelText('Workspace ID')).toBeInTheDocument()
-
-      fireEvent.change(model, { target: { value: 'aliyun-qwen-audio' } })
+      fireEvent.click(model)
+      const list = screen.getByRole('listbox')
+      expect(within(list).getByText('qwen3-asr-flash-realtime')).toBeInTheDocument()
+      fireEvent.click(within(list).getByText('qwen-audio-3.0-asr-flash-streaming'))
       expect(mockAppStore.updateConfig).toHaveBeenCalledWith({
         stt_provider: 'aliyun-qwen-audio',
+        stt_models: { 'aliyun-qwen-audio': 'qwen-audio-3.0-asr-flash-streaming' },
       })
+      expect(mockAppStore.setSttTestStatus).toHaveBeenCalledWith('idle')
+      expect(mockAppStore.setSttLatencyMs).toHaveBeenCalledWith(null)
+      expect(tauri.fetchSttModels).not.toHaveBeenCalled()
     })
 
-    it('keeps Alibaba Cloud selected and asks for a Workspace ID for Qwen-Audio 3.0', () => {
+    it('displays the selected Alibaba model id and its default when none is saved', () => {
       mockAppStore.config.stt_provider = 'aliyun-qwen-audio'
-      render(<SttPane />)
-
-      expect(screen.getByRole('option', { name: 'Alibaba Cloud' })).toHaveValue('aliyun-qwen3-asr')
-      expect(screen.getByLabelText('Model')).toHaveValue('aliyun-qwen-audio')
-      expect(screen.getByLabelText('Workspace ID')).toBeInTheDocument()
+      const { rerender } = render(<SttPane />)
+      expect(screen.getByLabelText('Model')).toHaveValue('qwen-audio-3.0-asr-flash-streaming')
+      mockAppStore.config.stt_models = { 'aliyun-qwen-audio': 'qwen-audio-3.1-asr-flash-streaming' }
+      rerender(<SttPane />)
+      expect(screen.getByLabelText('Model')).toHaveValue('qwen-audio-3.1-asr-flash-streaming')
     })
 
     it('shows a persisted Beijing or Singapore region selector for Aliyun Qwen3', () => {
@@ -1132,6 +1141,51 @@ describe('SttPane', () => {
         stt_models: { 'aliyun-qwen-audio': model },
       })
     })
+
+    it('shows Alibaba search status and keeps the selected model and defaults without duplicates', async () => {
+      mockAppStore.config.stt_provider = 'aliyun-qwen3-asr'
+      mockAppStore.config.stt_api_key = 'fake-key'
+      mockAppStore.config.stt_aliyun_workspace_id = 'ws-test'
+      const selected = 'qwen3-asr-flash-realtime-20260101'
+      const failed = 'qwen-audio-3.1-asr-flash-streaming'
+      mockAppStore.config.stt_models = { 'aliyun-qwen3-asr': selected }
+      vi.mocked(tauri.fetchSttModels).mockResolvedValue(['qwen3-asr-flash-realtime', failed])
+      let finish!: (value: number) => void
+      vi.mocked(tauri.probeSttModel).mockImplementation((_key, _provider, model) =>
+        model === failed
+          ? Promise.reject('HTTP 403')
+          : new Promise((resolve) => {
+              finish = resolve
+            }),
+      )
+      const { container } = render(<SttPane />)
+      const search = screen.getByRole('button', { name: 'settings.searchModels' })
+      expect(search).toHaveTextContent('settings.searchModels')
+      expect(search).toHaveAttribute('title', 'settings.searchModels')
+      fireEvent.click(search)
+      const list = await screen.findByRole('listbox')
+      await waitFor(() => expect(within(list).getByTitle('HTTP 403')).toBeInTheDocument())
+      expect(within(list).getByText(selected)).toBeInTheDocument()
+      expect(screen.getByLabelText('Model')).toHaveValue(selected)
+      expect(within(list).getAllByText('qwen3-asr-flash-realtime')).toHaveLength(1)
+      expect(within(list).getByText('qwen-audio-3.0-asr-flash-streaming')).toBeInTheDocument()
+      expect(container.querySelector('[role="listbox"] .animate-spin')).toBeInTheDocument()
+      expect(screen.getByText('settings.modelProbeProgress')).toBeInTheDocument()
+      finish(42)
+      await screen.findByText('42 ms')
+      expect(screen.getByText('settings.sttModelProbeSummary')).toBeInTheDocument()
+    })
+
+    it.each(['openai-whisper', 'groq-whisper', 'siliconflow', 'custom-whisper'])(
+      'labels the search button for %s',
+      (provider) => {
+        mockAppStore.config.stt_provider = provider
+        render(<SttPane />)
+        expect(screen.getByRole('button', { name: 'settings.searchModels' })).toHaveTextContent(
+          'settings.searchModels',
+        )
+      },
+    )
 
     it('cancels queued Alibaba probes when workspace changes', async () => {
       mockAppStore.config.stt_provider = 'aliyun-qwen3-asr'

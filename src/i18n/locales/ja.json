@@ -386,7 +386,6 @@
     "searchModelsHint": "検索するとプロバイダーの言語モデルを一覧表示し、各モデルに 1 トークンのリクエストを送って接続を確認します。",
     "modelProbeFailed": "失敗",
     "modelProbeProgress": "テスト中 {{done}}/{{total}}…",
-    "aliyunModelId": "モデル ID",
     "aliyunSearchModelsHint": "このアプリが対応する Qwen3 リアルタイムと Qwen-Audio ストリーミングのみ表示します。他の ASR モデルはプロトコルが異なるため非表示です。テストには料金がかかる場合があります。",
     "aliyunSearchWorkspaceRequired": "有効なワークスペース ID を入力してください。中国本土でのモデル検索と Qwen-Audio テストに必要です。",
     "sttSearchModelsHint": "検索後、無音音声で各モデルをテストします。少額の費用が発生する場合があります。",

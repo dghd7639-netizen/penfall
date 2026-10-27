@@ -386,7 +386,6 @@
     "searchModelsHint": "검색하면 제공업체의 언어 모델을 나열하고 각 모델에 1토큰 요청을 보내 연결을 테스트합니다.",
     "modelProbeFailed": "실패",
     "modelProbeProgress": "테스트 중 {{done}}/{{total}}…",
-    "aliyunModelId": "모델 ID",
     "aliyunSearchModelsHint": "앱이 지원하는 Qwen3 실시간 및 Qwen-Audio 스트리밍 모델만 표시합니다. 다른 ASR 모델은 프로토콜이 달라 숨깁니다. 테스트에 요금이 발생할 수 있습니다.",
     "aliyunSearchWorkspaceRequired": "유효한 작업 공간 ID를 입력하세요. 중국 본토 모델 검색과 Qwen-Audio 테스트에 필요합니다.",
     "sttSearchModelsHint": "검색 후 무음 오디오로 각 모델을 테스트하며 소액의 요금이 발생할 수 있습니다.",

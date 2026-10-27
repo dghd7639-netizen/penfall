@@ -386,7 +386,6 @@
     "searchModelsHint": "La ricerca elenca i modelli linguistici del fornitore e invia a ciascuno una richiesta da 1 token per testare la connessione.",
     "modelProbeFailed": "Non riuscito",
     "modelProbeProgress": "Test in corso {{done}}/{{total}}…",
-    "aliyunModelId": "ID modello",
     "aliyunSearchModelsHint": "Sono mostrati solo i modelli Qwen3 in tempo reale e Qwen-Audio streaming supportati; gli altri modelli ASR usano protocolli diversi. I test possono comportare costi.",
     "aliyunSearchWorkspaceRequired": "Inserisci un ID area di lavoro valido, necessario per la ricerca nella Cina continentale e i test Qwen-Audio.",
     "sttSearchModelsHint": "La ricerca prova ogni modello con audio silenzioso e può comportare un piccolo costo.",

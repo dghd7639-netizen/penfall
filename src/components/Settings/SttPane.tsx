@@ -108,6 +108,16 @@ export function SttPane() {
   const selectedModel = isCustomWhisper
     ? config.stt_custom_model
     : (config.stt_models?.[config.stt_provider] ?? DEFAULT_STT_MODELS[config.stt_provider] ?? '')
+  const displayedModels = isAliyun
+    ? [
+        ...new Set([
+          DEFAULT_STT_MODELS['aliyun-qwen3-asr'],
+          DEFAULT_STT_MODELS['aliyun-qwen-audio'],
+          ...models,
+          selectedModel,
+        ]),
+      ]
+    : models
   const modelProbeResults = Object.values(modelProbes)
   const modelProbeDone = modelProbeResults.filter(
     (p) => p.status === 'ok' || p.status === 'error',
@@ -218,6 +228,7 @@ export function SttPane() {
         stt_provider: provider,
         stt_models: { ...config.stt_models, [provider]: model },
       })
+      setCredentialErrorMessage(null)
     } else updateConfig({ stt_models: { ...config.stt_models, [config.stt_provider]: model } })
     setSttTestStatus('idle')
     setSttLatencyMs(null)
@@ -225,20 +236,36 @@ export function SttPane() {
   }
 
   const modelField = searchable && (
-    <FormField label={t(isAliyun ? 'settings.aliyunModelId' : 'settings.customSttModel')}>
+    <FormField label={t(isAliyun ? 'settings.aliyunModel' : 'settings.customSttModel')}>
       <div className="flex gap-2">
         <input
-          aria-label={t(isAliyun ? 'settings.aliyunModelId' : 'settings.customSttModel')}
+          aria-label={t(isAliyun ? 'settings.aliyunModel' : 'settings.customSttModel')}
           value={selectedModel}
           readOnly={isAliyun}
+          role={isAliyun ? 'combobox' : undefined}
+          aria-expanded={isAliyun ? modelMenuOpen : undefined}
+          aria-controls={isAliyun ? 'stt-model-list' : undefined}
+          onClick={isAliyun ? () => setModelMenuOpen((open) => !open) : undefined}
+          onKeyDown={
+            isAliyun
+              ? (event) => {
+                  if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
+                    event.preventDefault()
+                    setModelMenuOpen(true)
+                  } else if (event.key === 'Escape') {
+                    setModelMenuOpen(false)
+                  }
+                }
+              : undefined
+          }
           onChange={(e) => selectModel(e.target.value)}
           placeholder={t('settings.customSttModelPlaceholder')}
           className="min-w-0 flex-1 px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
         />
-        {models.length > 0 && (
+        {displayedModels.length > 0 && (
           <button
             type="button"
-            aria-label={t('settings.modelsAvailable', { count: models.length })}
+            aria-label={t('settings.modelsAvailable', { count: displayedModels.length })}
             aria-expanded={modelMenuOpen}
             onClick={() => setModelMenuOpen(!modelMenuOpen)}
             className="px-3 bg-bg-secondary border border-border rounded-[10px] text-text-secondary"
@@ -256,21 +283,23 @@ export function SttPane() {
             probingModels ||
             (isCustomWhisper ? !config.stt_custom_base_url.trim() : !apiKeyDraft.trim())
           }
-          className="px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-text-secondary disabled:opacity-40 disabled:cursor-not-allowed"
+          className="px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-text-secondary disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 whitespace-nowrap"
         >
           {fetchingModels || probingModels ? (
             <Loader2 size={14} className="animate-spin" />
           ) : (
             <RefreshCw size={14} />
           )}
+          {t('settings.searchModels')}
         </button>
       </div>
-      {modelMenuOpen && models.length > 0 && (
+      {modelMenuOpen && displayedModels.length > 0 && (
         <ul
+          id="stt-model-list"
           role="listbox"
           className="mt-2 max-h-60 overflow-y-auto rounded-[10px] border border-border bg-bg-secondary py-1"
         >
-          {models.map((model) => {
+          {displayedModels.map((model) => {
             const probe = modelProbes[model]
             return (
               <li key={model} role="option" aria-selected={selectedModel === model}>
@@ -787,26 +816,6 @@ export function SttPane() {
                     {t(resource.labelKey)}
                   </option>
                 ))}
-              </select>
-            </FormField>
-          )}
-
-          {isAliyun && (
-            <FormField label={t('settings.aliyunModel')}>
-              <select
-                aria-label={t('settings.aliyunModel')}
-                value={config.stt_provider}
-                onChange={(e) => {
-                  updateConfig({ stt_provider: e.target.value as typeof config.stt_provider })
-                  setSttTestStatus('idle')
-                  setSttLatencyMs(null)
-                  setTestErrorMessage(null)
-                  setCredentialErrorMessage(null)
-                }}
-                className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
-              >
-                <option value="aliyun-qwen3-asr">{t('settings.aliyunModelQwen3')}</option>
-                <option value="aliyun-qwen-audio">{t('settings.aliyunModelQwenAudio')}</option>
               </select>
             </FormField>
           )}
