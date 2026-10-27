@@ -67,6 +67,9 @@ windows-sys = { version = "0.59", features = [
 keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
 block2 = "0.5"
 objc2 = { version = "0.5", features = ["exception"] }
+# Local speech recognition. Static link: a signed app with the hardened runtime refuses
+# dylibs that are not signed by the same Team ID, so no libraries are bundled.
+sherpa-onnx = "=1.13.8"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3.6.3", default-features = false, features = ["linux-native-sync-persistent", "crypto-rust"] }

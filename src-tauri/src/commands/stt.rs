@@ -96,6 +96,7 @@ async fn check_volcengine_doubao_connection(
         managed_audio: None,
         provider_region: None,
         model: None,
+        model_dir: None,
     };
     provider.connect(&config).await.map_err(|e| e.to_string())?;
     let _ = provider.disconnect().await;
@@ -117,6 +118,7 @@ async fn check_aliyun_qwen_audio_connection(
         managed_audio: None,
         provider_region,
         model: None,
+        model_dir: None,
     };
     provider
         .connect(&config)
@@ -144,6 +146,7 @@ async fn check_aliyun_qwen3_connection(
         managed_audio: None,
         provider_region: region,
         model: None,
+        model_dir: None,
     };
     provider
         .connect(&config)
@@ -332,6 +335,23 @@ fn build_stt_provider_diagnostics(
             api_key_configured: false,
             ready: true,
             issues: Vec::new(),
+        },
+        stt::config::LOCAL_SENSEVOICE_PROVIDER => SttProviderDiagnostics {
+            provider: provider.to_string(),
+            kind: "builtinLocal".to_string(),
+            endpoint: None,
+            model: Some("SenseVoice Small".to_string()),
+            requires_api_key: false,
+            api_key_configured: false,
+            ready: false,
+            issues: vec![diagnostic_issue(
+                "local_model_not_ready",
+                if cfg!(target_os = "macos") {
+                    "Local recognition model is not downloaded"
+                } else {
+                    "Local recognition is macOS-only"
+                },
+            )],
         },
         stt::config::APPLE_SPEECH_PROVIDER => build_apple_speech_diagnostics(
             provider,
@@ -1098,6 +1118,7 @@ pub async fn test_stt_connection(
                 .await
                 .is_ok(),
         ),
+        stt::config::LOCAL_SENSEVOICE_PROVIDER => Ok(false),
         stt::config::APPLE_SPEECH_PROVIDER => {
             let authorization = stt::apple_speech::request_apple_speech_authorization()
                 .map_err(|e| e.to_string())?;
@@ -1442,6 +1463,11 @@ pub async fn bench_stt_connection(
             check_aliyun_qwen_audio_connection(&api_key, provider_region).await?;
             Ok(t0.elapsed().as_millis() as u32)
         }
+        stt::config::LOCAL_SENSEVOICE_PROVIDER => Err(if cfg!(target_os = "macos") {
+            "Local recognition model is not downloaded".to_string()
+        } else {
+            "Local recognition is macOS-only".to_string()
+        }),
         stt::config::APPLE_SPEECH_PROVIDER => {
             if stt::apple_speech::is_available_on_current_platform() {
                 Ok(0)

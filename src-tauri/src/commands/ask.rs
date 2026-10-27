@@ -679,6 +679,7 @@ fn build_ask_stt_config(
             chrono::Utc::now().timestamp(),
         ),
         provider_region: stt::provider_region_setting(config),
+        model_dir: None,
         model: config.stt_models.get(&config.stt_provider).cloned(),
     }
 }

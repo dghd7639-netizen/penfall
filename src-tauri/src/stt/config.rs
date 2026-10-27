@@ -7,6 +7,7 @@
 ///
 use super::whisper_compat::WhisperCompatConfig;
 
+pub const LOCAL_SENSEVOICE_PROVIDER: &str = "local-sensevoice";
 pub const APPLE_SPEECH_PROVIDER: &str = "apple-speech";
 pub const CUSTOM_WHISPER_PROVIDER: &str = "custom-whisper";
 pub const CUSTOM_WHISPER_PRESET_SPEACHES: &str = "speaches";
@@ -126,7 +127,7 @@ pub fn selected_whisper_config(config: &crate::storage::AppConfig) -> Option<Whi
 pub fn stt_provider_requires_api_key(provider: &str) -> bool {
     !matches!(
         provider,
-        "cloud" | CUSTOM_WHISPER_PROVIDER | APPLE_SPEECH_PROVIDER
+        "cloud" | CUSTOM_WHISPER_PROVIDER | APPLE_SPEECH_PROVIDER | LOCAL_SENSEVOICE_PROVIDER
     )
 }
 
@@ -189,6 +190,7 @@ mod tests {
     #[test]
     fn apple_speech_is_builtin_local_and_does_not_require_api_key() {
         assert!(!stt_provider_requires_api_key(APPLE_SPEECH_PROVIDER));
+        assert!(!stt_provider_requires_api_key(LOCAL_SENSEVOICE_PROVIDER));
         assert!(get_whisper_config(APPLE_SPEECH_PROVIDER).is_none());
     }
 

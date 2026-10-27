@@ -170,6 +170,15 @@ fn static_provider_capability(provider_id: &str) -> SttRecordingCapability {
             RecordingLimitSource::Provider,
             "recordingLimits.reasons.providerDuration",
         ),
+        "local-sensevoice" => capability(
+            provider_id,
+            SttTransport::LocalBuffered,
+            600,
+            600,
+            Some(CLIENT_FILE_BUFFER_BYTES),
+            RecordingLimitSource::ClientBuffer,
+            "recordingLimits.reasons.clientBuffer",
+        ),
         "apple-speech" => capability(
             provider_id,
             SttTransport::LocalBuffered,
@@ -408,6 +417,13 @@ mod tests {
                 30,
                 30,
                 RecordingLimitSource::Provider,
+            ),
+            (
+                "local-sensevoice",
+                SttTransport::LocalBuffered,
+                600,
+                600,
+                RecordingLimitSource::ClientBuffer,
             ),
             (
                 "apple-speech",

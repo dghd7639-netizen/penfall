@@ -366,6 +366,7 @@ fn history_provider_kind(config: &storage::AppConfig) -> storage::HistoryProvide
     }
     if provider == "ollama"
         || provider == "apple-speech"
+        || provider == stt::config::LOCAL_SENSEVOICE_PROVIDER
         || (provider == "custom-whisper"
             && (config.stt_custom_base_url.contains("localhost")
                 || config.stt_custom_base_url.contains("127.0.0.1")))
@@ -1369,6 +1370,7 @@ impl PipelineHandle {
                 chrono::Utc::now().timestamp(),
             ),
             provider_region: stt::provider_region_setting(&config_data),
+            model_dir: None,
             model: config_data
                 .stt_models
                 .get(&config_data.stt_provider)
@@ -3187,6 +3189,7 @@ impl PipelineHandle {
                 "https://openspeech.bytedance.com/api/v3/sauc/bigmodel_async".to_string(),
                 false,
             )),
+            stt::config::LOCAL_SENSEVOICE_PROVIDER => None,
             stt::config::CUSTOM_WHISPER_PROVIDER => {
                 stt::config::normalize_custom_whisper_endpoint(&config.stt_custom_base_url)
                     .ok()

@@ -275,6 +275,7 @@ mod tests {
                 managed_audio: None,
                 provider_region: None,
                 model: None,
+                model_dir: None,
             })
             .await;
 

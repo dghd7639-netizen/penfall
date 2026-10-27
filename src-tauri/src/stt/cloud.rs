@@ -564,6 +564,7 @@ mod tests {
             managed_audio: Some(managed_config()),
             provider_region: None,
             model: None,
+            model_dir: None,
         }
     }
 
