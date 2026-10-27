@@ -258,6 +258,11 @@ impl AliyunQwenAudioProvider {
 #[async_trait]
 impl SttProvider for AliyunQwenAudioProvider {
     async fn connect(&mut self, config: &SttConfig) -> Result<(), AppError> {
+        crate::commands::stt::validate_aliyun_model_region(
+            config.model.as_deref(),
+            config.provider_region.as_deref(),
+        )
+        .map_err(AppError::Config)?;
         let api_key = config.api_key.trim();
         if api_key.is_empty() {
             return Err(AppError::Auth(
@@ -534,6 +539,43 @@ mod tests {
     }
 
     #[test]
+    fn parses_documented_paraformer_result_without_sentence_id() {
+        let event = r#"{"header":{"task_id":"2bf83b9a-baeb-4fda-8d9a-xxxxxxxxxxxx","event":"result-generated","attributes":{}},"payload":{"output":{"sentence":{"begin_time":170,"end_time":null,"text":"好，我知道了","heartbeat":false,"sentence_end":true,"words":[{"begin_time":170,"end_time":295,"text":"好","punctuation":"，"}]}},"usage":{"duration":3}}}"#;
+        assert_eq!(
+            parse_server_message(event).unwrap(),
+            ServerEvent::Sentence {
+                id: None,
+                text: "好，我知道了".into(),
+                ended: true
+            }
+        );
+        let partial = r#"{"header":{"event":"result-generated"},"payload":{"output":{"sentence":{"text":"好","heartbeat":false,"sentence_end":false}}}}"#;
+        assert_eq!(
+            parse_server_message(partial).unwrap(),
+            ServerEvent::Sentence {
+                id: None,
+                text: "好".into(),
+                ended: false
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn paraformer_international_fails_before_connecting() {
+        let mut provider = AliyunQwenAudioProvider::new();
+        let config = SttConfig {
+            api_key: "fake-key".into(),
+            provider_region: Some(region_setting("international", "ws-test")),
+            model: Some("paraformer-realtime-v2".into()),
+            ..Default::default()
+        };
+        let error = provider.connect(&config).await.unwrap_err();
+        assert!(
+            matches!(&error, AppError::Config(message) if message == "Paraformer is only available in the China (Beijing) region")
+        );
+    }
+
+    #[test]
     fn run_task_names_the_streaming_model() {
         let mut provider = AliyunQwenAudioProvider::new();
         provider.task_id = "task-1".to_string();
@@ -574,6 +616,38 @@ mod tests {
             api_key: "fake-key".into(),
             provider_region: Some(region_setting("china-mainland", "ws-test")),
             model: Some("fun-asr-realtime-2026-02-28".into()),
+            ..Default::default()
+        };
+        provider.connect(&config).await.unwrap();
+        provider.close_probe().await;
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn paraformer_probe_waits_for_task_ack_without_audio() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+            let run = ws.next().await.unwrap().unwrap().into_text().unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&run).unwrap()["payload"]["model"],
+                "paraformer-realtime-v2"
+            );
+            ws.send(Message::Text(
+                r#"{"header":{"event":"task-started"},"payload":{}}"#.into(),
+            ))
+            .await
+            .unwrap();
+            assert!(matches!(ws.next().await, Some(Ok(Message::Close(_)))));
+        });
+        let mut provider = AliyunQwenAudioProvider::new();
+        provider.url_override = Some(format!("ws://{addr}"));
+        let config = SttConfig {
+            api_key: "fake-key".into(),
+            provider_region: Some(region_setting("china-mainland", "ws-test")),
+            model: Some("paraformer-realtime-v2".into()),
             ..Default::default()
         };
         provider.connect(&config).await.unwrap();

@@ -327,22 +327,27 @@ export function SttPane() {
         >
           {displayedModels.map((model) => {
             const probe = modelProbes[model]
-            const unsupported =
-              isAliyun &&
-              aliyunModels.some((item) => item.id === model && (!item.supported || !item.provider))
+            const entry = isAliyun ? aliyunModels.find((item) => item.id === model) : undefined
+            const unsupported = Boolean(entry && (!entry.supported || !entry.provider))
+            const beijingOnly = entry?.reason === 'beijing_only'
+            const unsupportedHint = t(
+              beijingOnly
+                ? 'settings.aliyunBeijingOnlyHint'
+                : 'settings.aliyunUnsupportedModelHint',
+            )
             return (
               <li
                 key={model}
                 role="option"
                 aria-selected={selectedModel === model}
                 aria-disabled={unsupported || undefined}
-                title={unsupported ? t('settings.aliyunUnsupportedModelHint') : undefined}
+                title={unsupported ? unsupportedHint : undefined}
               >
                 <button
                   type="button"
                   disabled={unsupported}
                   aria-disabled={unsupported || undefined}
-                  title={unsupported ? t('settings.aliyunUnsupportedModelHint') : undefined}
+                  title={unsupported ? unsupportedHint : undefined}
                   onClick={() => {
                     selectModel(model)
                     setModelMenuOpen(false)
@@ -352,7 +357,11 @@ export function SttPane() {
                   <span className="min-w-0 truncate">{model}</span>
                   {unsupported && (
                     <span className="flex-shrink-0 text-[11px]">
-                      {t('settings.aliyunUnsupportedModel')}
+                      {t(
+                        beijingOnly
+                          ? 'settings.aliyunBeijingOnly'
+                          : 'settings.aliyunUnsupportedModel',
+                      )}
                     </span>
                   )}
                   {probe?.status === 'testing' && <Loader2 size={12} className="animate-spin" />}

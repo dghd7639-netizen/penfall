@@ -391,6 +391,7 @@ export interface AliyunSttModel {
   id: string
   supported: boolean
   provider: 'aliyun-qwen3-asr' | 'aliyun-qwen-audio' | null
+  reason?: 'beijing_only' | null
 }
 
 export async function fetchAliyunSttModels(

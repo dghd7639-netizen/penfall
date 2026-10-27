@@ -1927,14 +1927,13 @@ mod tests {
             stt_provider: "aliyun-qwen-audio".into(),
             ..Default::default()
         };
-        config.stt_models.insert(
-            config.stt_provider.clone(),
-            "fun-asr-realtime-2026-02-28".into(),
-        );
+        config
+            .stt_models
+            .insert(config.stt_provider.clone(), "paraformer-realtime-v2".into());
         let saved = serde_json::to_string(&config).unwrap();
         let config: storage::AppConfig = serde_json::from_str(&saved).unwrap();
         let stt = build_ask_stt_config(&config, "fake-key".into(), "operation".into());
-        assert_eq!(stt.model.as_deref(), Some("fun-asr-realtime-2026-02-28"));
+        assert_eq!(stt.model.as_deref(), Some("paraformer-realtime-v2"));
     }
 
     #[test]

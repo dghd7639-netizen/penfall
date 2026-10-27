@@ -587,15 +587,19 @@ fn aliyun_model_family(model: &str) -> Option<&'static str> {
                         && suffix.chars().all(|c| c.is_ascii_digit() || c == '-')
                 })
     }
+    let paraformer = model
+        .strip_prefix("paraformer-realtime-v")
+        .is_some_and(|version| !version.is_empty() && version.chars().all(|c| c.is_ascii_digit()));
     if matches_family(model, "qwen3-asr-flash-realtime") {
         Some(stt::aliyun_qwen3_asr::ALIYUN_QWEN3_ASR_PROVIDER)
-    } else if [
-        "qwen-audio-3.0-asr-flash-streaming",
-        "qwen-audio-3.1-asr-flash-streaming",
-        "fun-asr-realtime",
-    ]
-    .iter()
-    .any(|base| matches_family(model, base))
+    } else if paraformer
+        || [
+            "qwen-audio-3.0-asr-flash-streaming",
+            "qwen-audio-3.1-asr-flash-streaming",
+            "fun-asr-realtime",
+        ]
+        .iter()
+        .any(|base| matches_family(model, base))
     {
         Some(stt::aliyun_qwen_audio::ALIYUN_QWEN_AUDIO_PROVIDER)
     } else {
@@ -603,11 +607,31 @@ fn aliyun_model_family(model: &str) -> Option<&'static str> {
     }
 }
 
+pub(crate) fn validate_aliyun_model_region(
+    model: Option<&str>,
+    region: Option<&str>,
+) -> Result<(), String> {
+    let model = model.unwrap_or_default();
+    let region = region
+        .unwrap_or_default()
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    if region == "international"
+        && model.starts_with("paraformer-realtime-v")
+        && aliyun_model_family(model).is_some()
+    {
+        return Err("Paraformer is only available in the China (Beijing) region".to_string());
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AliyunSttModel {
     id: String,
     supported: bool,
     provider: Option<&'static str>,
+    reason: Option<&'static str>,
 }
 
 #[derive(serde::Serialize)]
@@ -617,20 +641,27 @@ pub enum SttModelList {
     Whisper(Vec<String>),
 }
 
-fn classify_aliyun_models(mut ids: Vec<String>) -> Result<Vec<AliyunSttModel>, String> {
-    ids.sort();
-    ids.dedup();
+fn classify_aliyun_models(
+    mut ids: Vec<String>,
+    region: &str,
+) -> Result<Vec<AliyunSttModel>, String> {
     if ids.is_empty() {
         return Err("The provider returned no models".to_string());
     }
+    ids.sort();
+    ids.dedup();
     let mut models: Vec<_> = ids
         .into_iter()
         .map(|id| {
             let provider = aliyun_model_family(&id);
+            let reason = validate_aliyun_model_region(Some(&id), Some(region))
+                .err()
+                .map(|_| "beijing_only");
             AliyunSttModel {
                 id,
-                supported: provider.is_some(),
+                supported: provider.is_some() && reason.is_none(),
                 provider,
+                reason,
             }
         })
         .collect();
@@ -659,6 +690,7 @@ async fn fetch_aliyun_models(
     client: &reqwest::Client,
     key: &str,
     endpoint: &str,
+    region: &str,
 ) -> Result<Vec<AliyunSttModel>, String> {
     let client = crate::llm::client_for(endpoint, client);
     let mut page = 1u32;
@@ -715,7 +747,7 @@ async fn fetch_aliyun_models(
             .filter(|p| *p <= 1000)
             .ok_or("Model list is too large")?;
     }
-    classify_aliyun_models(result)
+    classify_aliyun_models(result, region)
 }
 
 async fn probe_aliyun_model(
@@ -725,6 +757,7 @@ async fn probe_aliyun_model(
     workspace: &str,
 ) -> Result<u32, String> {
     let family = aliyun_model_family(model).ok_or("Unsupported Alibaba model")?;
+    validate_aliyun_model_region(Some(model), Some(region))?;
     let config = stt::SttConfig {
         api_key: key.to_string(),
         provider_region: Some(
@@ -781,9 +814,14 @@ pub async fn fetch_stt_models(
         if key.is_empty() {
             return Err("Enter the API key first".to_string());
         }
-        return fetch_aliyun_models(&client, &key, &endpoint)
-            .await
-            .map(SttModelList::Aliyun);
+        return fetch_aliyun_models(
+            &client,
+            &key,
+            &endpoint,
+            region.as_deref().unwrap_or_default(),
+        )
+        .await
+        .map(SttModelList::Aliyun);
     }
     let cfg = searchable_whisper_config(&provider, base_url.as_deref(), "model")?;
     let key = resolve_config_secret(&api_key, "stt", &provider, &SystemCredentialVault)
@@ -1355,6 +1393,8 @@ mod speech_model_search_tests {
             "fun-asr-realtime",
             "fun-asr-realtime-2026-02-28",
             "fun-asr-realtime-20260228",
+            "paraformer-realtime-v1",
+            "paraformer-realtime-v2",
         ] {
             assert_eq!(aliyun_model_family(id), Some("aliyun-qwen-audio"));
         }
@@ -1362,7 +1402,12 @@ mod speech_model_search_tests {
             "qwen3-asr-flash-realtime-filetrans",
             "qwen3-asr-flash-realtime-2026-omni",
             "qwen-audio-3.2-asr-flash-streaming",
-            "paraformer-realtime-v2",
+            "paraformer-realtime-8k-v2",
+            "paraformer-realtime-8k-v1",
+            "paraformer-v2",
+            "paraformer-realtime-v2-extra",
+            "paraformer-realtime",
+            "paraformer-realtime-v",
             "fun-asr",
             "fun-asr-mtl",
             "fun-asr-filetrans",
@@ -1377,6 +1422,64 @@ mod speech_model_search_tests {
         ] {
             assert_eq!(aliyun_model_family(id), None, "{id}");
         }
+    }
+
+    #[test]
+    fn paraformer_support_depends_on_region() {
+        let ids = vec![
+            "paraformer-realtime-v2".into(),
+            "fun-asr-realtime".into(),
+            "paraformer-realtime-8k-v2".into(),
+        ];
+        let mainland = classify_aliyun_models(ids.clone(), "china-mainland").unwrap();
+        let para = mainland
+            .iter()
+            .find(|m| m.id == "paraformer-realtime-v2")
+            .unwrap();
+        assert!(para.supported && para.reason.is_none());
+        let international = classify_aliyun_models(ids, "international").unwrap();
+        let para = international
+            .iter()
+            .find(|m| m.id == "paraformer-realtime-v2")
+            .unwrap();
+        assert!(!para.supported && para.reason == Some("beijing_only"));
+        assert_eq!(
+            validate_aliyun_model_region(Some(&para.id), Some("international/ws-test"))
+                .unwrap_err(),
+            "Paraformer is only available in the China (Beijing) region"
+        );
+        assert!(validate_aliyun_model_region(
+            Some("fun-asr-realtime"),
+            Some("international/ws-test")
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn international_list_never_adds_models_the_service_did_not_return() {
+        let list =
+            classify_aliyun_models(vec!["fun-asr-realtime".into()], "international").unwrap();
+        assert_eq!(
+            list.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            vec!["fun-asr-realtime"]
+        );
+        assert!(classify_aliyun_models(vec![], "international").is_err());
+    }
+
+    #[tokio::test]
+    async fn paraformer_probe_rejects_international_before_network() {
+        let error = probe_aliyun_model(
+            "fake-key",
+            "paraformer-realtime-v2",
+            "international",
+            "ws-test",
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error,
+            "Paraformer is only available in the China (Beijing) region"
+        );
     }
 
     #[test]
@@ -1397,14 +1500,17 @@ mod speech_model_search_tests {
     #[test]
     fn stt_model_list_serializes_by_provider_without_changing_whisper_shape() {
         let aliyun = SttModelList::Aliyun(
-            classify_aliyun_models(vec!["fun-asr".into(), "qwen3-asr-flash-realtime".into()])
-                .unwrap(),
+            classify_aliyun_models(
+                vec!["fun-asr".into(), "qwen3-asr-flash-realtime".into()],
+                "china-mainland",
+            )
+            .unwrap(),
         );
         assert_eq!(
             serde_json::to_value(aliyun).unwrap(),
             serde_json::json!([
-                {"id": "qwen3-asr-flash-realtime", "supported": true, "provider": "aliyun-qwen3-asr"},
-                {"id": "fun-asr", "supported": false, "provider": null}
+                {"id": "qwen3-asr-flash-realtime", "supported": true, "provider": "aliyun-qwen3-asr", "reason": null},
+                {"id": "fun-asr", "supported": false, "provider": null, "reason": null}
             ])
         );
         assert_eq!(
@@ -1415,18 +1521,17 @@ mod speech_model_search_tests {
 
     #[test]
     fn aliyun_list_preserves_unsupported_only_and_rejects_empty() {
-        let list = classify_aliyun_models(vec![
-            "paraformer".into(),
-            "fun-asr".into(),
-            "fun-asr".into(),
-        ])
+        let list = classify_aliyun_models(
+            vec!["paraformer".into(), "fun-asr".into(), "fun-asr".into()],
+            "china-mainland",
+        )
         .unwrap();
         assert_eq!(
             list.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
             vec!["fun-asr", "paraformer"]
         );
         assert!(list.iter().all(|m| !m.supported && m.provider.is_none()));
-        assert!(classify_aliyun_models(vec![]).is_err());
+        assert!(classify_aliyun_models(vec![], "china-mainland").is_err());
     }
 
     #[tokio::test]
@@ -1459,6 +1564,7 @@ mod speech_model_search_tests {
             &reqwest::Client::new(),
             "fake-key",
             &format!("http://{addr}/api/v1/models"),
+            "china-mainland",
         )
         .await
         .unwrap();
@@ -1468,22 +1574,26 @@ mod speech_model_search_tests {
                 AliyunSttModel {
                     id: "qwen-audio-3.0-asr-flash-streaming".into(),
                     supported: true,
-                    provider: Some("aliyun-qwen-audio")
+                    provider: Some("aliyun-qwen-audio"),
+                    reason: None
                 },
                 AliyunSttModel {
                     id: "qwen3-asr-flash-realtime-20261001".into(),
                     supported: true,
-                    provider: Some("aliyun-qwen3-asr")
+                    provider: Some("aliyun-qwen3-asr"),
+                    reason: None
                 },
                 AliyunSttModel {
                     id: "fun-asr".into(),
                     supported: false,
-                    provider: None
+                    provider: None,
+                    reason: None
                 },
                 AliyunSttModel {
                     id: "paraformer".into(),
                     supported: false,
-                    provider: None
+                    provider: None,
+                    reason: None
                 },
             ]
         );

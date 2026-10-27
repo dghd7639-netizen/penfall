@@ -1302,6 +1302,66 @@ describe('SttPane', () => {
       expect(tauri.probeSttModel).not.toHaveBeenCalled()
     })
 
+    it('selects Beijing Paraformer and preserves the stored model after reopening', async () => {
+      mockAppStore.config.stt_provider = 'aliyun-qwen3-asr'
+      mockAppStore.config.stt_api_key = 'fake-key'
+      mockAppStore.config.stt_aliyun_workspace_id = 'ws-test'
+      const model = 'paraformer-realtime-v2'
+      vi.mocked(tauri.fetchAliyunSttModels).mockResolvedValue([
+        { id: model, supported: true, provider: 'aliyun-qwen-audio', reason: null },
+      ])
+      vi.mocked(tauri.probeSttModel).mockResolvedValue(25)
+      const { unmount } = render(<SttPane />)
+      fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
+      await screen.findByText('25 ms')
+      expect(tauri.probeSttModel).toHaveBeenCalledWith(
+        'fake-key',
+        'aliyun-qwen3-asr',
+        model,
+        undefined,
+        'china-mainland',
+        'ws-test',
+      )
+      fireEvent.click(screen.getByText(model))
+      expect(mockAppStore.updateConfig).toHaveBeenCalledWith({
+        stt_provider: 'aliyun-qwen-audio',
+        stt_models: { 'aliyun-qwen-audio': model },
+      })
+      unmount()
+      mockAppStore.config.stt_provider = 'aliyun-qwen-audio'
+      mockAppStore.config.stt_models = { 'aliyun-qwen-audio': model }
+      render(<SttPane />)
+      expect(screen.getByLabelText('Model')).toHaveValue(model)
+      fireEvent.click(screen.getByLabelText('Model'))
+      fireEvent.click(within(screen.getByRole('listbox')).getByText(model))
+      expect(mockAppStore.updateConfig).toHaveBeenLastCalledWith({
+        stt_provider: 'aliyun-qwen-audio',
+        stt_models: { 'aliyun-qwen-audio': model },
+      })
+    })
+
+    it('marks international Paraformer as Beijing-only and does not probe or select it', async () => {
+      mockAppStore.config.stt_provider = 'aliyun-qwen3-asr'
+      mockAppStore.config.stt_api_key = 'fake-key'
+      mockAppStore.config.stt_aliyun_qwen_region = 'international'
+      mockAppStore.config.stt_aliyun_workspace_id = 'ws-test'
+      const model = 'paraformer-realtime-v2'
+      vi.mocked(tauri.fetchAliyunSttModels).mockResolvedValue([
+        { id: model, supported: false, provider: 'aliyun-qwen-audio', reason: 'beijing_only' },
+      ])
+      render(<SttPane />)
+      fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
+      const list = await screen.findByRole('listbox')
+      const button = within(list).getByRole('button', { name: /paraformer-realtime-v2/ })
+      expect(button).toBeDisabled()
+      expect(button).toHaveTextContent('settings.aliyunBeijingOnly')
+      expect(button).toHaveAttribute('title', 'settings.aliyunBeijingOnlyHint')
+      fireEvent.click(button)
+      expect(mockAppStore.updateConfig).not.toHaveBeenCalled()
+      expect(tauri.probeSttModel).not.toHaveBeenCalled()
+      expect(screen.getByText(/Unsupported: 1/)).toBeInTheDocument()
+    })
+
     it('shows unsupported-only results and a zero-tested summary', async () => {
       mockAppStore.config.stt_provider = 'aliyun-qwen3-asr'
       mockAppStore.config.stt_api_key = 'fake-key'
