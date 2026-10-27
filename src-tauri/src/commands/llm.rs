@@ -182,29 +182,96 @@ pub async fn fetch_llm_models(
 
     let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
 
-    // OpenAI-compatible: { data: [{ id: "model-name" }] }
-    // Ollama-compatible: { models: [{ name: "model-name" }] }
-    let mut models: Vec<String> = Vec::new();
-
-    if let Some(data) = body.get("data").and_then(|d| d.as_array()) {
-        for item in data {
-            if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
-                models.push(id.to_string());
-            }
-        }
-    } else if let Some(data) = body.get("models").and_then(|d| d.as_array()) {
-        for item in data {
-            if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
-                models.push(name.to_string());
-            }
-        }
-    }
-
-    models.sort();
+    let models = language_models_from_list(&body);
     if models.is_empty() {
         return Err("The provider returned no models.".to_string());
     }
     Ok(models)
+}
+
+/// Name fragments of models that cannot answer a chat request: embeddings,
+/// rerankers, speech, image and video generators, moderation.
+const NON_LANGUAGE_MODEL_MARKERS: &[&str] = &[
+    "embed",
+    "rerank",
+    "moderation",
+    "whisper",
+    "tts",
+    "transcribe",
+    "speech",
+    "realtime",
+    "dall-e",
+    "dalle",
+    "image",
+    "imagen",
+    "sora",
+    "veo",
+    "stable-diffusion",
+    "flux",
+    "bge-",
+];
+
+/// The model names of a provider's `/models` reply that can chat, exactly as
+/// the provider spells them and sorted. A provider that describes its models
+/// (OpenRouter's output modalities, Gemini's generation methods) is believed;
+/// otherwise the name decides. When that would leave nothing, the whole list is
+/// returned so a wrong guess never hides every model.
+///
+/// OpenAI-compatible replies are `{ data: [{ id }] }`, Ollama's are
+/// `{ models: [{ name }] }`.
+fn language_models_from_list(body: &serde_json::Value) -> Vec<String> {
+    let (items, key) = match (
+        body.get("data").and_then(|d| d.as_array()),
+        body.get("models").and_then(|d| d.as_array()),
+    ) {
+        (Some(items), _) => (items, "id"),
+        (None, Some(items)) => (items, "name"),
+        (None, None) => return Vec::new(),
+    };
+
+    let mut all: Vec<(String, bool)> = items
+        .iter()
+        .filter_map(|item| {
+            let name = item.get(key).and_then(|v| v.as_str())?;
+            Some((name.to_string(), is_language_model(item, name)))
+        })
+        .collect();
+    all.sort();
+    all.dedup();
+
+    let language: Vec<String> = all
+        .iter()
+        .filter(|(_, is_language)| *is_language)
+        .map(|(name, _)| name.clone())
+        .collect();
+    if language.is_empty() {
+        all.into_iter().map(|(name, _)| name).collect()
+    } else {
+        language
+    }
+}
+
+fn is_language_model(item: &serde_json::Value, name: &str) -> bool {
+    // OpenRouter: "architecture": { "output_modalities": ["text"] }
+    if let Some(outputs) = item
+        .pointer("/architecture/output_modalities")
+        .and_then(|v| v.as_array())
+    {
+        return outputs.iter().any(|m| m.as_str() == Some("text"));
+    }
+    // Gemini: "supportedGenerationMethods": ["generateContent", ...]
+    if let Some(methods) = item
+        .get("supportedGenerationMethods")
+        .and_then(|v| v.as_array())
+    {
+        return methods
+            .iter()
+            .any(|m| m.as_str() == Some("generateContent"));
+    }
+    let lower = name.to_ascii_lowercase();
+    !NON_LANGUAGE_MODEL_MARKERS
+        .iter()
+        .any(|marker| lower.contains(marker))
 }
 
 #[cfg(test)]
@@ -254,6 +321,63 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_model_list_keeps_language_models_with_the_providers_own_names() {
+        let body = serde_json::json!({ "data": [
+            { "id": "text-embedding-3-small" },
+            { "id": "gpt-4o-mini" },
+            { "id": "whisper-1" },
+            { "id": "Qwen/Qwen2.5-7B-Instruct" },
+            { "id": "gpt-image-1" },
+            { "id": "gpt-4o-mini" },
+            { "id": "BAAI/bge-reranker-v2-m3" },
+        ]});
+
+        assert_eq!(
+            language_models_from_list(&body),
+            vec!["Qwen/Qwen2.5-7B-Instruct", "gpt-4o-mini"]
+        );
+    }
+
+    #[test]
+    fn the_model_list_reads_ollama_names() {
+        let body = serde_json::json!({ "models": [
+            { "name": "nomic-embed-text:latest" },
+            { "name": "llama3.2:latest" },
+        ]});
+
+        assert_eq!(language_models_from_list(&body), vec!["llama3.2:latest"]);
+    }
+
+    #[test]
+    fn a_providers_own_description_beats_the_name() {
+        let body = serde_json::json!({ "data": [
+            { "id": "acme/image-reader", "architecture": { "output_modalities": ["text"] } },
+            { "id": "acme/pic-maker", "architecture": { "output_modalities": ["image"] } },
+            { "id": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"] },
+            { "id": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"] },
+        ]});
+
+        assert_eq!(
+            language_models_from_list(&body),
+            vec!["acme/image-reader", "models/gemini-2.5-flash"]
+        );
+    }
+
+    #[test]
+    fn a_list_without_any_language_model_is_returned_whole() {
+        let body = serde_json::json!({ "data": [
+            { "id": "my-embedder" },
+            { "id": "my-reranker" },
+        ]});
+
+        assert_eq!(
+            language_models_from_list(&body),
+            vec!["my-embedder", "my-reranker"]
+        );
+        assert!(language_models_from_list(&serde_json::json!({})).is_empty());
+    }
 
     #[test]
     fn managed_cloud_access_requires_active_appsumo_license() {

@@ -19,7 +19,7 @@ import {
   CheckCircle2,
   XCircle,
   Loader2,
-  RefreshCw,
+  Search,
   Crown,
   ChevronDown,
   MoreHorizontal,
@@ -30,6 +30,15 @@ import { TranslationTargets } from './TranslationTargets'
 import { AppStyleMappingDialog } from './AppStyleMappingDialog'
 import { ManageAppMappingsDialog } from './ManageAppMappingsDialog'
 import { SkipPolishSetting } from './SkipPolishSetting'
+
+/** How many models are tested at once after a search. */
+const MODEL_PROBE_CONCURRENCY = 4
+
+type ModelProbe =
+  | { status: 'queued' }
+  | { status: 'testing' }
+  | { status: 'ok'; ms: number }
+  | { status: 'error'; message: string }
 
 export function LlmPane() {
   const config = useAppStore((s) => s.config)
@@ -56,6 +65,10 @@ export function LlmPane() {
   const [fetchingModels, setFetchingModels] = useState(false)
   const [modelsError, setModelsError] = useState<string | null>(null)
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
+  const [modelProbes, setModelProbes] = useState<Record<string, ModelProbe>>({})
+  const [probingModels, setProbingModels] = useState(false)
+  // Bumped to abandon a running batch of model tests (a new search, or new credentials).
+  const probeRunRef = useRef(0)
   const [testErrorMessage, setTestErrorMessage] = useState<string | null>(null)
   const [credentialErrorMessage, setCredentialErrorMessage] = useState<string | null>(null)
   const [polishAdvancedOpen, setPolishAdvancedOpen] = useState(hasCustomPolishConfig)
@@ -170,7 +183,7 @@ export function LlmPane() {
 
   const doFetchModels = useCallback(
     async (apiKey: string, provider: string, baseUrl: string, manual = false) => {
-      if (!baseUrl) return false
+      if (!baseUrl) return null
       setFetchingModels(true)
       if (manual) setModelsError(null)
       try {
@@ -178,7 +191,7 @@ export function LlmPane() {
         setModels(list)
         setModelsError(null)
         if (manual) setModelMenuOpen(true)
-        return true
+        return list
       } catch (error) {
         // Keep any cached list: clearing it would re-trigger the auto-fetch effect below.
         if (manual) {
@@ -186,13 +199,69 @@ export function LlmPane() {
             error instanceof Error ? error.message : typeof error === 'string' ? error : '',
           )
         }
-        return false
+        return null
       } finally {
         setFetchingModels(false)
       }
     },
     [setModels],
   )
+
+  const cancelModelProbes = useCallback(() => {
+    probeRunRef.current += 1
+    setModelProbes({})
+    setProbingModels(false)
+  }, [])
+
+  // Sends the one-token connection test to every listed model, a few at a time.
+  const probeModels = useCallback(
+    async (list: string[], apiKey: string, provider: string, baseUrl: string) => {
+      const run = ++probeRunRef.current
+      const isCurrent = () => probeRunRef.current === run
+      setModelProbes(Object.fromEntries(list.map((m) => [m, { status: 'queued' } as ModelProbe])))
+      setProbingModels(list.length > 0)
+
+      let next = 0
+      const worker = async () => {
+        while (isCurrent() && next < list.length) {
+          const model = list[next++]
+          setModelProbes((probes) => ({ ...probes, [model]: { status: 'testing' } }))
+          let result: ModelProbe
+          try {
+            result = {
+              status: 'ok',
+              ms: await benchLlmConnection(apiKey, provider, baseUrl, model),
+            }
+          } catch (error) {
+            result = {
+              status: 'error',
+              message: error instanceof Error ? error.message : String(error ?? ''),
+            }
+          }
+          if (!isCurrent()) return
+          setModelProbes((probes) => ({ ...probes, [model]: result }))
+        }
+      }
+      await Promise.all(
+        Array.from({ length: Math.min(MODEL_PROBE_CONCURRENCY, list.length) }, worker),
+      )
+      if (isCurrent()) setProbingModels(false)
+    },
+    [],
+  )
+
+  const handleSearchModels = async () => {
+    cancelModelProbes()
+    const list = await doFetchModels(llmApiKey, config.llm_provider, config.llm_base_url, true)
+    if (list && list.length > 0) {
+      await probeModels(list, llmApiKey, config.llm_provider, config.llm_base_url)
+    }
+  }
+
+  // Test results belong to the credentials they were gathered with.
+  useEffect(() => {
+    cancelModelProbes()
+  }, [cancelModelProbes, config.llm_provider, config.llm_base_url, llmApiKey])
 
   // Auto-fetch when API key or base URL changes (debounced); skips if models already cached
   useEffect(() => {
@@ -249,6 +318,11 @@ export function LlmPane() {
     config.llm_base_url.trim() !== '' &&
     config.llm_model.trim() !== '' &&
     (!requiresApiKey || llmApiKey.trim() !== '')
+
+  const modelProbeCount = Object.keys(modelProbes).length
+  const modelProbeResults = Object.values(modelProbes)
+  const modelProbeOk = modelProbeResults.filter((p) => p.status === 'ok').length
+  const modelProbeDone = modelProbeOk + modelProbeResults.filter((p) => p.status === 'error').length
 
   const connectionFeedback = (
     <>
@@ -385,14 +459,22 @@ export function LlmPane() {
                 </button>
               )}
               <button
-                onClick={() =>
-                  void doFetchModels(llmApiKey, config.llm_provider, config.llm_base_url, true)
+                onClick={() => void handleSearchModels()}
+                disabled={
+                  fetchingModels ||
+                  probingModels ||
+                  !config.llm_base_url ||
+                  (requiresApiKey && !llmApiKey)
                 }
-                disabled={fetchingModels || !config.llm_base_url || (requiresApiKey && !llmApiKey)}
-                className="px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-secondary cursor-pointer hover:border-border-focus disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5"
+                className="px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-secondary cursor-pointer hover:border-border-focus disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5 whitespace-nowrap"
                 title={t('settings.fetchModels')}
               >
-                <RefreshCw size={14} className={fetchingModels ? 'animate-spin' : ''} />
+                {fetchingModels || probingModels ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Search size={14} />
+                )}
+                {t('settings.searchModels')}
               </button>
             </div>
             {modelMenuOpen && models.length > 0 && (
@@ -400,29 +482,66 @@ export function LlmPane() {
                 role="listbox"
                 className="mt-2 max-h-60 overflow-y-auto rounded-[10px] border border-border bg-bg-secondary py-1"
               >
-                {models.map((m) => (
-                  <li key={m} role="option" aria-selected={m === config.llm_model}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        updateConfig({ llm_model: m })
-                        setLlmTestStatus('idle')
-                        setLlmLatencyMs(null)
-                        setTestErrorMessage(null)
-                        setModelMenuOpen(false)
-                      }}
-                      className={`w-full text-left px-3 py-1.5 text-[13px] cursor-pointer border-none bg-transparent hover:bg-bg-tertiary ${
-                        m === config.llm_model
-                          ? 'text-text-primary font-medium'
-                          : 'text-text-secondary'
-                      }`}
-                    >
-                      {m}
-                    </button>
-                  </li>
-                ))}
+                {models.map((m) => {
+                  const probe = modelProbes[m]
+                  return (
+                    <li key={m} role="option" aria-selected={m === config.llm_model}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateConfig({ llm_model: m })
+                          setLlmTestStatus('idle')
+                          setLlmLatencyMs(null)
+                          setTestErrorMessage(null)
+                          setModelMenuOpen(false)
+                        }}
+                        className={`flex w-full items-center justify-between gap-3 text-left px-3 py-1.5 text-[13px] cursor-pointer border-none bg-transparent hover:bg-bg-tertiary ${
+                          m === config.llm_model
+                            ? 'text-text-primary font-medium'
+                            : 'text-text-secondary'
+                        }`}
+                      >
+                        <span className="min-w-0 truncate">{m}</span>
+                        {probe?.status === 'testing' && (
+                          <Loader2 size={12} className="flex-shrink-0 animate-spin" />
+                        )}
+                        {probe?.status === 'ok' && (
+                          <span className="flex flex-shrink-0 items-center gap-1 text-[11px] text-success">
+                            <CheckCircle2 size={12} />
+                            {probe.ms} ms
+                          </span>
+                        )}
+                        {probe?.status === 'error' && (
+                          <span
+                            title={probe.message}
+                            className="flex flex-shrink-0 items-center gap-1 text-[11px] text-error"
+                          >
+                            <XCircle size={12} />
+                            {t('settings.modelProbeFailed')}
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  )
+                })}
               </ul>
             )}
+            {modelProbeCount > 0 && (
+              <p className="mt-1.5 text-[11px] text-text-tertiary">
+                {probingModels
+                  ? t('settings.modelProbeProgress', {
+                      done: modelProbeDone,
+                      total: modelProbeCount,
+                    })
+                  : t('settings.modelProbeSummary', {
+                      ok: modelProbeOk,
+                      total: modelProbeCount,
+                    })}
+              </p>
+            )}
+            <p className="mt-1.5 text-[11px] text-text-tertiary">
+              {t('settings.searchModelsHint')}
+            </p>
             {modelsError !== null && (
               <div className="flex items-start gap-1 text-[12px] text-error mt-2">
                 <XCircle size={13} className="mt-[1px] flex-shrink-0" />

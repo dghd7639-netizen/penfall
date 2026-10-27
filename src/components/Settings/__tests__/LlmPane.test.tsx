@@ -375,6 +375,70 @@ describe('LlmPane', () => {
       expect(screen.getByTitle('Fetch models')).toBeDisabled()
     })
 
+    describe('searching models', () => {
+      beforeEach(() => {
+        mockAppStore.config.llm_api_key = 'sk-test'
+      })
+
+      it('tests every listed model and shows which ones connect', async () => {
+        mockAppStore.llmModels = ['gpt-4o-mini', 'gpt-retired']
+        vi.mocked(tauri.fetchLlmModels).mockResolvedValue(['gpt-4o-mini', 'gpt-retired'])
+        vi.mocked(tauri.benchLlmConnection).mockImplementation(async (_key, _p, _url, model) => {
+          if (model === 'gpt-retired') throw 'HTTP 404 Not Found'
+          return 120
+        })
+        render(<LlmPane />)
+
+        fireEvent.click(screen.getByTitle('Fetch models'))
+
+        expect(await screen.findByText('120 ms')).toBeInTheDocument()
+        expect(screen.getByTitle('HTTP 404 Not Found')).toBeInTheDocument()
+        expect(tauri.fetchLlmModels).toHaveBeenCalledWith(
+          'sk-test',
+          'openai',
+          'https://api.openai.com/v1',
+        )
+        for (const model of ['gpt-4o-mini', 'gpt-retired']) {
+          expect(tauri.benchLlmConnection).toHaveBeenCalledWith(
+            'sk-test',
+            'openai',
+            'https://api.openai.com/v1',
+            model,
+          )
+        }
+        expect(screen.getByText('settings.modelProbeSummary')).toBeInTheDocument()
+      })
+
+      it('tests a few models at a time', async () => {
+        const models = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6']
+        mockAppStore.llmModels = models
+        vi.mocked(tauri.fetchLlmModels).mockResolvedValue(models)
+        const finish: Array<() => void> = []
+        vi.mocked(tauri.benchLlmConnection).mockImplementation(
+          () => new Promise<number>((resolve) => finish.push(() => resolve(10))),
+        )
+        render(<LlmPane />)
+
+        fireEvent.click(screen.getByTitle('Fetch models'))
+        await waitFor(() => expect(tauri.benchLlmConnection).toHaveBeenCalledTimes(4))
+
+        finish[0]()
+        await waitFor(() => expect(tauri.benchLlmConnection).toHaveBeenCalledTimes(5))
+        finish.forEach((done) => done())
+        await waitFor(() => expect(tauri.benchLlmConnection).toHaveBeenCalledTimes(6))
+      })
+
+      it('tests nothing when the search fails', async () => {
+        vi.mocked(tauri.fetchLlmModels).mockRejectedValue('The provider returned no models.')
+        render(<LlmPane />)
+
+        fireEvent.click(screen.getByTitle('Fetch models'))
+
+        expect(await screen.findByText('The provider returned no models.')).toBeInTheDocument()
+        expect(tauri.benchLlmConnection).not.toHaveBeenCalled()
+      })
+    })
+
     it('shows loading state during test', () => {
       mockAppStore.config.llm_api_key = 'sk-test123'
       mockAppStore.llmTestStatus = 'testing'
