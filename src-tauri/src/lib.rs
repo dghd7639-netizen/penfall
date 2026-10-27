@@ -9,6 +9,7 @@ pub mod hotkey;
 #[cfg(target_os = "linux")]
 mod linux_x11;
 pub mod llm;
+pub mod local_models;
 pub mod mouse_hotkey;
 pub mod native_hotkey;
 pub mod output;
@@ -966,6 +967,16 @@ pub fn run() {
             // Initialize data directory and database
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
+            #[cfg(target_os = "macos")]
+            {
+                let event_app = app_handle.clone();
+                app.manage(local_models::LocalModelManager::new(
+                    &data_dir,
+                    Arc::new(move |state| {
+                        let _ = event_app.emit("local-model:progress", state);
+                    }),
+                ));
+            }
             let db_path = data_dir.join("opentypeless.db");
 
             // Initialize stores
@@ -1288,6 +1299,10 @@ pub fn run() {
             commands::misc::request_accessibility_permission,
             commands::misc::request_browser_access,
             commands::config::get_config,
+            commands::local_models::get_local_model_status,
+            commands::local_models::start_local_model_download,
+            commands::local_models::cancel_local_model_download,
+            commands::local_models::delete_local_model,
             commands::config::update_config,
             commands::credentials::get_credential_status,
             commands::credentials::read_credential,

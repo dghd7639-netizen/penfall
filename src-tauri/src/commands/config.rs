@@ -65,6 +65,7 @@ fn emit_config_patch(app: &tauri::AppHandle, patch: &Value) {
 }
 
 fn prepare_config_for_save(mut config: storage::AppConfig) -> Result<storage::AppConfig, String> {
+    crate::local_models::validate_mirror(&config.stt_local_model_mirror)?;
     sync_hotkey_fields_before_save(&mut config);
     crate::hotkey::validate_hotkey_config(&config.hotkeys).map_err(|e| e.to_string())?;
     config.normalize_values();

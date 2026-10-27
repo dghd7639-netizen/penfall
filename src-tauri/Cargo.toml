@@ -70,6 +70,10 @@ objc2 = { version = "0.5", features = ["exception"] }
 # Local speech recognition. Static link: a signed app with the hardened runtime refuses
 # dylibs that are not signed by the same Team ID, so no libraries are bundled.
 sherpa-onnx = "=1.13.8"
+# Download manager for the local model: checksum and .tar.bz2 extraction.
+sha2 = "0.10"
+bzip2 = "0.5"
+tar = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3.6.3", default-features = false, features = ["linux-native-sync-persistent", "crypto-rust"] }

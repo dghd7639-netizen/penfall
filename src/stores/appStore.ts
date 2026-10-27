@@ -227,6 +227,7 @@ export interface AppConfig {
   stt_volcengine_resource_id: string
   stt_aliyun_qwen_region: AliyunQwenRegion
   stt_aliyun_workspace_id: string
+  stt_local_model_mirror: string
   stt_language: string
   llm_provider: LlmProvider
   llm_api_key: string
@@ -781,6 +782,7 @@ const defaultConfig: AppConfig = {
   stt_volcengine_resource_id: 'volc.seedasr.sauc.duration',
   stt_aliyun_qwen_region: 'china-mainland',
   stt_aliyun_workspace_id: '',
+  stt_local_model_mirror: '',
   stt_language: 'zh',
   llm_provider: 'qwen',
   llm_api_key: '',

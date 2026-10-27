@@ -345,6 +345,7 @@ pub struct AppConfig {
     pub stt_aliyun_qwen_region: String,
     /// Workspace ID for the Qwen-Audio streaming endpoint host.
     pub stt_aliyun_workspace_id: String,
+    pub stt_local_model_mirror: String,
     pub llm_provider: String,
     pub llm_api_key: String,
     pub llm_model: String,
@@ -412,6 +413,7 @@ impl Default for AppConfig {
             stt_aliyun_qwen_region:
                 crate::stt::aliyun_qwen3_asr::ALIYUN_QWEN3_ASR_REGION_CHINA_MAINLAND.to_string(),
             stt_aliyun_workspace_id: String::new(),
+            stt_local_model_mirror: String::new(),
             llm_provider: "openrouter".to_string(),
             llm_api_key: String::new(),
             llm_model: "google/gemini-2.5-flash".to_string(),
