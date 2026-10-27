@@ -387,6 +387,22 @@ export async function fetchSttModels(
   return invoke('fetch_stt_models', { apiKey, provider, baseUrl, region, workspace })
 }
 
+export interface AliyunSttModel {
+  id: string
+  supported: boolean
+  provider: 'aliyun-qwen3-asr' | 'aliyun-qwen-audio' | null
+}
+
+export async function fetchAliyunSttModels(
+  apiKey: string,
+  provider: string,
+  baseUrl?: string,
+  region?: string,
+  workspace?: string,
+): Promise<AliyunSttModel[]> {
+  return invoke('fetch_stt_models', { apiKey, provider, baseUrl, region, workspace })
+}
+
 export async function probeSttModel(
   apiKey: string,
   provider: string,

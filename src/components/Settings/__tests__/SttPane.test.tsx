@@ -80,6 +80,8 @@ vi.mock('react-i18next', () => ({
           'Use the region where your DashScope API key was created. Keys are region-specific.',
         'providers.stt.aliyun': 'Alibaba Cloud',
         'settings.aliyunModel': 'Model',
+        'settings.aliyunUnsupportedCount': 'Unsupported: {{count}}',
+        'settings.sttModelProbeSummary': 'settings.sttModelProbeSummary {{ok}}/{{total}}',
         'settings.aliyunModelQwen3': 'Qwen3 Realtime ASR',
         'settings.aliyunModelQwenAudio': 'Qwen-Audio 3.0 Streaming ASR',
         'settings.aliyunWorkspaceId': 'Workspace ID',
@@ -1063,7 +1065,7 @@ describe('SttPane', () => {
       })
       pending.slice(1).forEach((resolve) => resolve(20))
       await waitFor(() =>
-        expect(screen.getByText('settings.sttModelProbeSummary')).toBeInTheDocument(),
+        expect(screen.getByText(/settings.sttModelProbeSummary/)).toBeInTheDocument(),
       )
     })
 
@@ -1112,7 +1114,7 @@ describe('SttPane', () => {
       render(<SttPane />)
       fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
       expect(await screen.findByText('settings.aliyunSearchWorkspaceRequired')).toBeInTheDocument()
-      expect(tauri.fetchSttModels).not.toHaveBeenCalled()
+      expect(tauri.fetchAliyunSttModels).not.toHaveBeenCalled()
     })
 
     it('tests Alibaba results and selects the exact model and family', async () => {
@@ -1120,7 +1122,9 @@ describe('SttPane', () => {
       mockAppStore.config.stt_api_key = 'fake-key'
       mockAppStore.config.stt_aliyun_workspace_id = 'ws-test'
       const model = 'qwen-audio-3.1-asr-flash-streaming-20260102'
-      vi.mocked(tauri.fetchSttModels).mockResolvedValue([model])
+      vi.mocked(tauri.fetchAliyunSttModels).mockResolvedValue([
+        { id: model, supported: true, provider: 'aliyun-qwen-audio' },
+      ])
       vi.mocked(tauri.probeSttModel).mockResolvedValue(35)
       render(<SttPane />)
       fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
@@ -1149,7 +1153,10 @@ describe('SttPane', () => {
       const selected = 'qwen3-asr-flash-realtime-20260101'
       const failed = 'qwen-audio-3.1-asr-flash-streaming'
       mockAppStore.config.stt_models = { 'aliyun-qwen3-asr': selected }
-      vi.mocked(tauri.fetchSttModels).mockResolvedValue(['qwen3-asr-flash-realtime', failed])
+      vi.mocked(tauri.fetchAliyunSttModels).mockResolvedValue([
+        { id: 'qwen3-asr-flash-realtime', supported: true, provider: 'aliyun-qwen3-asr' },
+        { id: failed, supported: true, provider: 'aliyun-qwen-audio' },
+      ])
       let finish!: (value: number) => void
       vi.mocked(tauri.probeSttModel).mockImplementation((_key, _provider, model) =>
         model === failed
@@ -1173,7 +1180,7 @@ describe('SttPane', () => {
       expect(screen.getByText('settings.modelProbeProgress')).toBeInTheDocument()
       finish(42)
       await screen.findByText('42 ms')
-      expect(screen.getByText('settings.sttModelProbeSummary')).toBeInTheDocument()
+      expect(screen.getByText(/settings.sttModelProbeSummary/)).toBeInTheDocument()
     })
 
     it.each(['openai-whisper', 'groq-whisper', 'siliconflow', 'custom-whisper'])(
@@ -1187,11 +1194,144 @@ describe('SttPane', () => {
       },
     )
 
+    it('lists unsupported Alibaba models disabled without probing or selecting them', async () => {
+      mockAppStore.config.stt_provider = 'aliyun-qwen3-asr'
+      mockAppStore.config.stt_api_key = 'fake-key'
+      mockAppStore.config.stt_aliyun_workspace_id = 'ws-test'
+      const supported = 'qwen3-asr-flash-realtime-20260101'
+      vi.mocked(tauri.fetchAliyunSttModels).mockResolvedValue([
+        { id: supported, supported: true, provider: 'aliyun-qwen3-asr' },
+        { id: 'fun-asr', supported: false, provider: null },
+        { id: 'paraformer', supported: false, provider: null },
+      ])
+      vi.mocked(tauri.probeSttModel).mockResolvedValue(19)
+      render(<SttPane />)
+      fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
+      await screen.findByText('19 ms')
+      const list = screen.getByRole('listbox')
+      const rows = within(list).getAllByRole('option')
+      expect(rows.map((row) => row.textContent)).toEqual([
+        'qwen3-asr-flash-realtime',
+        'qwen-audio-3.0-asr-flash-streaming',
+        `${supported}19 ms`,
+        'fun-asrsettings.aliyunUnsupportedModel',
+        'paraformersettings.aliyunUnsupportedModel',
+      ])
+      const unavailable = within(list).getByRole('button', { name: /fun-asr/ })
+      expect(unavailable).toBeDisabled()
+      expect(unavailable).toHaveAttribute('aria-disabled', 'true')
+      expect(unavailable).toHaveAttribute('title', 'settings.aliyunUnsupportedModelHint')
+      expect(unavailable.closest('[role="option"]')).toHaveAttribute('aria-disabled', 'true')
+      fireEvent.click(unavailable)
+      fireEvent.keyDown(unavailable, { key: 'Enter' })
+      fireEvent.keyDown(unavailable, { key: ' ' })
+      expect(mockAppStore.updateConfig).not.toHaveBeenCalled()
+      expect(tauri.probeSttModel).toHaveBeenCalledTimes(1)
+      expect(tauri.probeSttModel).toHaveBeenCalledWith(
+        'fake-key',
+        'aliyun-qwen3-asr',
+        supported,
+        undefined,
+        'china-mainland',
+        'ws-test',
+      )
+      expect(screen.getByText(/Unsupported: 2/)).toHaveTextContent(
+        'settings.sttModelProbeSummary 1/1',
+      )
+      fireEvent.click(within(list).getByText(supported))
+      expect(mockAppStore.updateConfig).toHaveBeenCalledWith({
+        stt_provider: 'aliyun-qwen3-asr',
+        stt_models: { 'aliyun-qwen3-asr': supported },
+      })
+    })
+
+    it('selects Fun-ASR realtime and preserves it after reopening while 8k and Paraformer remain disabled', async () => {
+      mockAppStore.config.stt_provider = 'aliyun-qwen3-asr'
+      mockAppStore.config.stt_api_key = 'fake-key'
+      mockAppStore.config.stt_aliyun_workspace_id = 'ws-test'
+      const model = 'fun-asr-realtime-2026-02-28'
+      vi.mocked(tauri.fetchAliyunSttModels).mockResolvedValue([
+        { id: model, supported: true, provider: 'aliyun-qwen-audio' },
+        { id: 'fun-asr-flash-8k-realtime', supported: false, provider: null },
+        { id: 'paraformer-realtime-v2', supported: false, provider: null },
+      ])
+      vi.mocked(tauri.probeSttModel).mockResolvedValue(21)
+      const { unmount } = render(<SttPane />)
+      fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
+      await screen.findByText('21 ms')
+      const list = screen.getByRole('listbox')
+      expect(within(list).getByRole('button', { name: /fun-asr-flash-8k-realtime/ })).toBeDisabled()
+      expect(within(list).getByRole('button', { name: /paraformer-realtime-v2/ })).toBeDisabled()
+      expect(tauri.probeSttModel).toHaveBeenCalledTimes(1)
+      expect(tauri.probeSttModel).toHaveBeenCalledWith(
+        'fake-key',
+        'aliyun-qwen3-asr',
+        model,
+        undefined,
+        'china-mainland',
+        'ws-test',
+      )
+      fireEvent.click(within(list).getByText(model))
+      expect(mockAppStore.updateConfig).toHaveBeenCalledWith({
+        stt_provider: 'aliyun-qwen-audio',
+        stt_models: { 'aliyun-qwen-audio': model },
+      })
+      unmount()
+      mockAppStore.config.stt_provider = 'aliyun-qwen-audio'
+      mockAppStore.config.stt_models = { 'aliyun-qwen-audio': model }
+      render(<SttPane />)
+      expect(screen.getByLabelText('Model')).toHaveValue(model)
+      fireEvent.click(screen.getByLabelText('Model'))
+      fireEvent.click(within(screen.getByRole('listbox')).getByText(model))
+      expect(mockAppStore.updateConfig).toHaveBeenLastCalledWith({
+        stt_provider: 'aliyun-qwen-audio',
+        stt_models: { 'aliyun-qwen-audio': model },
+      })
+    })
+
+    it('requires a workspace for a Fun-ASR realtime probe', async () => {
+      mockAppStore.config.stt_provider = 'aliyun-qwen3-asr'
+      mockAppStore.config.stt_api_key = 'fake-key'
+      mockAppStore.config.stt_aliyun_qwen_region = 'international'
+      vi.mocked(tauri.fetchAliyunSttModels).mockResolvedValue([
+        { id: 'fun-asr-realtime', supported: true, provider: 'aliyun-qwen-audio' },
+      ])
+      render(<SttPane />)
+      fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
+      expect(await screen.findByTitle('settings.aliyunSearchWorkspaceRequired')).toBeInTheDocument()
+      expect(tauri.probeSttModel).not.toHaveBeenCalled()
+    })
+
+    it('shows unsupported-only results and a zero-tested summary', async () => {
+      mockAppStore.config.stt_provider = 'aliyun-qwen3-asr'
+      mockAppStore.config.stt_api_key = 'fake-key'
+      mockAppStore.config.stt_aliyun_workspace_id = 'ws-test'
+      vi.mocked(tauri.fetchAliyunSttModels).mockResolvedValue([
+        { id: 'fun-asr', supported: false, provider: null },
+      ])
+      render(<SttPane />)
+      fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
+      const list = await screen.findByRole('listbox')
+      expect(within(list).getByRole('button', { name: /fun-asr/ })).toBeDisabled()
+      expect(within(list).getByText('qwen3-asr-flash-realtime')).toBeInTheDocument()
+      expect(within(list).getByText('qwen-audio-3.0-asr-flash-streaming')).toBeInTheDocument()
+      expect(screen.getByText(/Unsupported: 1/)).toHaveTextContent(
+        'settings.sttModelProbeSummary 0/0',
+      )
+      expect(tauri.probeSttModel).not.toHaveBeenCalled()
+    })
+
     it('cancels queued Alibaba probes when workspace changes', async () => {
       mockAppStore.config.stt_provider = 'aliyun-qwen3-asr'
       mockAppStore.config.stt_api_key = 'fake-key'
       mockAppStore.config.stt_aliyun_workspace_id = 'ws-one'
-      vi.mocked(tauri.fetchSttModels).mockResolvedValue(['a', 'b', 'c', 'd', 'e'])
+      vi.mocked(tauri.fetchAliyunSttModels).mockResolvedValue(
+        ['a', 'b', 'c', 'd', 'e'].map((id) => ({
+          id,
+          supported: true,
+          provider: 'aliyun-qwen3-asr' as const,
+        })),
+      )
       const pending: Array<(value: number) => void> = []
       vi.mocked(tauri.probeSttModel).mockImplementation(
         () => new Promise((resolve) => pending.push(resolve)),

@@ -1929,13 +1929,12 @@ mod tests {
         };
         config.stt_models.insert(
             config.stt_provider.clone(),
-            "qwen-audio-3.1-asr-flash-streaming".into(),
+            "fun-asr-realtime-2026-02-28".into(),
         );
+        let saved = serde_json::to_string(&config).unwrap();
+        let config: storage::AppConfig = serde_json::from_str(&saved).unwrap();
         let stt = build_ask_stt_config(&config, "fake-key".into(), "operation".into());
-        assert_eq!(
-            stt.model.as_deref(),
-            Some("qwen-audio-3.1-asr-flash-streaming")
-        );
+        assert_eq!(stt.model.as_deref(), Some("fun-asr-realtime-2026-02-28"));
     }
 
     #[test]

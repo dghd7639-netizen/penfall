@@ -112,6 +112,9 @@ fn parse_server_message(text: &str) -> Result<ServerEvent, AppError> {
         }
         "result-generated" => {
             let sentence = &value["payload"]["output"]["sentence"];
+            if sentence["heartbeat"].as_bool() == Some(true) {
+                return Ok(ServerEvent::Ignored);
+            }
             let text = sentence["text"].as_str().unwrap_or_default().to_string();
             if text.trim().is_empty() {
                 return Ok(ServerEvent::Ignored);
@@ -498,6 +501,39 @@ mod tests {
     }
 
     #[test]
+    fn parses_documented_fun_asr_results_and_ignores_heartbeat() {
+        // Alibaba's result-generated final and sentence-start examples.
+        let final_event = r#"{
+          "header":{"task_id":"2bf83b9a-baeb-4fda-8d9a-xxxxxxxxxxxx","event":"result-generated","attributes":{}},
+          "payload":{"output":{"sentence":{"begin_time":170,"end_time":920,"text":"OK, got it.","heartbeat":false,"sentence_end":true,"sentence_id":1,"words":[{"begin_time":170,"end_time":295,"text":"OK","punctuation":","},{"begin_time":295,"end_time":503,"text":"got","punctuation":""},{"begin_time":503,"end_time":711,"text":"it","punctuation":""},{"begin_time":711,"end_time":920,"text":"","punctuation":"."}]}},"usage":{"duration":3}}
+        }"#;
+        assert_eq!(
+            parse_server_message(final_event).unwrap(),
+            ServerEvent::Sentence {
+                id: Some(1),
+                text: "OK, got it.".into(),
+                ended: true
+            }
+        );
+        let begin = r#"{"header":{"event":"result-generated"},"payload":{"output":{"sentence":{"begin_time":0,"end_time":null,"text":"","sentence_begin":true,"sentence_end":false,"sentence_id":1,"words":[]}},"usage":null}}"#;
+        assert_eq!(parse_server_message(begin).unwrap(), ServerEvent::Ignored);
+        let partial = r#"{"header":{"event":"result-generated"},"payload":{"output":{"sentence":{"text":"hello","sentence_end":false,"sentence_id":1,"words":[]}},"usage":null}}"#;
+        assert_eq!(
+            parse_server_message(partial).unwrap(),
+            ServerEvent::Sentence {
+                id: Some(1),
+                text: "hello".into(),
+                ended: false
+            }
+        );
+        let heartbeat = r#"{"header":{"event":"result-generated"},"payload":{"output":{"sentence":{"text":"ignored","heartbeat":true,"sentence_end":true,"sentence_id":0}}}}"#;
+        assert_eq!(
+            parse_server_message(heartbeat).unwrap(),
+            ServerEvent::Ignored
+        );
+    }
+
+    #[test]
     fn run_task_names_the_streaming_model() {
         let mut provider = AliyunQwenAudioProvider::new();
         provider.task_id = "task-1".to_string();
@@ -523,7 +559,7 @@ mod tests {
             let run = ws.next().await.unwrap().unwrap().into_text().unwrap();
             assert_eq!(
                 serde_json::from_str::<serde_json::Value>(&run).unwrap()["payload"]["model"],
-                "qwen-audio-3.1-asr-flash-streaming"
+                "fun-asr-realtime-2026-02-28"
             );
             ws.send(Message::Text(
                 r#"{"header":{"event":"task-started"},"payload":{}}"#.into(),
@@ -537,7 +573,7 @@ mod tests {
         let config = SttConfig {
             api_key: "fake-key".into(),
             provider_region: Some(region_setting("china-mainland", "ws-test")),
-            model: Some("qwen-audio-3.1-asr-flash-streaming".into()),
+            model: Some("fun-asr-realtime-2026-02-28".into()),
             ..Default::default()
         };
         provider.connect(&config).await.unwrap();

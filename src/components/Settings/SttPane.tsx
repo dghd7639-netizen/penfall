@@ -14,6 +14,8 @@ import {
 import {
   benchSttConnection,
   fetchSttModels,
+  fetchAliyunSttModels,
+  type AliyunSttModel,
   probeSttModel,
   getSttRecordingCapability,
   getSttProviderDiagnostics,
@@ -70,6 +72,7 @@ export function SttPane() {
   const [customDurationEntryRequested, setCustomDurationEntryRequested] = useState(false)
 
   const [models, setModels] = useState<string[]>([])
+  const [aliyunModels, setAliyunModels] = useState<AliyunSttModel[]>([])
   const [modelProbes, setModelProbes] = useState<Record<string, ModelProbe>>({})
   const [modelMenuOpen, setModelMenuOpen] = useState(false)
   const [fetchingModels, setFetchingModels] = useState(false)
@@ -113,11 +116,17 @@ export function SttPane() {
         ...new Set([
           DEFAULT_STT_MODELS['aliyun-qwen3-asr'],
           DEFAULT_STT_MODELS['aliyun-qwen-audio'],
-          ...models,
-          selectedModel,
+          ...[
+            ...models,
+            ...(aliyunModels.some((model) => model.id === selectedModel && !model.supported)
+              ? []
+              : [selectedModel]),
+          ].sort(),
+          ...aliyunModels.filter((model) => !model.supported).map((model) => model.id),
         ]),
       ]
     : models
+  const unsupportedCount = aliyunModels.filter((model) => !model.supported).length
   const modelProbeResults = Object.values(modelProbes)
   const modelProbeDone = modelProbeResults.filter(
     (p) => p.status === 'ok' || p.status === 'error',
@@ -127,6 +136,7 @@ export function SttPane() {
   useEffect(() => {
     modelRunRef.current += 1
     setModels([])
+    setAliyunModels([])
     setModelProbes({})
     setModelMenuOpen(false)
     setFetchingModels(false)
@@ -150,6 +160,7 @@ export function SttPane() {
     const provider = config.stt_provider
     const baseUrl = isCustomWhisper ? config.stt_custom_base_url : undefined
     setModels([])
+    setAliyunModels([])
     setModelProbes({})
     setModelsError(null)
     setFetchingModels(true)
@@ -162,8 +173,8 @@ export function SttPane() {
         setModelsError(t('settings.aliyunSearchWorkspaceRequired'))
         return
       }
-      const list = isAliyun
-        ? await fetchSttModels(
+      const response = isAliyun
+        ? await fetchAliyunSttModels(
             apiKeyDraft,
             provider,
             baseUrl,
@@ -172,6 +183,12 @@ export function SttPane() {
           )
         : await fetchSttModels(apiKeyDraft, provider, baseUrl)
       if (!isCurrent()) return
+      const list = isAliyun
+        ? (response as AliyunSttModel[])
+            .filter((model) => model.supported && model.provider)
+            .map((model) => model.id)
+        : (response as string[])
+      if (isAliyun) setAliyunModels(response as AliyunSttModel[])
       setModels(list)
       setModelMenuOpen(true)
       setFetchingModels(false)
@@ -189,7 +206,8 @@ export function SttPane() {
             result = {
               status: 'ok',
               ms: isAliyun
-                ? model.startsWith('qwen-audio-') && !config.stt_aliyun_workspace_id.trim()
+                ? (response as AliyunSttModel[]).find((item) => item.id === model)?.provider ===
+                    'aliyun-qwen-audio' && !config.stt_aliyun_workspace_id.trim()
                   ? await Promise.reject(t('settings.aliyunSearchWorkspaceRequired'))
                   : await probeSttModel(
                       apiKeyDraft,
@@ -223,7 +241,15 @@ export function SttPane() {
   const selectModel = (model: string) => {
     if (isCustomWhisper) updateConfig({ stt_custom_model: model })
     else if (isAliyun) {
-      const provider = model.startsWith('qwen-audio-') ? 'aliyun-qwen-audio' : 'aliyun-qwen3-asr'
+      const entry = aliyunModels.find((item) => item.id === model)
+      if (entry && (!entry.supported || !entry.provider)) return
+      const provider =
+        entry?.provider ??
+        (model === DEFAULT_STT_MODELS['aliyun-qwen-audio']
+          ? 'aliyun-qwen-audio'
+          : model === DEFAULT_STT_MODELS['aliyun-qwen3-asr']
+            ? 'aliyun-qwen3-asr'
+            : config.stt_provider)
       updateConfig({
         stt_provider: provider,
         stt_models: { ...config.stt_models, [provider]: model },
@@ -301,17 +327,34 @@ export function SttPane() {
         >
           {displayedModels.map((model) => {
             const probe = modelProbes[model]
+            const unsupported =
+              isAliyun &&
+              aliyunModels.some((item) => item.id === model && (!item.supported || !item.provider))
             return (
-              <li key={model} role="option" aria-selected={selectedModel === model}>
+              <li
+                key={model}
+                role="option"
+                aria-selected={selectedModel === model}
+                aria-disabled={unsupported || undefined}
+                title={unsupported ? t('settings.aliyunUnsupportedModelHint') : undefined}
+              >
                 <button
                   type="button"
+                  disabled={unsupported}
+                  aria-disabled={unsupported || undefined}
+                  title={unsupported ? t('settings.aliyunUnsupportedModelHint') : undefined}
                   onClick={() => {
                     selectModel(model)
                     setModelMenuOpen(false)
                   }}
-                  className="flex w-full items-center justify-between gap-3 text-left px-3 py-1.5 text-[13px] text-text-secondary hover:bg-bg-tertiary"
+                  className="flex w-full items-center justify-between gap-3 text-left px-3 py-1.5 text-[13px] text-text-secondary hover:bg-bg-tertiary disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <span className="min-w-0 truncate">{model}</span>
+                  {unsupported && (
+                    <span className="flex-shrink-0 text-[11px]">
+                      {t('settings.aliyunUnsupportedModel')}
+                    </span>
+                  )}
                   {probe?.status === 'testing' && <Loader2 size={12} className="animate-spin" />}
                   {probe?.status === 'ok' && (
                     <span className="flex items-center gap-1 text-[11px] text-success">
@@ -334,7 +377,7 @@ export function SttPane() {
           })}
         </ul>
       )}
-      {modelProbeResults.length > 0 && (
+      {(modelProbeResults.length > 0 || unsupportedCount > 0) && (
         <p className="mt-1.5 text-[11px] text-text-tertiary">
           {probingModels
             ? t('settings.modelProbeProgress', {
@@ -345,6 +388,8 @@ export function SttPane() {
                 ok: modelProbeOk,
                 total: modelProbeResults.length,
               })}
+          {unsupportedCount > 0 &&
+            ` · ${t('settings.aliyunUnsupportedCount', { count: unsupportedCount })}`}
         </p>
       )}
       <p className="mt-1.5 text-[11px] text-text-tertiary">

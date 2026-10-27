@@ -592,6 +592,7 @@ fn aliyun_model_family(model: &str) -> Option<&'static str> {
     } else if [
         "qwen-audio-3.0-asr-flash-streaming",
         "qwen-audio-3.1-asr-flash-streaming",
+        "fun-asr-realtime",
     ]
     .iter()
     .any(|base| matches_family(model, base))
@@ -600,6 +601,41 @@ fn aliyun_model_family(model: &str) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct AliyunSttModel {
+    id: String,
+    supported: bool,
+    provider: Option<&'static str>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub enum SttModelList {
+    Aliyun(Vec<AliyunSttModel>),
+    Whisper(Vec<String>),
+}
+
+fn classify_aliyun_models(mut ids: Vec<String>) -> Result<Vec<AliyunSttModel>, String> {
+    ids.sort();
+    ids.dedup();
+    if ids.is_empty() {
+        return Err("The provider returned no models".to_string());
+    }
+    let mut models: Vec<_> = ids
+        .into_iter()
+        .map(|id| {
+            let provider = aliyun_model_family(&id);
+            AliyunSttModel {
+                id,
+                supported: provider.is_some(),
+                provider,
+            }
+        })
+        .collect();
+    models.sort_by(|a, b| b.supported.cmp(&a.supported).then_with(|| a.id.cmp(&b.id)));
+    Ok(models)
 }
 
 fn aliyun_models_endpoint(region: &str, workspace: &str) -> Result<String, String> {
@@ -623,7 +659,7 @@ async fn fetch_aliyun_models(
     client: &reqwest::Client,
     key: &str,
     endpoint: &str,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<AliyunSttModel>, String> {
     let client = crate::llm::client_for(endpoint, client);
     let mut page = 1u32;
     let mut received = 0usize;
@@ -666,7 +702,7 @@ async fn fetch_aliyun_models(
             if let Some(model) = item
                 .get("model")
                 .and_then(|v| v.as_str())
-                .filter(|m| aliyun_model_family(m).is_some())
+                .filter(|m| !m.is_empty())
             {
                 result.push(model.to_string());
             }
@@ -679,12 +715,7 @@ async fn fetch_aliyun_models(
             .filter(|p| *p <= 1000)
             .ok_or("Model list is too large")?;
     }
-    result.sort();
-    result.dedup();
-    if result.is_empty() {
-        return Err("No supported Alibaba speech models found".to_string());
-    }
-    Ok(result)
+    classify_aliyun_models(result)
 }
 
 async fn probe_aliyun_model(
@@ -739,7 +770,7 @@ pub async fn fetch_stt_models(
     region: Option<String>,
     workspace: Option<String>,
     client: tauri::State<'_, reqwest::Client>,
-) -> Result<Vec<String>, String> {
+) -> Result<SttModelList, String> {
     if matches!(provider.as_str(), "aliyun-qwen3-asr" | "aliyun-qwen-audio") {
         let endpoint = aliyun_models_endpoint(
             region.as_deref().unwrap_or_default(),
@@ -750,7 +781,9 @@ pub async fn fetch_stt_models(
         if key.is_empty() {
             return Err("Enter the API key first".to_string());
         }
-        return fetch_aliyun_models(&client, &key, &endpoint).await;
+        return fetch_aliyun_models(&client, &key, &endpoint)
+            .await
+            .map(SttModelList::Aliyun);
     }
     let cfg = searchable_whisper_config(&provider, base_url.as_deref(), "model")?;
     let key = resolve_config_secret(&api_key, "stt", &provider, &SystemCredentialVault)
@@ -758,7 +791,9 @@ pub async fn fetch_stt_models(
     if cfg.api_key_required && key.is_empty() {
         return Err("Enter the API key first".to_string());
     }
-    fetch_speech_models(&client, &key, &cfg.endpoint).await
+    fetch_speech_models(&client, &key, &cfg.endpoint)
+        .await
+        .map(SttModelList::Whisper)
 }
 
 #[tauri::command]
@@ -1317,6 +1352,9 @@ mod speech_model_search_tests {
         for id in [
             "qwen-audio-3.0-asr-flash-streaming",
             "qwen-audio-3.1-asr-flash-streaming-20260102",
+            "fun-asr-realtime",
+            "fun-asr-realtime-2026-02-28",
+            "fun-asr-realtime-20260228",
         ] {
             assert_eq!(aliyun_model_family(id), Some("aliyun-qwen-audio"));
         }
@@ -1326,6 +1364,14 @@ mod speech_model_search_tests {
             "qwen-audio-3.2-asr-flash-streaming",
             "paraformer-realtime-v2",
             "fun-asr",
+            "fun-asr-mtl",
+            "fun-asr-filetrans",
+            "fun-asr-realtime-filetrans",
+            "fun-asr-flash-8k-realtime",
+            "fun-asr-flash-8k-realtime-2026-01-28",
+            "fun-asr-realtime-8k",
+            "fun-asr-realtime-2026-02-28-8k",
+            "fun-asr-realtime-2026-02-28-omni",
             "qwen-omni",
             "qwen-audio-3.0-asr-flash-filetrans",
         ] {
@@ -1348,6 +1394,41 @@ mod speech_model_search_tests {
         assert!(aliyun_models_endpoint("hong-kong", "ws-123").is_err());
     }
 
+    #[test]
+    fn stt_model_list_serializes_by_provider_without_changing_whisper_shape() {
+        let aliyun = SttModelList::Aliyun(
+            classify_aliyun_models(vec!["fun-asr".into(), "qwen3-asr-flash-realtime".into()])
+                .unwrap(),
+        );
+        assert_eq!(
+            serde_json::to_value(aliyun).unwrap(),
+            serde_json::json!([
+                {"id": "qwen3-asr-flash-realtime", "supported": true, "provider": "aliyun-qwen3-asr"},
+                {"id": "fun-asr", "supported": false, "provider": null}
+            ])
+        );
+        assert_eq!(
+            serde_json::to_value(SttModelList::Whisper(vec!["whisper-1".into()])).unwrap(),
+            serde_json::json!(["whisper-1"])
+        );
+    }
+
+    #[test]
+    fn aliyun_list_preserves_unsupported_only_and_rejects_empty() {
+        let list = classify_aliyun_models(vec![
+            "paraformer".into(),
+            "fun-asr".into(),
+            "fun-asr".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            list.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            vec!["fun-asr", "paraformer"]
+        );
+        assert!(list.iter().all(|m| !m.supported && m.provider.is_none()));
+        assert!(classify_aliyun_models(vec![]).is_err());
+    }
+
     #[tokio::test]
     async fn aliyun_list_paginates_and_filters_using_mock_server() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1362,9 +1443,9 @@ mod speech_model_search_tests {
                 assert!(request.contains("capabilities=ASR&capabilities=Realtime-ASR"));
                 assert!(request.contains(&format!("page_no={page}")));
                 let body = if page == 1 {
-                    r#"{"output":{"total":2,"models":[{"model":"fun-asr"}]}}"#
+                    r#"{"output":{"total":5,"models":[{"model":"fun-asr"},{"model":"qwen3-asr-flash-realtime-20261001"},{"model":"paraformer"}]}}"#
                 } else {
-                    r#"{"output":{"total":2,"models":[{"model":"qwen3-asr-flash-realtime-20261001"}]}}"#
+                    r#"{"output":{"total":5,"models":[{"model":"qwen-audio-3.0-asr-flash-streaming"},{"model":"fun-asr"}]}}"#
                 };
                 let response = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -1381,7 +1462,31 @@ mod speech_model_search_tests {
         )
         .await
         .unwrap();
-        assert_eq!(result, vec!["qwen3-asr-flash-realtime-20261001"]);
+        assert_eq!(
+            result,
+            vec![
+                AliyunSttModel {
+                    id: "qwen-audio-3.0-asr-flash-streaming".into(),
+                    supported: true,
+                    provider: Some("aliyun-qwen-audio")
+                },
+                AliyunSttModel {
+                    id: "qwen3-asr-flash-realtime-20261001".into(),
+                    supported: true,
+                    provider: Some("aliyun-qwen3-asr")
+                },
+                AliyunSttModel {
+                    id: "fun-asr".into(),
+                    supported: false,
+                    provider: None
+                },
+                AliyunSttModel {
+                    id: "paraformer".into(),
+                    supported: false,
+                    provider: None
+                },
+            ]
+        );
         server.await.unwrap();
     }
 
