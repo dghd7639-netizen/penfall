@@ -274,6 +274,7 @@ mod tests {
                 operation_id: None,
                 managed_audio: None,
                 provider_region: None,
+                model: None,
             })
             .await;
 

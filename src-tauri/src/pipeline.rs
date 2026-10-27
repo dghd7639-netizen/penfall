@@ -1338,7 +1338,7 @@ impl PipelineHandle {
                     }
                 }
             } else {
-                None
+                stt::config::selected_whisper_config(&config_data)
             };
 
         // Prepare STT configuration before starting the shared audio/STT readiness phase.
@@ -1369,6 +1369,10 @@ impl PipelineHandle {
                 chrono::Utc::now().timestamp(),
             ),
             provider_region: stt::provider_region_setting(&config_data),
+            model: config_data
+                .stt_models
+                .get(&config_data.stt_provider)
+                .cloned(),
         };
         let managed_cloud_session_token =
             (config_data.stt_provider == "cloud").then(|| stt_config.api_key.clone());

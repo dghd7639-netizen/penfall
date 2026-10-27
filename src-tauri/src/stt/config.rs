@@ -111,6 +111,18 @@ pub fn build_known_whisper_config(provider: &str) -> Option<WhisperCompatConfig>
     })
 }
 
+pub fn selected_whisper_config(config: &crate::storage::AppConfig) -> Option<WhisperCompatConfig> {
+    let mut provider = build_known_whisper_config(&config.stt_provider)?;
+    if let Some(model) = config
+        .stt_models
+        .get(&config.stt_provider)
+        .filter(|m| !m.trim().is_empty())
+    {
+        provider.model = model.clone();
+    }
+    Some(provider)
+}
+
 pub fn stt_provider_requires_api_key(provider: &str) -> bool {
     !matches!(
         provider,

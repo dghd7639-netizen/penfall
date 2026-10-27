@@ -679,6 +679,7 @@ fn build_ask_stt_config(
             chrono::Utc::now().timestamp(),
         ),
         provider_region: stt::provider_region_setting(config),
+        model: config.stt_models.get(&config.stt_provider).cloned(),
     }
 }
 
@@ -1062,7 +1063,7 @@ pub(crate) async fn start_reserved_ask_dictation(
                 &config.stt_custom_model,
             )?)
         } else {
-            None
+            stt::config::selected_whisper_config(&config)
         };
         let operation_id = synthetic_operation_id();
         let stt_config = build_ask_stt_config(&config, stt_api_key, operation_id.clone());
@@ -1918,6 +1919,23 @@ mod tests {
         assert_eq!(stt_config.api_key, "session-token");
         assert_eq!(stt_config.language, None);
         assert_eq!(stt_config.operation_id.as_deref(), Some("operation-1"));
+    }
+
+    #[test]
+    fn ask_dictation_passes_the_selected_aliyun_model() {
+        let mut config = storage::AppConfig {
+            stt_provider: "aliyun-qwen-audio".into(),
+            ..Default::default()
+        };
+        config.stt_models.insert(
+            config.stt_provider.clone(),
+            "qwen-audio-3.1-asr-flash-streaming".into(),
+        );
+        let stt = build_ask_stt_config(&config, "fake-key".into(), "operation".into());
+        assert_eq!(
+            stt.model.as_deref(),
+            Some("qwen-audio-3.1-asr-flash-streaming")
+        );
     }
 
     #[test]

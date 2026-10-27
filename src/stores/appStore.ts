@@ -223,6 +223,7 @@ export interface AppConfig {
   stt_custom_preset: 'speaches' | 'custom'
   stt_custom_base_url: string
   stt_custom_model: string
+  stt_models: Record<string, string>
   stt_volcengine_resource_id: string
   stt_aliyun_qwen_region: AliyunQwenRegion
   stt_aliyun_workspace_id: string
@@ -776,6 +777,7 @@ const defaultConfig: AppConfig = {
   stt_custom_preset: 'speaches',
   stt_custom_base_url: 'http://localhost:8000/v1',
   stt_custom_model: 'Systran/faster-whisper-large-v3',
+  stt_models: {},
   stt_volcengine_resource_id: 'volc.seedasr.sauc.duration',
   stt_aliyun_qwen_region: 'china-mainland',
   stt_aliyun_workspace_id: '',

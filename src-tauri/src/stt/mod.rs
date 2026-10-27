@@ -27,6 +27,7 @@ pub struct SttConfig {
     pub operation_id: Option<String>,
     pub managed_audio: Option<managed_audio::ManagedAudioEncodingConfig>,
     pub provider_region: Option<String>,
+    pub model: Option<String>,
 }
 
 impl Default for SttConfig {
@@ -40,6 +41,7 @@ impl Default for SttConfig {
             operation_id: None,
             managed_audio: None,
             provider_region: None,
+            model: None,
         }
     }
 }
@@ -123,7 +125,8 @@ pub fn create_provider(
         name => {
             // All Whisper-compatible providers share the same HTTP upload logic.
             // Config is centralised in config::build_known_whisper_config.
-            let wc = config::build_known_whisper_config(name)
+            let wc = custom_whisper_config
+                .or_else(|| config::build_known_whisper_config(name))
                 .ok_or_else(|| AppError::Config(format!("Unknown STT provider: {}", name)))?;
             Ok(match client {
                 Some(ref c) => Box::new(WhisperCompatProvider::with_client(wc, c.clone())),

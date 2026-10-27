@@ -377,6 +377,27 @@ export async function benchLlmConnection(
   return invoke('bench_llm_connection', { apiKey, provider, baseUrl, model })
 }
 
+export async function fetchSttModels(
+  apiKey: string,
+  provider: string,
+  baseUrl?: string,
+  region?: string,
+  workspace?: string,
+): Promise<string[]> {
+  return invoke('fetch_stt_models', { apiKey, provider, baseUrl, region, workspace })
+}
+
+export async function probeSttModel(
+  apiKey: string,
+  provider: string,
+  model: string,
+  baseUrl?: string,
+  region?: string,
+  workspace?: string,
+): Promise<number> {
+  return invoke('probe_stt_model', { apiKey, provider, model, baseUrl, region, workspace })
+}
+
 // LLM models
 export async function fetchLlmModels(
   apiKey: string,

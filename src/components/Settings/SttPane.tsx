@@ -13,6 +13,8 @@ import {
 } from '../../lib/constants'
 import {
   benchSttConnection,
+  fetchSttModels,
+  probeSttModel,
   getSttRecordingCapability,
   getSttProviderDiagnostics,
   readCredential,
@@ -21,7 +23,21 @@ import {
   type SttProviderDiagnostics,
 } from '../../lib/tauri'
 import { FormField } from './shared/FormField'
-import { CheckCircle2, XCircle, Loader2, Crown } from 'lucide-react'
+import { CheckCircle2, XCircle, Loader2, Crown, RefreshCw, ChevronDown } from 'lucide-react'
+
+type ModelProbe =
+  | { status: 'queued' | 'testing' }
+  | { status: 'ok'; ms: number }
+  | { status: 'error'; message: string }
+
+const SEARCHABLE_STT_PROVIDERS = ['openai-whisper', 'groq-whisper', 'siliconflow', 'custom-whisper']
+const DEFAULT_STT_MODELS: Record<string, string> = {
+  'openai-whisper': 'whisper-1',
+  'groq-whisper': 'whisper-large-v3-turbo',
+  siliconflow: 'FunAudioLLM/SenseVoiceSmall',
+  'aliyun-qwen3-asr': 'qwen3-asr-flash-realtime',
+  'aliyun-qwen-audio': 'qwen-audio-3.0-asr-flash-streaming',
+}
 
 const RECORDING_LIMIT_PRESETS = [30, 60, 120, 300, 600, 1800, 3600]
 const MIN_CUSTOM_RECORDING_SECONDS = 30
@@ -53,6 +69,14 @@ export function SttPane() {
   const [recordingLimit, setRecordingLimit] = useState<ResolvedSttRecordingLimit | null>(null)
   const [customDurationEntryRequested, setCustomDurationEntryRequested] = useState(false)
 
+  const [models, setModels] = useState<string[]>([])
+  const [modelProbes, setModelProbes] = useState<Record<string, ModelProbe>>({})
+  const [modelMenuOpen, setModelMenuOpen] = useState(false)
+  const [fetchingModels, setFetchingModels] = useState(false)
+  const [probingModels, setProbingModels] = useState(false)
+  const [modelsError, setModelsError] = useState<string | null>(null)
+  const modelRunRef = useRef(0)
+
   const isCloud = config.stt_provider === 'cloud'
   const isAppleSpeech = config.stt_provider === APPLE_SPEECH_PROVIDER
   const isCustomWhisper = config.stt_provider === CUSTOM_WHISPER_PROVIDER
@@ -80,6 +104,231 @@ export function SttPane() {
     : isCustomWhisper
       ? Boolean(config.stt_custom_base_url.trim() && config.stt_custom_model.trim())
       : Boolean(apiKeyDraft)
+  const searchable = isAliyun || SEARCHABLE_STT_PROVIDERS.includes(config.stt_provider)
+  const selectedModel = isCustomWhisper
+    ? config.stt_custom_model
+    : (config.stt_models?.[config.stt_provider] ?? DEFAULT_STT_MODELS[config.stt_provider] ?? '')
+  const modelProbeResults = Object.values(modelProbes)
+  const modelProbeDone = modelProbeResults.filter(
+    (p) => p.status === 'ok' || p.status === 'error',
+  ).length
+  const modelProbeOk = modelProbeResults.filter((p) => p.status === 'ok').length
+
+  useEffect(() => {
+    modelRunRef.current += 1
+    setModels([])
+    setModelProbes({})
+    setModelMenuOpen(false)
+    setFetchingModels(false)
+    setProbingModels(false)
+    setModelsError(null)
+    return () => {
+      modelRunRef.current += 1
+    }
+  }, [
+    config.stt_provider,
+    config.stt_custom_base_url,
+    config.stt_aliyun_qwen_region,
+    config.stt_aliyun_workspace_id,
+    config.stt_volcengine_resource_id,
+    apiKeyDraft,
+  ])
+
+  const handleSearchModels = async () => {
+    const run = ++modelRunRef.current
+    const isCurrent = () => modelRunRef.current === run
+    const provider = config.stt_provider
+    const baseUrl = isCustomWhisper ? config.stt_custom_base_url : undefined
+    setModels([])
+    setModelProbes({})
+    setModelsError(null)
+    setFetchingModels(true)
+    try {
+      if (
+        isAliyun &&
+        config.stt_aliyun_qwen_region === 'china-mainland' &&
+        !config.stt_aliyun_workspace_id.trim()
+      ) {
+        setModelsError(t('settings.aliyunSearchWorkspaceRequired'))
+        return
+      }
+      const list = isAliyun
+        ? await fetchSttModels(
+            apiKeyDraft,
+            provider,
+            baseUrl,
+            config.stt_aliyun_qwen_region,
+            config.stt_aliyun_workspace_id,
+          )
+        : await fetchSttModels(apiKeyDraft, provider, baseUrl)
+      if (!isCurrent()) return
+      setModels(list)
+      setModelMenuOpen(true)
+      setFetchingModels(false)
+      setModelProbes(
+        Object.fromEntries(list.map((model) => [model, { status: 'queued' } as ModelProbe])),
+      )
+      setProbingModels(list.length > 0)
+      let next = 0
+      const worker = async () => {
+        while (isCurrent() && next < list.length) {
+          const model = list[next++]
+          setModelProbes((prev) => ({ ...prev, [model]: { status: 'testing' } }))
+          let result: ModelProbe
+          try {
+            result = {
+              status: 'ok',
+              ms: isAliyun
+                ? model.startsWith('qwen-audio-') && !config.stt_aliyun_workspace_id.trim()
+                  ? await Promise.reject(t('settings.aliyunSearchWorkspaceRequired'))
+                  : await probeSttModel(
+                      apiKeyDraft,
+                      provider,
+                      model,
+                      baseUrl,
+                      config.stt_aliyun_qwen_region,
+                      config.stt_aliyun_workspace_id,
+                    )
+                : await probeSttModel(apiKeyDraft, provider, model, baseUrl),
+            }
+          } catch (error) {
+            result = {
+              status: 'error',
+              message: error instanceof Error ? error.message : String(error ?? ''),
+            }
+          }
+          if (!isCurrent()) return
+          setModelProbes((prev) => ({ ...prev, [model]: result }))
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(4, list.length) }, worker))
+      if (isCurrent()) setProbingModels(false)
+    } catch (error) {
+      if (isCurrent()) setModelsError(error instanceof Error ? error.message : String(error ?? ''))
+    } finally {
+      if (isCurrent()) setFetchingModels(false)
+    }
+  }
+
+  const selectModel = (model: string) => {
+    if (isCustomWhisper) updateConfig({ stt_custom_model: model })
+    else if (isAliyun) {
+      const provider = model.startsWith('qwen-audio-') ? 'aliyun-qwen-audio' : 'aliyun-qwen3-asr'
+      updateConfig({
+        stt_provider: provider,
+        stt_models: { ...config.stt_models, [provider]: model },
+      })
+    } else updateConfig({ stt_models: { ...config.stt_models, [config.stt_provider]: model } })
+    setSttTestStatus('idle')
+    setSttLatencyMs(null)
+    setTestErrorMessage(null)
+  }
+
+  const modelField = searchable && (
+    <FormField label={t(isAliyun ? 'settings.aliyunModelId' : 'settings.customSttModel')}>
+      <div className="flex gap-2">
+        <input
+          aria-label={t(isAliyun ? 'settings.aliyunModelId' : 'settings.customSttModel')}
+          value={selectedModel}
+          readOnly={isAliyun}
+          onChange={(e) => selectModel(e.target.value)}
+          placeholder={t('settings.customSttModelPlaceholder')}
+          className="min-w-0 flex-1 px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+        />
+        {models.length > 0 && (
+          <button
+            type="button"
+            aria-label={t('settings.modelsAvailable', { count: models.length })}
+            aria-expanded={modelMenuOpen}
+            onClick={() => setModelMenuOpen(!modelMenuOpen)}
+            className="px-3 bg-bg-secondary border border-border rounded-[10px] text-text-secondary"
+          >
+            <ChevronDown size={14} />
+          </button>
+        )}
+        <button
+          type="button"
+          aria-label={t('settings.searchModels')}
+          title={t('settings.searchModels')}
+          onClick={() => void handleSearchModels()}
+          disabled={
+            fetchingModels ||
+            probingModels ||
+            (isCustomWhisper ? !config.stt_custom_base_url.trim() : !apiKeyDraft.trim())
+          }
+          className="px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-text-secondary disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          {fetchingModels || probingModels ? (
+            <Loader2 size={14} className="animate-spin" />
+          ) : (
+            <RefreshCw size={14} />
+          )}
+        </button>
+      </div>
+      {modelMenuOpen && models.length > 0 && (
+        <ul
+          role="listbox"
+          className="mt-2 max-h-60 overflow-y-auto rounded-[10px] border border-border bg-bg-secondary py-1"
+        >
+          {models.map((model) => {
+            const probe = modelProbes[model]
+            return (
+              <li key={model} role="option" aria-selected={selectedModel === model}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    selectModel(model)
+                    setModelMenuOpen(false)
+                  }}
+                  className="flex w-full items-center justify-between gap-3 text-left px-3 py-1.5 text-[13px] text-text-secondary hover:bg-bg-tertiary"
+                >
+                  <span className="min-w-0 truncate">{model}</span>
+                  {probe?.status === 'testing' && <Loader2 size={12} className="animate-spin" />}
+                  {probe?.status === 'ok' && (
+                    <span className="flex items-center gap-1 text-[11px] text-success">
+                      <CheckCircle2 size={12} />
+                      {probe.ms} ms
+                    </span>
+                  )}
+                  {probe?.status === 'error' && (
+                    <span
+                      title={probe.message}
+                      className="flex items-center gap-1 text-[11px] text-error"
+                    >
+                      <XCircle size={12} />
+                      {t('settings.modelProbeFailed')}
+                    </span>
+                  )}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {modelProbeResults.length > 0 && (
+        <p className="mt-1.5 text-[11px] text-text-tertiary">
+          {probingModels
+            ? t('settings.modelProbeProgress', {
+                done: modelProbeDone,
+                total: modelProbeResults.length,
+              })
+            : t('settings.sttModelProbeSummary', {
+                ok: modelProbeOk,
+                total: modelProbeResults.length,
+              })}
+        </p>
+      )}
+      <p className="mt-1.5 text-[11px] text-text-tertiary">
+        {t(isAliyun ? 'settings.aliyunSearchModelsHint' : 'settings.sttSearchModelsHint')}
+      </p>
+      {modelsError !== null && (
+        <p className="mt-2 text-[12px] text-error">
+          {modelsError || t('settings.connectionFailed')}
+        </p>
+      )}
+    </FormField>
+  )
+
   const goUpgrade = () => {
     window.location.hash = '#/upgrade'
   }
@@ -224,6 +473,8 @@ export function SttPane() {
             ? `${config.stt_aliyun_qwen_region}/${config.stt_aliyun_workspace_id.trim()}`
             : config.stt_aliyun_qwen_region,
         )
+      } else if (config.stt_models?.[config.stt_provider] && searchable) {
+        ms = await benchSttConnection(apiKeyDraft, config.stt_provider, undefined, selectedModel)
       } else {
         ms = await benchSttConnection(apiKeyDraft, config.stt_provider)
       }
@@ -480,18 +731,8 @@ export function SttPane() {
                 />
               </FormField>
 
-              <FormField label={t('settings.customSttModel')}>
-                <input
-                  value={config.stt_custom_model}
-                  onChange={(e) => {
-                    updateConfig({ stt_custom_model: e.target.value })
-                    setSttTestStatus('idle')
-                    setSttLatencyMs(null)
-                    setTestErrorMessage(null)
-                  }}
-                  placeholder={t('settings.customSttModelPlaceholder')}
-                  className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
-                />
+              {modelField}
+              <div>
                 <p className="text-[11px] text-text-tertiary mt-1.5">
                   {t('settings.customSttSetupHint')}
                 </p>
@@ -521,9 +762,11 @@ export function SttPane() {
                     )}
                   </p>
                 )}
-              </FormField>
+              </div>
             </>
           )}
+
+          {!isCustomWhisper && !isAliyun && modelField}
 
           {isVolcengineDoubao && (
             <FormField label={t('settings.volcengineResourceId')}>
@@ -568,6 +811,8 @@ export function SttPane() {
             </FormField>
           )}
 
+          {isAliyun && modelField}
+
           {isAliyun && (
             <FormField label={t('settings.aliyunQwenRegion')}>
               <select
@@ -593,7 +838,7 @@ export function SttPane() {
             </FormField>
           )}
 
-          {isAliyunQwenAudio && (
+          {isAliyun && (
             <FormField label={t('settings.aliyunWorkspaceId')}>
               <input
                 aria-label={t('settings.aliyunWorkspaceId')}

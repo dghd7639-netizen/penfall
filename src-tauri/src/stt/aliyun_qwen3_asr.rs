@@ -64,6 +64,12 @@ impl AliyunQwen3AsrProvider {
         }
     }
 
+    pub async fn close_probe(&mut self) {
+        if let Some(mut ws) = self.ws.take() {
+            let _ = ws.close(None).await;
+        }
+    }
+
     #[cfg(test)]
     fn with_url(url: String) -> Self {
         let mut provider = Self::new();
@@ -75,12 +81,19 @@ impl AliyunQwen3AsrProvider {
         &self,
         api_key: &str,
         region: Option<&str>,
+        model: Option<&str>,
     ) -> Result<http::Request<()>, AppError> {
         let url = self
             .url_override
             .as_deref()
             .unwrap_or_else(|| qwen_realtime_url(region));
+        let mut url = url::Url::parse(url)
+            .map_err(|_| AppError::Config("Invalid Qwen3 endpoint".to_string()))?;
+        if let Some(model) = model.filter(|m| !m.is_empty()) {
+            url.query_pairs_mut().clear().append_pair("model", model);
+        }
         let uri = url
+            .as_str()
             .parse::<http::Uri>()
             .map_err(|error| AppError::Config(error.to_string()))?;
         let host = uri
@@ -361,8 +374,11 @@ impl SttProvider for AliyunQwen3AsrProvider {
             ));
         }
 
-        let request =
-            self.build_request(config.api_key.trim(), config.provider_region.as_deref())?;
+        let request = self.build_request(
+            config.api_key.trim(),
+            config.provider_region.as_deref(),
+            config.model.as_deref(),
+        )?;
         let (ws, _) = connect_async(request).await.map_err(map_connect_error)?;
         self.ws = Some(ws);
         self.pending_audio.clear();
@@ -534,6 +550,7 @@ mod tests {
             operation_id: None,
             managed_audio: None,
             provider_region: None,
+            model: None,
         }
     }
 
@@ -541,7 +558,11 @@ mod tests {
     fn builds_authorized_beijing_realtime_request() {
         let provider = AliyunQwen3AsrProvider::new();
         let request = provider
-            .build_request("test-key", Some(ALIYUN_QWEN3_ASR_REGION_CHINA_MAINLAND))
+            .build_request(
+                "test-key",
+                Some(ALIYUN_QWEN3_ASR_REGION_CHINA_MAINLAND),
+                None,
+            )
             .unwrap();
 
         assert_eq!(request.uri(), ALIYUN_QWEN3_ASR_CHINA_URL);
@@ -554,7 +575,11 @@ mod tests {
     fn builds_authorized_international_realtime_request() {
         let provider = AliyunQwen3AsrProvider::new();
         let request = provider
-            .build_request("test-key", Some(ALIYUN_QWEN3_ASR_REGION_INTERNATIONAL))
+            .build_request(
+                "test-key",
+                Some(ALIYUN_QWEN3_ASR_REGION_INTERNATIONAL),
+                None,
+            )
             .unwrap();
 
         assert_eq!(request.uri(), ALIYUN_QWEN3_ASR_INTERNATIONAL_URL);
@@ -610,6 +635,63 @@ mod tests {
             error,
             ServerEvent::Transcript(TranscriptEvent::Error { message }) if message == "bad key"
         ));
+    }
+
+    #[test]
+    fn selected_model_is_encoded_in_websocket_request() {
+        let provider = AliyunQwen3AsrProvider::new();
+        let request = provider
+            .build_request(
+                "fake-key",
+                Some("international"),
+                Some("qwen3-asr-flash-realtime-20260102"),
+            )
+            .unwrap();
+        assert_eq!(
+            request.uri().query(),
+            Some("model=qwen3-asr-flash-realtime-20260102")
+        );
+    }
+
+    #[tokio::test]
+    #[allow(clippy::result_large_err)]
+    async fn model_probe_waits_for_session_ack_without_audio() {
+        use tokio_tungstenite::accept_hdr_async;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = accept_hdr_async(
+                stream,
+                |request: &tokio_tungstenite::tungstenite::handshake::server::Request, response| {
+                    assert_eq!(
+                        request.uri().query(),
+                        Some("model=qwen3-asr-flash-realtime-20260102")
+                    );
+                    Ok(response)
+                },
+            )
+            .await
+            .unwrap();
+            ws.send(Message::Text(r#"{"type":"session.created"}"#.into()))
+                .await
+                .unwrap();
+            let update = ws.next().await.unwrap().unwrap().into_text().unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&update).unwrap()["type"],
+                "session.update"
+            );
+            ws.send(Message::Text(r#"{"type":"session.updated"}"#.into()))
+                .await
+                .unwrap();
+            assert!(matches!(ws.next().await, Some(Ok(Message::Close(_)))));
+        });
+        let mut provider = AliyunQwen3AsrProvider::with_url(format!("ws://{address}/v1"));
+        let mut config = test_config(Some("zh"));
+        config.model = Some("qwen3-asr-flash-realtime-20260102".into());
+        provider.connect(&config).await.unwrap();
+        provider.close_probe().await;
+        server.await.unwrap();
     }
 
     #[tokio::test]

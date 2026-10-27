@@ -95,6 +95,7 @@ async fn check_volcengine_doubao_connection(
         operation_id: None,
         managed_audio: None,
         provider_region: None,
+        model: None,
     };
     provider.connect(&config).await.map_err(|e| e.to_string())?;
     let _ = provider.disconnect().await;
@@ -115,6 +116,7 @@ async fn check_aliyun_qwen_audio_connection(
         operation_id: None,
         managed_audio: None,
         provider_region,
+        model: None,
     };
     provider
         .connect(&config)
@@ -141,6 +143,7 @@ async fn check_aliyun_qwen3_connection(
         operation_id: None,
         managed_audio: None,
         provider_region: region,
+        model: None,
     };
     provider
         .connect(&config)
@@ -405,6 +408,393 @@ async fn check_openai_whisper_model(client: &reqwest::Client, api_key: &str) -> 
     }
 
     Ok(())
+}
+
+fn searchable_whisper_config(
+    provider: &str,
+    base_url: Option<&str>,
+    model: &str,
+) -> Result<stt::whisper_compat::WhisperCompatConfig, String> {
+    match provider {
+        "openai-whisper" | "groq-whisper" | "siliconflow" => {
+            let mut cfg =
+                stt::config::build_known_whisper_config(provider).ok_or("Unknown provider")?;
+            cfg.model = model.to_string();
+            Ok(cfg)
+        }
+        stt::config::CUSTOM_WHISPER_PROVIDER => {
+            stt::config::build_custom_whisper_config(base_url.unwrap_or_default(), model)
+        }
+        _ => Err("Model search is not supported for this provider".to_string()),
+    }
+}
+
+fn stt_models_endpoint(endpoint: &str) -> Result<String, String> {
+    let mut url = url::Url::parse(endpoint).map_err(|_| "Invalid endpoint".to_string())?;
+    let base = url
+        .path()
+        .strip_suffix("/audio/transcriptions")
+        .ok_or("Invalid transcription endpoint")?;
+    url.set_path(&format!("{base}/models"));
+    Ok(url.to_string())
+}
+
+fn speech_models_from_list(body: &serde_json::Value) -> Vec<String> {
+    let Some(items) = body.get("data").and_then(|v| v.as_array()) else {
+        return vec![];
+    };
+    let mut all = Vec::new();
+    let mut speech = Vec::new();
+    for item in items {
+        let Some(id) = item
+            .get("id")
+            .and_then(|v| v.as_str())
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        all.push(id.to_string());
+        let metadata = item
+            .get("pipeline_tag")
+            .or_else(|| item.get("type"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let name = id.to_ascii_lowercase();
+        let exclude = [
+            "embed",
+            "rerank",
+            "tts",
+            "text-to-speech",
+            "image",
+            "chat",
+            "moderation",
+        ]
+        .iter()
+        .any(|m| name.contains(m));
+        let is_speech = if metadata.contains("automatic-speech-recognition")
+            || metadata.contains("transcription")
+            || metadata == "asr"
+        {
+            true
+        } else if [
+            "text-generation",
+            "text-to-speech",
+            "embedding",
+            "image-generation",
+        ]
+        .iter()
+        .any(|m| metadata.contains(m))
+        {
+            false
+        } else {
+            !exclude
+                && [
+                    "whisper",
+                    "transcribe",
+                    "transcription",
+                    "asr",
+                    "paraformer",
+                    "sensevoice",
+                ]
+                .iter()
+                .any(|m| name.contains(m))
+        };
+        if is_speech {
+            speech.push(id.to_string());
+        }
+    }
+    let mut result = if speech.is_empty() { all } else { speech };
+    result.sort();
+    result.dedup();
+    result
+}
+
+async fn fetch_speech_models(
+    client: &reqwest::Client,
+    api_key: &str,
+    endpoint: &str,
+) -> Result<Vec<String>, String> {
+    let url = stt_models_endpoint(endpoint)?;
+    let client = crate::llm::client_for(&url, client);
+    let mut request = client.get(&url).timeout(std::time::Duration::from_secs(10));
+    if !api_key.trim().is_empty() {
+        request = request.bearer_auth(api_key);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|_| "Model list request failed".to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("HTTP {}", response.status()));
+    }
+    let body = response
+        .json()
+        .await
+        .map_err(|_| "Invalid model list response".to_string())?;
+    let models = speech_models_from_list(&body);
+    if models.is_empty() {
+        return Err("The provider returned no models".to_string());
+    }
+    Ok(models)
+}
+
+async fn probe_whisper_model(
+    client: &reqwest::Client,
+    api_key: &str,
+    cfg: &stt::whisper_compat::WhisperCompatConfig,
+) -> Result<u32, String> {
+    let wav = stt::whisper_compat::WhisperCompatProvider::build_wav(&[0u8; 3200], 16000);
+    let file = reqwest::multipart::Part::bytes(wav)
+        .file_name("test.wav")
+        .mime_str("audio/wav")
+        .map_err(|_| "Invalid test audio".to_string())?;
+    let mut form = reqwest::multipart::Form::new()
+        .text("model", cfg.model.clone())
+        .part("file", file);
+    for (key, value) in &cfg.extra_fields {
+        form = form.text(key.clone(), value.clone());
+    }
+    let client = crate::llm::client_for(&cfg.endpoint, client);
+    let mut request = client
+        .post(&cfg.endpoint)
+        .multipart(form)
+        .timeout(std::time::Duration::from_secs(15));
+    if !api_key.trim().is_empty() {
+        request = request.bearer_auth(api_key);
+    }
+    let started = std::time::Instant::now();
+    let response = request
+        .send()
+        .await
+        .map_err(|_| "Model connection failed".to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("HTTP {}", response.status()));
+    }
+    Ok(started.elapsed().as_millis() as u32)
+}
+
+fn aliyun_model_family(model: &str) -> Option<&'static str> {
+    fn matches_family(model: &str, base: &str) -> bool {
+        model == base
+            || model
+                .strip_prefix(base)
+                .and_then(|suffix| suffix.strip_prefix('-'))
+                .is_some_and(|suffix| {
+                    !suffix.is_empty()
+                        && suffix.starts_with(|c: char| c.is_ascii_digit())
+                        && suffix.ends_with(|c: char| c.is_ascii_digit())
+                        && suffix.chars().all(|c| c.is_ascii_digit() || c == '-')
+                })
+    }
+    if matches_family(model, "qwen3-asr-flash-realtime") {
+        Some(stt::aliyun_qwen3_asr::ALIYUN_QWEN3_ASR_PROVIDER)
+    } else if [
+        "qwen-audio-3.0-asr-flash-streaming",
+        "qwen-audio-3.1-asr-flash-streaming",
+    ]
+    .iter()
+    .any(|base| matches_family(model, base))
+    {
+        Some(stt::aliyun_qwen_audio::ALIYUN_QWEN_AUDIO_PROVIDER)
+    } else {
+        None
+    }
+}
+
+fn aliyun_models_endpoint(region: &str, workspace: &str) -> Result<String, String> {
+    match region {
+        "international" => Ok("https://dashscope-intl.aliyuncs.com/api/v1/models".to_string()),
+        "china-mainland" => {
+            let setting = stt::aliyun_qwen_audio::region_setting(region, workspace);
+            let ws_url = stt::aliyun_qwen_audio::endpoint_url(Some(&setting))
+                .map_err(|_| "Workspace ID is required or invalid".to_string())?;
+            let mut url = url::Url::parse(&ws_url).map_err(|_| "Invalid workspace".to_string())?;
+            url.set_scheme("https")
+                .map_err(|_| "Invalid workspace".to_string())?;
+            url.set_path("/api/v1/models");
+            Ok(url.to_string())
+        }
+        _ => Err("Unknown Alibaba Cloud region".to_string()),
+    }
+}
+
+async fn fetch_aliyun_models(
+    client: &reqwest::Client,
+    key: &str,
+    endpoint: &str,
+) -> Result<Vec<String>, String> {
+    let client = crate::llm::client_for(endpoint, client);
+    let mut page = 1u32;
+    let mut received = 0usize;
+    let mut result = Vec::new();
+    loop {
+        let response = client
+            .get(endpoint)
+            .bearer_auth(key)
+            .query(&[
+                ("capabilities", "ASR"),
+                ("capabilities", "Realtime-ASR"),
+                ("page_no", &page.to_string()),
+                ("page_size", "100"),
+            ])
+            .timeout(std::time::Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|_| "Model list request failed".to_string())?;
+        if !response.status().is_success() {
+            return Err(format!("HTTP {}", response.status()));
+        }
+        let body: serde_json::Value = response
+            .json()
+            .await
+            .map_err(|_| "Invalid model list response".to_string())?;
+        let output = body.get("output").ok_or("Invalid model list response")?;
+        let total = output
+            .get("total")
+            .and_then(|v| v.as_u64())
+            .ok_or("Invalid model list total")? as usize;
+        let items = output
+            .get("models")
+            .and_then(|v| v.as_array())
+            .ok_or("Invalid model list response")?;
+        if items.is_empty() && received < total {
+            return Err("Incomplete model list".to_string());
+        }
+        received += items.len();
+        for item in items {
+            if let Some(model) = item
+                .get("model")
+                .and_then(|v| v.as_str())
+                .filter(|m| aliyun_model_family(m).is_some())
+            {
+                result.push(model.to_string());
+            }
+        }
+        if received >= total {
+            break;
+        }
+        page = page
+            .checked_add(1)
+            .filter(|p| *p <= 1000)
+            .ok_or("Model list is too large")?;
+    }
+    result.sort();
+    result.dedup();
+    if result.is_empty() {
+        return Err("No supported Alibaba speech models found".to_string());
+    }
+    Ok(result)
+}
+
+async fn probe_aliyun_model(
+    key: &str,
+    model: &str,
+    region: &str,
+    workspace: &str,
+) -> Result<u32, String> {
+    let family = aliyun_model_family(model).ok_or("Unsupported Alibaba model")?;
+    let config = stt::SttConfig {
+        api_key: key.to_string(),
+        provider_region: Some(
+            if family == stt::aliyun_qwen_audio::ALIYUN_QWEN_AUDIO_PROVIDER {
+                stt::aliyun_qwen_audio::region_setting(region, workspace)
+            } else {
+                region.to_string()
+            },
+        ),
+        model: Some(model.to_string()),
+        ..Default::default()
+    };
+    let started = std::time::Instant::now();
+    if family == stt::aliyun_qwen_audio::ALIYUN_QWEN_AUDIO_PROVIDER {
+        if workspace.trim().is_empty() {
+            return Err("Workspace ID is required for Qwen-Audio".to_string());
+        }
+        let mut provider = stt::aliyun_qwen_audio::AliyunQwenAudioProvider::new();
+        provider
+            .connect(&config)
+            .await
+            .map_err(|_| "Alibaba model session failed".to_string())?;
+        let ms = started.elapsed().as_millis() as u32;
+        provider.close_probe().await;
+        Ok(ms)
+    } else {
+        let mut provider = stt::aliyun_qwen3_asr::AliyunQwen3AsrProvider::new();
+        provider
+            .connect(&config)
+            .await
+            .map_err(|_| "Alibaba model session failed".to_string())?;
+        let ms = started.elapsed().as_millis() as u32;
+        provider.close_probe().await;
+        Ok(ms)
+    }
+}
+
+#[tauri::command]
+pub async fn fetch_stt_models(
+    api_key: String,
+    provider: String,
+    base_url: Option<String>,
+    region: Option<String>,
+    workspace: Option<String>,
+    client: tauri::State<'_, reqwest::Client>,
+) -> Result<Vec<String>, String> {
+    if matches!(provider.as_str(), "aliyun-qwen3-asr" | "aliyun-qwen-audio") {
+        let endpoint = aliyun_models_endpoint(
+            region.as_deref().unwrap_or_default(),
+            workspace.as_deref().unwrap_or_default(),
+        )?;
+        let key = resolve_config_secret(&api_key, "stt", &provider, &SystemCredentialVault)
+            .map_err(|e| e.to_string())?;
+        if key.is_empty() {
+            return Err("Enter the API key first".to_string());
+        }
+        return fetch_aliyun_models(&client, &key, &endpoint).await;
+    }
+    let cfg = searchable_whisper_config(&provider, base_url.as_deref(), "model")?;
+    let key = resolve_config_secret(&api_key, "stt", &provider, &SystemCredentialVault)
+        .map_err(|e| e.to_string())?;
+    if cfg.api_key_required && key.is_empty() {
+        return Err("Enter the API key first".to_string());
+    }
+    fetch_speech_models(&client, &key, &cfg.endpoint).await
+}
+
+#[tauri::command]
+pub async fn probe_stt_model(
+    api_key: String,
+    provider: String,
+    model: String,
+    base_url: Option<String>,
+    region: Option<String>,
+    workspace: Option<String>,
+    client: tauri::State<'_, reqwest::Client>,
+) -> Result<u32, String> {
+    if matches!(provider.as_str(), "aliyun-qwen3-asr" | "aliyun-qwen-audio") {
+        let key = resolve_config_secret(&api_key, "stt", &provider, &SystemCredentialVault)
+            .map_err(|e| e.to_string())?;
+        if key.is_empty() {
+            return Err("Enter the API key first".to_string());
+        }
+        return probe_aliyun_model(
+            &key,
+            &model,
+            region.as_deref().unwrap_or_default(),
+            workspace.as_deref().unwrap_or_default(),
+        )
+        .await;
+    }
+    if model.trim().is_empty() {
+        return Err("Model is required".to_string());
+    }
+    let cfg = searchable_whisper_config(&provider, base_url.as_deref(), &model)?;
+    let key = resolve_config_secret(&api_key, "stt", &provider, &SystemCredentialVault)
+        .map_err(|e| e.to_string())?;
+    if cfg.api_key_required && key.is_empty() {
+        return Err("Enter the API key first".to_string());
+    }
+    probe_whisper_model(&client, &key, &cfg).await
 }
 
 #[tauri::command]
@@ -806,6 +1196,16 @@ pub async fn bench_stt_connection(
         return Err("API key is empty".to_string());
     }
 
+    if matches!(
+        provider.as_str(),
+        "openai-whisper" | "groq-whisper" | "siliconflow"
+    ) {
+        if let Some(model) = custom_model.as_deref().filter(|m| !m.trim().is_empty()) {
+            let cfg = searchable_whisper_config(&provider, None, model)?;
+            return probe_whisper_model(&client, &api_key, &cfg).await;
+        }
+    }
+
     match provider.as_str() {
         "deepgram" => {
             let t0 = std::time::Instant::now();
@@ -898,5 +1298,225 @@ pub async fn bench_stt_connection(
             }
             Ok(elapsed)
         }
+    }
+}
+
+#[cfg(test)]
+mod speech_model_search_tests {
+    use super::*;
+
+    #[test]
+    fn aliyun_family_filter_is_conservative() {
+        for id in [
+            "qwen3-asr-flash-realtime",
+            "qwen3-asr-flash-realtime-2026-01-02",
+            "qwen3-asr-flash-realtime-20260102",
+        ] {
+            assert_eq!(aliyun_model_family(id), Some("aliyun-qwen3-asr"));
+        }
+        for id in [
+            "qwen-audio-3.0-asr-flash-streaming",
+            "qwen-audio-3.1-asr-flash-streaming-20260102",
+        ] {
+            assert_eq!(aliyun_model_family(id), Some("aliyun-qwen-audio"));
+        }
+        for id in [
+            "qwen3-asr-flash-realtime-filetrans",
+            "qwen3-asr-flash-realtime-2026-omni",
+            "qwen-audio-3.2-asr-flash-streaming",
+            "paraformer-realtime-v2",
+            "fun-asr",
+            "qwen-omni",
+            "qwen-audio-3.0-asr-flash-filetrans",
+        ] {
+            assert_eq!(aliyun_model_family(id), None, "{id}");
+        }
+    }
+
+    #[test]
+    fn aliyun_list_endpoints_require_workspace_for_mainland() {
+        assert_eq!(
+            aliyun_models_endpoint("international", "").unwrap(),
+            "https://dashscope-intl.aliyuncs.com/api/v1/models"
+        );
+        assert_eq!(
+            aliyun_models_endpoint("china-mainland", "ws-123").unwrap(),
+            "https://ws-123.cn-beijing.maas.aliyuncs.com/api/v1/models"
+        );
+        assert!(aliyun_models_endpoint("china-mainland", "").is_err());
+        assert!(aliyun_models_endpoint("china-mainland", "bad!id").is_err());
+        assert!(aliyun_models_endpoint("hong-kong", "ws-123").is_err());
+    }
+
+    #[tokio::test]
+    async fn aliyun_list_paginates_and_filters_using_mock_server() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for page in 1..=2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes = vec![0u8; 8192];
+                let n = socket.read(&mut bytes).await.unwrap();
+                let request = String::from_utf8_lossy(&bytes[..n]);
+                assert!(request.contains("capabilities=ASR&capabilities=Realtime-ASR"));
+                assert!(request.contains(&format!("page_no={page}")));
+                let body = if page == 1 {
+                    r#"{"output":{"total":2,"models":[{"model":"fun-asr"}]}}"#
+                } else {
+                    r#"{"output":{"total":2,"models":[{"model":"qwen3-asr-flash-realtime-20261001"}]}}"#
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let result = fetch_aliyun_models(
+            &reqwest::Client::new(),
+            "fake-key",
+            &format!("http://{addr}/api/v1/models"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, vec!["qwen3-asr-flash-realtime-20261001"]);
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn filters_speech_models_and_respects_metadata_with_fallback() {
+        let body = serde_json::json!({"data": [
+            {"id":"gpt-chat"}, {"id":"whisper-1"},
+            {"id":"Vendor/Model", "pipeline_tag":"automatic-speech-recognition"},
+            {"id":"whisper-tts", "type":"text-to-speech"},
+            {"id":"SenseVoiceSmall"}
+        ]});
+        assert_eq!(
+            speech_models_from_list(&body),
+            vec!["SenseVoiceSmall", "Vendor/Model", "whisper-1"]
+        );
+        assert_eq!(
+            speech_models_from_list(&serde_json::json!({"data":[{"id":"unknown"}]})),
+            vec!["unknown"]
+        );
+        assert!(speech_models_from_list(&serde_json::json!({})).is_empty());
+    }
+
+    #[test]
+    fn derives_models_url_and_rejects_unsupported_providers() {
+        let cfg = searchable_whisper_config(
+            "custom-whisper",
+            Some("http://localhost:8000/v1/audio/transcriptions?version=1"),
+            "model",
+        )
+        .unwrap();
+        assert_eq!(
+            stt_models_endpoint(&cfg.endpoint).unwrap(),
+            "http://localhost:8000/v1/models?version=1"
+        );
+        assert!(searchable_whisper_config("deepgram", None, "model").is_err());
+        assert!(searchable_whisper_config(
+            "custom-whisper",
+            Some("https://user:secret@example.com"),
+            "model"
+        )
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn fetch_and_probe_send_only_synthetic_audio_to_mock_server() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for index in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                loop {
+                    let mut buffer = [0u8; 4096];
+                    let n = socket.read(&mut buffer).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buffer[..n]);
+                    if let Some(end) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&request[..end]);
+                        let length = headers
+                            .lines()
+                            .find_map(|line| {
+                                line.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse::<usize>().unwrap())
+                            })
+                            .unwrap_or(0);
+                        if request.len() >= end + 4 + length {
+                            break;
+                        }
+                    }
+                }
+                let body = if index == 0 {
+                    r#"{"data":[{"id":"Vendor/asr"},{"id":"chat"}]}"#
+                } else {
+                    r#"{"text":""}"#
+                };
+                let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+                socket.write_all(response.as_bytes()).await.unwrap();
+                requests.push(request);
+            }
+            requests
+        });
+        let cfg = searchable_whisper_config(
+            "custom-whisper",
+            Some(&format!("http://{address}/v1")),
+            "Vendor/asr",
+        )
+        .unwrap();
+        let client = reqwest::Client::new();
+        assert_eq!(
+            fetch_speech_models(&client, "fake-key", &cfg.endpoint)
+                .await
+                .unwrap(),
+            vec!["Vendor/asr"]
+        );
+        probe_whisper_model(&client, "fake-key", &cfg)
+            .await
+            .unwrap();
+        let requests = server.await.unwrap();
+        assert!(requests[0].starts_with(b"GET /v1/models HTTP/1.1"));
+        assert!(requests[1].starts_with(b"POST /v1/audio/transcriptions HTTP/1.1"));
+        assert!(requests[1]
+            .windows(b"Vendor/asr".len())
+            .any(|w| w == b"Vendor/asr"));
+        let wav = stt::whisper_compat::WhisperCompatProvider::build_wav(&[0u8; 3200], 16000);
+        assert!(requests[1].windows(wav.len()).any(|w| w == wav));
+    }
+
+    #[test]
+    fn selected_model_is_provider_specific_and_defaults_are_preserved() {
+        let mut config = storage::AppConfig {
+            stt_provider: "groq-whisper".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            stt::config::selected_whisper_config(&config).unwrap().model,
+            "whisper-large-v3-turbo"
+        );
+        config
+            .stt_models
+            .insert("groq-whisper".into(), "exact/Model".into());
+        assert_eq!(
+            stt::config::selected_whisper_config(&config).unwrap().model,
+            "exact/Model"
+        );
+        config.stt_provider = "openai-whisper".into();
+        assert_eq!(
+            stt::config::selected_whisper_config(&config).unwrap().model,
+            "whisper-1"
+        );
     }
 }
