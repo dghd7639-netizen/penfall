@@ -804,6 +804,39 @@ pub async fn fetch_stt_models(
     workspace: Option<String>,
     client: tauri::State<'_, reqwest::Client>,
 ) -> Result<SttModelList, String> {
+    let started = std::time::Instant::now();
+    let result = fetch_stt_models_inner(
+        api_key,
+        &provider,
+        base_url,
+        region.as_deref(),
+        workspace,
+        &client,
+    )
+    .await;
+    // The settings page shows this result; the log keeps it for later diagnosis.
+    tracing::info!(
+        "{}",
+        model_search_log_line(
+            &provider,
+            region.as_deref().unwrap_or_default(),
+            &result,
+            started.elapsed()
+        )
+    );
+    result
+}
+
+async fn fetch_stt_models_inner(
+    api_key: String,
+    provider: &str,
+    base_url: Option<String>,
+    region: Option<&str>,
+    workspace: Option<String>,
+    client: &reqwest::Client,
+) -> Result<SttModelList, String> {
+    let provider = provider.to_string();
+    let region = region.map(str::to_string);
     if matches!(provider.as_str(), "aliyun-qwen3-asr" | "aliyun-qwen-audio") {
         let endpoint = aliyun_models_endpoint(
             region.as_deref().unwrap_or_default(),
@@ -815,7 +848,7 @@ pub async fn fetch_stt_models(
             return Err("Enter the API key first".to_string());
         }
         return fetch_aliyun_models(
-            &client,
+            client,
             &key,
             &endpoint,
             region.as_deref().unwrap_or_default(),
@@ -829,9 +862,63 @@ pub async fn fetch_stt_models(
     if cfg.api_key_required && key.is_empty() {
         return Err("Enter the API key first".to_string());
     }
-    fetch_speech_models(&client, &key, &cfg.endpoint)
+    fetch_speech_models(client, &key, &cfg.endpoint)
         .await
         .map(SttModelList::Whisper)
+}
+
+/// One line per model search: what was searched, how many models came back
+/// (which ones the app can use) and how long it took. Holds no key, no
+/// Workspace ID and no address.
+fn model_search_log_line(
+    provider: &str,
+    region: &str,
+    result: &Result<SttModelList, String>,
+    elapsed: std::time::Duration,
+) -> String {
+    let ms = elapsed.as_millis();
+    match result {
+        Ok(SttModelList::Aliyun(models)) => {
+            let ids = |supported: bool| {
+                models
+                    .iter()
+                    .filter(|m| m.supported == supported)
+                    .map(|m| m.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            format!(
+                "STT model search passed in {ms}ms (provider={provider} region={region}): {} models; supported=[{}]; unsupported=[{}]",
+                models.len(),
+                ids(true),
+                ids(false)
+            )
+        }
+        Ok(SttModelList::Whisper(models)) => format!(
+            "STT model search passed in {ms}ms (provider={provider}): {} models [{}]",
+            models.len(),
+            models.join(", ")
+        ),
+        Err(error) => {
+            format!("STT model search failed after {ms}ms (provider={provider} region={region}): {error}")
+        }
+    }
+}
+
+/// One line per model check, same rules as [`model_search_log_line`].
+fn model_probe_log_line(
+    provider: &str,
+    model: &str,
+    result: &Result<u32, String>,
+    elapsed: std::time::Duration,
+) -> String {
+    match result {
+        Ok(ms) => format!("STT model check passed in {ms}ms (provider={provider} model={model})"),
+        Err(error) => format!(
+            "STT model check failed after {}ms (provider={provider} model={model}): {error}",
+            elapsed.as_millis()
+        ),
+    }
 }
 
 #[tauri::command]
@@ -844,6 +931,36 @@ pub async fn probe_stt_model(
     workspace: Option<String>,
     client: tauri::State<'_, reqwest::Client>,
 ) -> Result<u32, String> {
+    let started = std::time::Instant::now();
+    let result = probe_stt_model_inner(
+        api_key,
+        &provider,
+        &model,
+        base_url,
+        region.as_deref(),
+        workspace,
+        &client,
+    )
+    .await;
+    tracing::info!(
+        "{}",
+        model_probe_log_line(&provider, &model, &result, started.elapsed())
+    );
+    result
+}
+
+async fn probe_stt_model_inner(
+    api_key: String,
+    provider: &str,
+    model: &str,
+    base_url: Option<String>,
+    region: Option<&str>,
+    workspace: Option<String>,
+    client: &reqwest::Client,
+) -> Result<u32, String> {
+    let provider = provider.to_string();
+    let model = model.to_string();
+    let region = region.map(str::to_string);
     if matches!(provider.as_str(), "aliyun-qwen3-asr" | "aliyun-qwen-audio") {
         let key = resolve_config_secret(&api_key, "stt", &provider, &SystemCredentialVault)
             .map_err(|e| e.to_string())?;
@@ -867,7 +984,7 @@ pub async fn probe_stt_model(
     if cfg.api_key_required && key.is_empty() {
         return Err("Enter the API key first".to_string());
     }
-    probe_whisper_model(&client, &key, &cfg).await
+    probe_whisper_model(client, &key, &cfg).await
 }
 
 #[tauri::command]
@@ -1495,6 +1612,67 @@ mod speech_model_search_tests {
         assert!(aliyun_models_endpoint("china-mainland", "").is_err());
         assert!(aliyun_models_endpoint("china-mainland", "bad!id").is_err());
         assert!(aliyun_models_endpoint("hong-kong", "ws-123").is_err());
+    }
+
+    #[test]
+    fn model_search_and_check_log_lines_hold_no_key_workspace_or_address() {
+        let list = SttModelList::Aliyun(
+            classify_aliyun_models(
+                vec![
+                    "qwen3-asr-flash-realtime".into(),
+                    "paraformer-v2".into(),
+                    "fun-asr-realtime".into(),
+                ],
+                "china-mainland",
+            )
+            .unwrap(),
+        );
+        let line = model_search_log_line(
+            "aliyun-qwen-audio",
+            "china-mainland",
+            &Ok(list),
+            std::time::Duration::from_millis(321),
+        );
+        assert_eq!(
+            line,
+            "STT model search passed in 321ms (provider=aliyun-qwen-audio region=china-mainland): 3 models; supported=[fun-asr-realtime, qwen3-asr-flash-realtime]; unsupported=[paraformer-v2]"
+        );
+        assert_eq!(
+            model_search_log_line(
+                "openai-whisper",
+                "",
+                &Ok(SttModelList::Whisper(vec!["whisper-1".into()])),
+                std::time::Duration::from_millis(5)
+            ),
+            "STT model search passed in 5ms (provider=openai-whisper): 1 models [whisper-1]"
+        );
+        assert_eq!(
+            model_search_log_line(
+                "aliyun-qwen3-asr",
+                "international",
+                &Err("HTTP 401 Unauthorized".to_string()),
+                std::time::Duration::from_millis(40)
+            ),
+            "STT model search failed after 40ms (provider=aliyun-qwen3-asr region=international): HTTP 401 Unauthorized"
+        );
+        assert_eq!(
+            model_probe_log_line(
+                "aliyun-qwen-audio",
+                "fun-asr-realtime",
+                &Ok(212),
+                std::time::Duration::from_millis(215)
+            ),
+            "STT model check passed in 212ms (provider=aliyun-qwen-audio model=fun-asr-realtime)"
+        );
+        assert_eq!(
+            model_probe_log_line(
+                "aliyun-qwen-audio",
+                "fun-asr-realtime",
+                &Err("Alibaba model session failed".to_string()),
+                std::time::Duration::from_millis(5003)
+            ),
+            "STT model check failed after 5003ms (provider=aliyun-qwen-audio model=fun-asr-realtime): Alibaba model session failed"
+        );
     }
 
     #[test]
