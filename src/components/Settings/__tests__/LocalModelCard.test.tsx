@@ -33,6 +33,12 @@ function model(state: LocalModelState, error = ''): ReturnType<typeof useLocalMo
 }
 
 describe('LocalModelCard', () => {
+  it('tells the user where the model comes from and under which license', () => {
+    render(<LocalModelCard model={model({ state: 'notDownloaded' })} />)
+    expect(screen.getByText(zh.localModel.source)).toBeTruthy()
+    expect(zh.localModel.source).toContain('Apache-2.0')
+    expect(zh.localModel.source).toContain('Silero VAD')
+  })
   it('shows download, progress and stages', () => {
     const m = model({ state: 'notDownloaded' })
     const view = render(<LocalModelCard model={m} />)

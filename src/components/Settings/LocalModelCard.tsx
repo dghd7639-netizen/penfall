@@ -37,6 +37,7 @@ export function LocalModelCard({
       <h3 className="font-medium text-text-primary">{t('localModel.title')}</h3>
       <p className="text-text-secondary">{t('localModel.description')}</p>
       <p className="text-text-tertiary text-[12px]">{t('localModel.size')}</p>
+      <p className="text-text-tertiary text-[12px]">{t('localModel.source')}</p>
       <p role="status">{t(`localModel.status.${supported ? status : 'unsupported'}`)}</p>
       {state?.state === 'downloading' && (
         <div className="space-y-1">

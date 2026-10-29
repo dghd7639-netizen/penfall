@@ -3,6 +3,7 @@
     "title": "Reconnaissance locale (Qwen3-ASR-0.6B, int8)",
     "description": "Hors ligne : votre audio ne quitte jamais votre ordinateur. Le chinois et l’anglais fonctionnent bien ; d’autres langues peuvent aussi fonctionner. Le modèle chargé utilise environ 1,6 Go de mémoire, libérée après 10 minutes d’inactivité. La première dictée après cette inactivité nécessite environ 2 secondes d’attente pour charger le modèle.",
     "size": "Téléchargement : environ 880 Mo ; espace disque utilisé : environ 970 Mo. Prévoyez environ 2 Go d’espace disque libre pendant le téléchargement.",
+    "source": "Modèle : Qwen3-ASR-0.6B de l'équipe Qwen (Apache-2.0), téléchargé depuis les versions de sherpa-onnx sur GitHub ; détection de voix : Silero VAD (MIT). Les licences se trouvent dans le dossier « licenses » de l'app.",
     "status": {
       "loading": "Chargement",
       "notDownloaded": "Non téléchargé",

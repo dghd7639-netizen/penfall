@@ -3,6 +3,7 @@
     "title": "Lokale Erkennung (Qwen3-ASR-0.6B, int8)",
     "description": "Offline: Audiodaten verlassen Ihren Computer nicht. Chinesisch und Englisch werden gut erkannt; weitere Sprachen können ebenfalls funktionieren. Das geladene Modell benötigt ca. 1,6 GB Arbeitsspeicher, der nach 10 Minuten Inaktivität freigegeben wird. Beim ersten Diktat danach dauert das Laden des Modells ca. 2 Sekunden.",
     "size": "Download ca. 880 MB, Speicherbedarf auf der Festplatte ca. 970 MB. Während des Downloads werden ca. 2 GB freier Festplattenspeicher benötigt.",
+    "source": "Modell: Qwen3-ASR-0.6B vom Qwen-Team (Apache-2.0), heruntergeladen von den sherpa-onnx-Releases auf GitHub; Spracherkennung der Sprechpausen: Silero VAD (MIT). Die Lizenzen liegen im Ordner „licenses“ der App.",
     "status": {
       "loading": "Laden",
       "notDownloaded": "Nicht heruntergeladen",

@@ -3,6 +3,7 @@
     "title": "Local recognition (Qwen3-ASR-0.6B, int8)",
     "description": "Offline: audio never leaves your computer. Chinese and English work well; other languages may also work. The loaded model uses about 1.6 GB of memory, released after 10 minutes idle. The first dictation after idle waits about 2 seconds for the model to load.",
     "size": "Download about 880 MB; uses about 970 MB of disk space. About 2 GB of free disk space is needed during download.",
+    "source": "Model: Qwen3-ASR-0.6B by the Qwen Team (Apache-2.0), downloaded from the sherpa-onnx releases on GitHub; voice detection: Silero VAD (MIT). Licenses are listed in the app's licenses folder.",
     "status": {
       "loading": "Loading",
       "notDownloaded": "Not downloaded",

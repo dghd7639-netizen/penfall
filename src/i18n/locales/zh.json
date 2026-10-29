@@ -3,6 +3,7 @@
     "title": "本地识别（Qwen3-ASR-0.6B，int8）",
     "description": "不联网，声音不离开你的电脑。中文、英文识别效果良好，其他语言也可能可用。模型加载后约占 1.6 GB 内存，空闲 10 分钟后释放；空闲后首次听写需等待约 2 秒加载模型。",
     "size": "下载约 880 MB，占用磁盘约 970 MB，下载过程中约需 2 GB 可用磁盘空间。",
+    "source": "模型：通义千问团队的 Qwen3-ASR-0.6B（Apache-2.0），从 GitHub 上 sherpa-onnx 的发布页下载；语音检测：Silero VAD（MIT）。许可证见应用的 licenses 文件夹。",
     "status": {
       "loading": "加载中",
       "notDownloaded": "未下载",
