@@ -172,6 +172,39 @@ mod macos {
     fn installed_files(spec: &ModelSpec) -> Vec<&FileSpec> {
         spec.files.iter().chain([&spec.vad]).collect()
     }
+    /// Interrupted downloads are kept this long so the user can continue them later.
+    const PARTIAL_KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
+    /// Automatic resumes after a dropped connection, per source, before the download fails.
+    const MAX_RESUMES: u32 = 3;
+    fn partial_dir(inner: &Inner) -> PathBuf {
+        inner.root.join(format!(".partial-{}", inner.spec.id))
+    }
+    fn resume_delay(attempt: u32) -> Duration {
+        if cfg!(test) {
+            Duration::from_millis(10)
+        } else {
+            Duration::from_secs(2 * u64::from(attempt))
+        }
+    }
+    fn is_resumable(error: &str) -> bool {
+        matches!(
+            error,
+            "Local model download interrupted"
+                | "Local model download timed out"
+                | "Local model connection failed"
+                | "Local model connection timed out"
+        )
+    }
+    fn newest_change(dir: &Path) -> Option<std::time::SystemTime> {
+        let own = std::fs::metadata(dir).and_then(|m| m.modified()).ok();
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.metadata().and_then(|m| m.modified()).ok())
+            .chain(own)
+            .max()
+    }
     fn clean_stale(root: &Path) -> Result<(), String> {
         let entries = match std::fs::read_dir(root) {
             Ok(entries) => entries,
@@ -180,12 +213,14 @@ mod macos {
         };
         for entry in entries {
             let entry = entry.map_err(io_error)?;
-            if entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with(".download-")
-                && entry.file_type().map_err(io_error)?.is_dir()
-            {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !entry.file_type().map_err(io_error)?.is_dir() {
+                continue;
+            }
+            let expired_partial = name.starts_with(".partial-")
+                && newest_change(&entry.path())
+                    .is_none_or(|changed| changed.elapsed().is_ok_and(|age| age > PARTIAL_KEEP));
+            if name.starts_with(".download-") || expired_partial {
                 std::fs::remove_dir_all(entry.path()).map_err(io_error)?;
             }
         }
@@ -321,17 +356,19 @@ mod macos {
                 let _ = tokio::time::timeout(Duration::from_millis(200), notified).await;
             }
             (self.0.unload)();
-            let dir = self.0.root.join(self.0.spec.id);
-            match std::fs::remove_dir_all(dir) {
-                Ok(()) => (),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-                Err(e) => return Err(io_error(e)),
+            for dir in [self.0.root.join(self.0.spec.id), partial_dir(&self.0)] {
+                match std::fs::remove_dir_all(dir) {
+                    Ok(()) => (),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(e) => return Err(io_error(e)),
+                }
             }
             emit(&self.0, LocalModelState::NotDownloaded);
             tracing::info!("Local model deleted");
             Ok(LocalModelState::NotDownloaded)
         }
     }
+    #[allow(clippy::too_many_arguments)]
     async fn fetch(
         inner: &Inner,
         client: &reqwest::Client,
@@ -340,26 +377,84 @@ mod macos {
         path: &Path,
         base: u64,
         stage: &str,
+        resume: bool,
     ) -> Result<(), String> {
         let mut last = "Local model download failed".to_string();
         for url in std::iter::once(spec.url.to_string()).chain(
             (!mirror.is_empty()).then(|| format!("{}/{}", mirror.trim_end_matches('/'), spec.name)),
         ) {
-            cancelled(inner)?;
-            let result = fetch_once(inner, client, &url, spec, path, base, stage).await;
-            match result {
-                Ok(()) => return Ok(()),
-                Err(e) => {
-                    cancelled(inner)?;
-                    if e.starts_with("Local model:") {
-                        return Err(e);
+            let mut resumes = 0;
+            loop {
+                cancelled(inner)?;
+                let result = fetch_once(inner, client, &url, spec, path, base, stage, resume).await;
+                match result {
+                    Ok(()) => return Ok(()),
+                    Err(e) => {
+                        cancelled(inner)?;
+                        if e.starts_with("Local model:") {
+                            return Err(e);
+                        }
+                        let retry = resume && is_resumable(&e) && resumes < MAX_RESUMES;
+                        last = e;
+                        if !retry {
+                            break;
+                        }
+                        resumes += 1;
+                        tracing::info!(
+                            "Local model download dropped; resuming ({resumes}/{MAX_RESUMES})"
+                        );
+                        let wake = Instant::now() + resume_delay(resumes);
+                        while Instant::now() < wake {
+                            cancelled(inner)?;
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
                     }
-                    last = e;
                 }
             }
         }
         Err(last)
     }
+    /// Hashes the bytes already on disk so a download can continue after them. A file that is
+    /// longer than the pinned size cannot be part of this download and is discarded.
+    fn hash_partial(path: &Path, limit: u64) -> Result<(Sha256, u64), String> {
+        let mut file = match std::fs::File::open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Sha256::new(), 0)),
+            Err(e) => return Err(io_error(e)),
+        };
+        let mut hash = Sha256::new();
+        let mut count = 0u64;
+        let mut buf = [0u8; 65536];
+        loop {
+            let n = file.read(&mut buf).map_err(io_error)?;
+            if n == 0 {
+                break;
+            }
+            count += n as u64;
+            if count > limit {
+                drop(file);
+                std::fs::remove_file(path).map_err(io_error)?;
+                return Ok((Sha256::new(), 0));
+            }
+            hash.update(&buf[..n]);
+        }
+        Ok((hash, count))
+    }
+    /// True when a 206 response really continues at `offset` of a file of `size` bytes.
+    fn content_range_ok(headers: &reqwest::header::HeaderMap, offset: u64, size: u64) -> bool {
+        headers
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("bytes "))
+            .and_then(|v| v.split_once('/'))
+            .is_some_and(|(range, total)| {
+                range
+                    .split_once('-')
+                    .is_some_and(|(start, _)| start == offset.to_string())
+                    && total == size.to_string()
+            })
+    }
+    #[allow(clippy::too_many_arguments)]
     async fn fetch_once(
         inner: &Inner,
         client: &reqwest::Client,
@@ -368,24 +463,79 @@ mod macos {
         path: &Path,
         base: u64,
         stage: &str,
+        resume: bool,
     ) -> Result<(), String> {
-        let response = tokio::time::timeout(
-            Duration::from_secs(30),
-            client.get(url).timeout(Duration::from_secs(86400)).send(),
-        )
-        .await
-        .map_err(|_| "Local model connection timed out".to_string())?
-        .map_err(|_| "Local model connection failed".to_string())?;
-        if !response.status().is_success() {
-            return Err(format!(
-                "Local model server returned HTTP {}",
-                response.status().as_u16()
-            ));
+        let total_bytes = inner.spec.archive.size + inner.spec.vad.size;
+        let (mut hash, mut count) = if resume {
+            let (path, limit) = (path.to_path_buf(), spec.size);
+            tokio::task::spawn_blocking(move || hash_partial(&path, limit))
+                .await
+                .map_err(|_| "Local model: disk operation failed".to_string())??
+        } else {
+            (Sha256::new(), 0)
+        };
+        cancelled(inner)?;
+        if count == spec.size {
+            // The whole file is already here; it only needs its checksum confirmed.
+            if format!("{:x}", hash.finalize()) == spec.sha256 {
+                emit(
+                    inner,
+                    LocalModelState::Downloading {
+                        stage: stage.into(),
+                        downloaded: base + count,
+                        total: total_bytes,
+                    },
+                );
+                return Ok(());
+            }
+            let _ = std::fs::remove_file(path);
+            hash = Sha256::new();
+            count = 0;
         }
-        let mut file = std::fs::File::create(path).map_err(io_error)?;
+        let mut request = client.get(url).timeout(Duration::from_secs(86400));
+        if count > 0 {
+            request = request.header(reqwest::header::RANGE, format!("bytes={count}-"));
+        }
+        let response = tokio::time::timeout(Duration::from_secs(30), request.send())
+            .await
+            .map_err(|_| "Local model connection timed out".to_string())?
+            .map_err(|_| "Local model connection failed".to_string())?;
+        let status = response.status().as_u16();
+        if count > 0 && status == 206 {
+            if !content_range_ok(response.headers(), count, spec.size) {
+                let _ = std::fs::remove_file(path);
+                return Err("Local model download interrupted".into());
+            }
+        } else if status == 416 && count > 0 {
+            // The kept bytes do not fit this file any more: start over on the next attempt.
+            let _ = std::fs::remove_file(path);
+            return Err("Local model download interrupted".into());
+        } else if response.status().is_success() && status != 206 {
+            if count > 0 {
+                // The server ignored the range request and sends the whole file again.
+                hash = Sha256::new();
+                count = 0;
+            }
+        } else {
+            return Err(format!("Local model server returned HTTP {status}"));
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).write(true);
+        if count > 0 {
+            options.append(true);
+        } else {
+            options.truncate(true);
+        }
+        let mut file = options.open(path).map_err(io_error)?;
+        emit(
+            inner,
+            LocalModelState::Downloading {
+                stage: stage.into(),
+                downloaded: base + count,
+                total: total_bytes,
+            },
+        );
         let mut stream = response.bytes_stream();
-        let mut hash = Sha256::new();
-        let mut count = 0u64;
         let mut last_emit = Instant::now();
         let mut last_byte = Instant::now();
         loop {
@@ -406,6 +556,7 @@ mod macos {
                 .checked_add(item.len() as u64)
                 .ok_or("Local model size mismatch")?;
             if count > spec.size {
+                let _ = std::fs::remove_file(path);
                 return Err("Local model size mismatch".into());
             }
             file.write_all(&item).map_err(io_error)?;
@@ -416,16 +567,18 @@ mod macos {
                     LocalModelState::Downloading {
                         stage: stage.into(),
                         downloaded: base + count,
-                        total: inner.spec.archive.size + inner.spec.vad.size,
+                        total: total_bytes,
                     },
                 );
                 last_emit = Instant::now();
             }
         }
         if count != spec.size {
+            // The server ended early; the bytes so far stay so the next attempt can continue.
             return Err("Local model size mismatch".into());
         }
         if format!("{:x}", hash.finalize()) != spec.sha256 {
+            let _ = std::fs::remove_file(path);
             return Err("Local model checksum mismatch".into());
         }
         emit(
@@ -433,7 +586,7 @@ mod macos {
             LocalModelState::Downloading {
                 stage: stage.into(),
                 downloaded: base + count,
-                total: inner.spec.archive.size + inner.spec.vad.size,
+                total: total_bytes,
             },
         );
         Ok(())
@@ -516,7 +669,11 @@ mod macos {
             uuid::Uuid::new_v4()
         )));
         std::fs::create_dir(&temp.0).map_err(io_error)?;
-        let archive = temp.0.join(inner.spec.archive.name);
+        // The big archive lives in a directory that outlives a failed or cancelled attempt, so
+        // the next attempt continues after the bytes that are already there.
+        let partial = partial_dir(inner);
+        std::fs::create_dir_all(&partial).map_err(io_error)?;
+        let archive = partial.join(inner.spec.archive.name);
         fetch(
             inner,
             client,
@@ -525,6 +682,7 @@ mod macos {
             &archive,
             0,
             "model",
+            true,
         )
         .await?;
         cancelled(inner)?;
@@ -543,7 +701,9 @@ mod macos {
         tokio::task::spawn_blocking(move || extract(&copy, &archive_copy, &dir))
             .await
             .map_err(|_| "Local model extraction failed")??;
-        std::fs::remove_file(archive).map_err(io_error)?;
+        if std::fs::remove_dir_all(&partial).is_err() {
+            tracing::warn!("Local model partial download cleanup failed");
+        }
         cancelled(inner)?;
         emit(
             inner,
@@ -561,6 +721,7 @@ mod macos {
             &temp.0.join(inner.spec.vad.name),
             inner.spec.archive.size,
             "vad",
+            false,
         )
         .await?;
         cancelled(inner)?;
@@ -676,6 +837,111 @@ mod macos {
             });
             format!("http://{addr}")
         }
+        /// Serves `archive` at `/archive` and a three-byte `/vad`. Honors `Range` requests when
+        /// `honor_range` is set. The first archive response is cut after `cut_first` bytes (the
+        /// connection then closes), which the client sees as an interrupted download. Every
+        /// `Range` header received for the archive is recorded.
+        async fn range_server(
+            archive: Vec<u8>,
+            cut_first: Option<usize>,
+            honor_range: bool,
+        ) -> (String, Arc<Mutex<Vec<Option<String>>>>) {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let log = seen.clone();
+            tokio::spawn(async move {
+                loop {
+                    let Ok((mut socket, _)) = listener.accept().await else {
+                        break;
+                    };
+                    let archive = archive.clone();
+                    let log = log.clone();
+                    tokio::spawn(async move {
+                        let mut request = [0; 4096];
+                        let Ok(n) = socket.read(&mut request).await else {
+                            return;
+                        };
+                        let text = String::from_utf8_lossy(&request[..n]).to_string();
+                        if text.contains("/vad") {
+                            let _ = socket
+                                .write_all(
+                                    b"HTTP/1.1 200 test\r\nContent-Length: 3\r\nConnection: close\r\n\r\nvad",
+                                )
+                                .await;
+                            return;
+                        }
+                        let range = text.lines().find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("range: bytes=")
+                                .map(|v| v.trim_end_matches('-').to_string())
+                        });
+                        let first = {
+                            let mut seen = log.lock().unwrap();
+                            seen.push(range.clone());
+                            seen.len() == 1
+                        };
+                        let start = match (&range, honor_range) {
+                            (Some(r), true) => r.parse::<usize>().unwrap_or(0),
+                            _ => 0,
+                        };
+                        let body = &archive[start..];
+                        let header = if start > 0 {
+                            format!(
+                                "HTTP/1.1 206 test\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nConnection: close\r\n\r\n",
+                                body.len(),
+                                start,
+                                archive.len() - 1,
+                                archive.len()
+                            )
+                        } else {
+                            format!(
+                                "HTTP/1.1 200 test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                body.len()
+                            )
+                        };
+                        if socket.write_all(header.as_bytes()).await.is_err() {
+                            return;
+                        }
+                        match cut_first.filter(|_| first) {
+                            Some(n) => {
+                                let _ = socket.write_all(&body[..n.min(body.len())]).await;
+                                let _ = socket.shutdown().await;
+                            }
+                            None => {
+                                let _ = socket.write_all(body).await;
+                            }
+                        }
+                    });
+                }
+            });
+            (format!("http://{addr}"), seen)
+        }
+        fn partial_file(root: &Path) -> PathBuf {
+            root.join(format!(".partial-{MODEL_DIR_NAME}"))
+                .join("archive")
+        }
+        fn files_under(root: &Path) -> Vec<PathBuf> {
+            let mut found = Vec::new();
+            let mut pending = vec![root.to_path_buf()];
+            while let Some(dir) = pending.pop() {
+                for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                    if entry.file_type().unwrap().is_dir() {
+                        pending.push(entry.path());
+                    } else {
+                        found.push(entry.path());
+                    }
+                }
+            }
+            found
+        }
+        fn temp_dirs(root: &Path) -> usize {
+            std::fs::read_dir(root)
+                .unwrap()
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with(".download-"))
+                .count()
+        }
         fn fixture(
             root: PathBuf,
             base: &str,
@@ -727,6 +993,234 @@ mod macos {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             panic!("download did not finish")
+        }
+        fn installed(root: &Path) {
+            let dir = root.join(MODEL_DIR_NAME);
+            for (name, bytes) in FILES {
+                assert_eq!(std::fs::read(dir.join(name)).unwrap(), bytes);
+            }
+            assert!(!root.join(format!(".partial-{MODEL_DIR_NAME}")).exists());
+            assert_eq!(temp_dirs(root), 0);
+        }
+        #[tokio::test]
+        async fn dropped_connection_resumes_after_the_bytes_already_received() {
+            let root = root();
+            let bytes = archive();
+            let (base, seen) = range_server(bytes.clone(), Some(bytes.len() / 2), true).await;
+            let events = Arc::new(Mutex::new(Vec::new()));
+            let capture = events.clone();
+            let manager = fixture(
+                root.clone(),
+                &base,
+                &bytes,
+                Arc::new(move |s| capture.lock().unwrap().push(s)),
+                Arc::new(|| ()),
+            );
+            manager
+                .start(reqwest::Client::new(), String::new())
+                .await
+                .unwrap();
+            assert_eq!(finish(&manager).await, LocalModelState::Ready);
+            installed(&root);
+            let seen = seen.lock().unwrap().clone();
+            assert_eq!(seen.len(), 2);
+            assert_eq!(seen[0], None);
+            let resumed_at: usize = seen[1].clone().unwrap().parse().unwrap();
+            assert!(resumed_at > 0 && resumed_at < bytes.len());
+            let values: Vec<_> = events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|s| match s {
+                    LocalModelState::Downloading { downloaded, .. } => Some(*downloaded),
+                    _ => None,
+                })
+                .collect();
+            assert!(values.windows(2).all(|pair| pair[0] <= pair[1]));
+            std::fs::remove_dir_all(root).unwrap();
+        }
+        #[tokio::test]
+        async fn server_that_ignores_range_restarts_from_the_beginning() {
+            let root = root();
+            let bytes = archive();
+            let (base, seen) = range_server(bytes.clone(), Some(bytes.len() / 2), false).await;
+            let manager = fixture(
+                root.clone(),
+                &base,
+                &bytes,
+                Arc::new(|_| ()),
+                Arc::new(|| ()),
+            );
+            manager
+                .start(reqwest::Client::new(), String::new())
+                .await
+                .unwrap();
+            assert_eq!(finish(&manager).await, LocalModelState::Ready);
+            installed(&root);
+            assert_eq!(seen.lock().unwrap().len(), 2);
+            assert!(seen.lock().unwrap()[1].is_some());
+            std::fs::remove_dir_all(root).unwrap();
+        }
+        #[tokio::test]
+        async fn cancelled_download_continues_in_a_later_start() {
+            let root = root();
+            let bytes = archive();
+            let slow = server(bytes.clone(), b"vad".to_vec(), 200, true).await;
+            let first = fixture(
+                root.clone(),
+                &slow,
+                &bytes,
+                Arc::new(|_| ()),
+                Arc::new(|| ()),
+            );
+            first
+                .start(reqwest::Client::new(), String::new())
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            first.cancel();
+            assert_eq!(finish(&first).await, LocalModelState::NotDownloaded);
+            let kept = partial_file(&root).metadata().unwrap().len();
+            assert!(kept > 0 && kept < bytes.len() as u64);
+            let (base, seen) = range_server(bytes.clone(), None, true).await;
+            let second = fixture(
+                root.clone(),
+                &base,
+                &bytes,
+                Arc::new(|_| ()),
+                Arc::new(|| ()),
+            );
+            second
+                .start(reqwest::Client::new(), String::new())
+                .await
+                .unwrap();
+            assert_eq!(finish(&second).await, LocalModelState::Ready);
+            installed(&root);
+            assert_eq!(seen.lock().unwrap()[0], Some(kept.to_string()));
+            std::fs::remove_dir_all(root).unwrap();
+        }
+        #[tokio::test]
+        async fn corrupted_partial_fails_the_checksum_and_is_discarded() {
+            let root = root();
+            let bytes = archive();
+            let partial = partial_file(&root);
+            std::fs::create_dir_all(partial.parent().unwrap()).unwrap();
+            let mut bad = bytes[..bytes.len() / 2].to_vec();
+            bad[0] ^= 1;
+            std::fs::write(&partial, bad).unwrap();
+            let (base, seen) = range_server(bytes.clone(), None, true).await;
+            let manager = fixture(
+                root.clone(),
+                &base,
+                &bytes,
+                Arc::new(|_| ()),
+                Arc::new(|| ()),
+            );
+            manager
+                .start(reqwest::Client::new(), String::new())
+                .await
+                .unwrap();
+            assert!(
+                matches!(finish(&manager).await, LocalModelState::Failed { reason } if reason.contains("checksum"))
+            );
+            assert!(!partial.exists());
+            assert!(seen.lock().unwrap()[0].is_some());
+            manager
+                .start(reqwest::Client::new(), String::new())
+                .await
+                .unwrap();
+            assert_eq!(finish(&manager).await, LocalModelState::Ready);
+            installed(&root);
+            assert_eq!(seen.lock().unwrap()[1], None);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+        #[tokio::test]
+        async fn partial_longer_than_the_archive_is_discarded() {
+            let root = root();
+            let bytes = archive();
+            let partial = partial_file(&root);
+            std::fs::create_dir_all(partial.parent().unwrap()).unwrap();
+            std::fs::write(&partial, vec![7u8; bytes.len() + 10]).unwrap();
+            let (base, seen) = range_server(bytes.clone(), None, true).await;
+            let manager = fixture(
+                root.clone(),
+                &base,
+                &bytes,
+                Arc::new(|_| ()),
+                Arc::new(|| ()),
+            );
+            manager
+                .start(reqwest::Client::new(), String::new())
+                .await
+                .unwrap();
+            assert_eq!(finish(&manager).await, LocalModelState::Ready);
+            installed(&root);
+            assert_eq!(seen.lock().unwrap()[0], None);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+        #[tokio::test]
+        async fn complete_partial_is_verified_without_downloading_again() {
+            let root = root();
+            let bytes = archive();
+            let partial = partial_file(&root);
+            std::fs::create_dir_all(partial.parent().unwrap()).unwrap();
+            std::fs::write(&partial, &bytes).unwrap();
+            let (base, seen) = range_server(bytes.clone(), None, true).await;
+            let manager = fixture(
+                root.clone(),
+                &base,
+                &bytes,
+                Arc::new(|_| ()),
+                Arc::new(|| ()),
+            );
+            manager
+                .start(reqwest::Client::new(), String::new())
+                .await
+                .unwrap();
+            assert_eq!(finish(&manager).await, LocalModelState::Ready);
+            installed(&root);
+            assert!(seen.lock().unwrap().is_empty());
+            std::fs::remove_dir_all(root).unwrap();
+        }
+        #[tokio::test]
+        async fn deleting_the_model_removes_the_partial_download() {
+            let root = root();
+            let partial = partial_file(&root);
+            std::fs::create_dir_all(partial.parent().unwrap()).unwrap();
+            std::fs::write(&partial, b"half").unwrap();
+            let manager = fixture(
+                root.clone(),
+                "http://127.0.0.1",
+                &[],
+                Arc::new(|_| ()),
+                Arc::new(|| ()),
+            );
+            manager.delete().await.unwrap();
+            assert!(!partial.parent().unwrap().exists());
+            std::fs::remove_dir_all(root).unwrap();
+        }
+        #[test]
+        fn old_partial_downloads_are_cleaned_and_recent_ones_stay() {
+            let root = root();
+            let old = root.join(".partial-old");
+            let recent = root.join(".partial-recent");
+            for dir in [&old, &recent] {
+                std::fs::create_dir_all(dir).unwrap();
+                std::fs::write(dir.join("archive"), b"half").unwrap();
+            }
+            let long_ago = std::time::SystemTime::now() - Duration::from_secs(8 * 24 * 3600);
+            std::fs::File::open(old.join("archive"))
+                .unwrap()
+                .set_modified(long_ago)
+                .unwrap();
+            std::fs::File::open(&old)
+                .unwrap()
+                .set_modified(long_ago)
+                .unwrap();
+            clean_stale(&root).unwrap();
+            assert!(!old.exists());
+            assert!(recent.join("archive").exists());
+            std::fs::remove_dir_all(root).unwrap();
         }
         #[test]
         fn mirror_validation() {
@@ -829,7 +1323,8 @@ mod macos {
             assert!(
                 matches!(finish(&manager).await, LocalModelState::Failed { reason } if reason.contains("checksum"))
             );
-            assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+            assert!(files_under(&root).is_empty());
+            assert_eq!(temp_dirs(&root), 0);
             let slow = server(bytes.clone(), b"vad".to_vec(), 200, true).await;
             let manager = fixture(
                 root.clone(),
@@ -850,7 +1345,9 @@ mod macos {
             tokio::time::sleep(Duration::from_millis(100)).await;
             manager.cancel();
             assert_eq!(finish(&manager).await, LocalModelState::NotDownloaded);
-            assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+            // Cancelling keeps the bytes already downloaded so the next start can continue.
+            assert_eq!(temp_dirs(&root), 0);
+            assert!(partial_file(&root).metadata().unwrap().len() > 0);
             std::fs::remove_dir_all(root).unwrap();
         }
         #[tokio::test]
@@ -876,6 +1373,7 @@ mod macos {
                 &file,
                 0,
                 "model",
+                false,
             )
             .await
             .unwrap();
@@ -890,7 +1388,8 @@ mod macos {
                 &manager.0.spec.archive,
                 &file,
                 0,
-                "model"
+                "model",
+                false
             )
             .await
             .unwrap_err()
@@ -898,7 +1397,7 @@ mod macos {
             std::fs::remove_dir_all(root).unwrap();
         }
         #[tokio::test]
-        async fn short_body_fails_and_removes_temporary_directory() {
+        async fn short_body_fails_and_keeps_the_partial_download() {
             let root = root();
             let bytes = archive();
             let base = server(
@@ -922,7 +1421,11 @@ mod macos {
             assert!(
                 matches!(finish(&manager).await, LocalModelState::Failed { reason } if reason.contains("size"))
             );
-            assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+            assert_eq!(temp_dirs(&root), 0);
+            assert_eq!(
+                partial_file(&root).metadata().unwrap().len(),
+                (bytes.len() / 2) as u64
+            );
             std::fs::remove_dir_all(root).unwrap();
         }
         #[tokio::test]
