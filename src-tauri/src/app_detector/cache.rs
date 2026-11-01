@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use super::focus::FocusRestore;
 use super::platform::{default_source, ContextSignalSource};
 #[cfg(test)]
 use super::registry::AppRegistry;
@@ -43,7 +44,7 @@ fn wait_for_keyboard_focus(process_id: Option<u32>) {
 }
 
 /// Polls `ready` until it holds or `limit` has passed; reports whether it held.
-fn wait_until(limit: Duration, poll: Duration, mut ready: impl FnMut() -> bool) -> bool {
+pub(crate) fn wait_until(limit: Duration, poll: Duration, mut ready: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + limit;
     loop {
         if ready() {
@@ -215,7 +216,12 @@ impl ContextDetectorHandle {
         } else {
             fallback_for_profile(&cached.snapshot.profile)
         };
-        let target_guard = cached.target_guard.clone();
+        // Penfall's own window is never somewhere to type dictated text into.
+        let target_guard = if cached.target_guard.process_id == Some(std::process::id()) {
+            TargetAppGuard::default()
+        } else {
+            cached.target_guard.clone()
+        };
         let mapped_scene_id = if enabled && !stale {
             cached.mapped_scene_id.clone()
         } else {
@@ -327,6 +333,13 @@ impl ContextDetectorHandle {
     pub fn restore_target_application(&self, expected: &TargetAppGuard) -> bool {
         if expected.is_empty() {
             return false;
+        }
+        if let Some(focus) = expected.focus.as_deref() {
+            let outcome = super::platform::restore_focus(focus);
+            if outcome == FocusRestore::Restored {
+                self.notify_focus_changed();
+            }
+            return outcome.landed();
         }
         if self.target_still_matches_now(expected) {
             return true;
@@ -613,12 +626,31 @@ mod tests {
             TargetAppGuard {
                 process_id: Some(42),
                 native_identity: Some("com.google.Chrome".to_string()),
+                ..TargetAppGuard::default()
             },
         );
 
         let captured = handle.snapshot_for_recording();
         assert_eq!(captured.profile.id, "general.browser");
         assert_eq!(captured.target_guard.process_id, Some(42));
+    }
+
+    #[test]
+    fn recording_never_targets_penfall_itself() {
+        let handle = detector(Arc::new(FakeSource::new(None)));
+        handle.replace_cached_for_test(
+            ContextProfile::general_native(),
+            Instant::now(),
+            TargetAppGuard {
+                process_id: Some(std::process::id()),
+                native_identity: Some("com.penfall.app".to_string()),
+                ..TargetAppGuard::default()
+            },
+        );
+
+        let captured = handle.snapshot_for_recording();
+        assert!(captured.target_guard.is_empty());
+        assert!(!handle.restore_target_application(&captured.target_guard));
     }
 
     #[test]

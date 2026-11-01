@@ -1,6 +1,9 @@
+use std::sync::Arc;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
+
+use super::platform::SavedFocus;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -108,6 +111,9 @@ pub(crate) struct ContextSignals {
 pub struct TargetAppGuard {
     pub process_id: Option<u32>,
     pub native_identity: Option<String>,
+    /// The input field, window and browser tab that had keyboard focus when
+    /// recording started, where the platform can name them.
+    pub(crate) focus: Option<Arc<SavedFocus>>,
 }
 
 impl TargetAppGuard {
@@ -142,6 +148,7 @@ impl From<&ContextSignals> for TargetAppGuard {
         Self {
             process_id: signals.process_id,
             native_identity: signals.native_identity.clone(),
+            focus: None,
         }
     }
 }

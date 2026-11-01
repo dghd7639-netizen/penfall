@@ -770,6 +770,9 @@ pub struct PipelineHandle {
     abort_flag: Arc<AtomicBool>,
     preloaded_config: Arc<Mutex<Option<storage::AppConfig>>>,
     preloaded_app_ctx: Arc<Mutex<Option<RecordingContext>>>,
+    /// Where the cursor was as recording started, read in the background so the
+    /// start is not held up; replaces the cached target once it is in.
+    pending_recording_target: Arc<Mutex<Option<tokio::task::JoinHandle<Option<TargetAppGuard>>>>>,
     preloaded_dictionary: Arc<Mutex<Option<Vec<String>>>>,
     preloaded_correction_rules: Arc<Mutex<Option<Vec<llm::CorrectionRule>>>>,
     preloaded_selected_text: Arc<Mutex<Option<String>>>,
@@ -998,6 +1001,7 @@ impl PipelineHandle {
             abort_flag: Arc::new(AtomicBool::new(false)),
             preloaded_config: Arc::new(Mutex::new(None)),
             preloaded_app_ctx: Arc::new(Mutex::new(None)),
+            pending_recording_target: Arc::new(Mutex::new(None)),
             preloaded_dictionary: Arc::new(Mutex::new(None)),
             preloaded_correction_rules: Arc::new(Mutex::new(None)),
             preloaded_selected_text: Arc::new(Mutex::new(None)),
@@ -1184,6 +1188,14 @@ impl PipelineHandle {
             return Ok(());
         }
         self.set_state(PipelineState::Preparing);
+        // Read where the cursor is before the user can move on; the cached
+        // reading is up to a second old.
+        *self
+            .pending_recording_target
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(tokio::task::spawn_blocking(
+            app_detector::capture_recording_target,
+        ));
 
         // Clear accumulated text
         self.accumulated_text
@@ -1957,7 +1969,7 @@ impl PipelineHandle {
             config.translation.active_target = target.clone();
             config.target_lang = target;
         }
-        let app_ctx = self
+        let mut app_ctx = self
             .preloaded_app_ctx
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -1966,6 +1978,16 @@ impl PipelineHandle {
                 self.context_detector
                     .snapshot_for_recording_enabled(config.context_adaptation_enabled)
             });
+        let pending_target = self
+            .pending_recording_target
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(handle) = pending_target {
+            if let Ok(Some(target)) = handle.await {
+                app_ctx.target_guard = target;
+            }
+        }
         let dictionary_words = self
             .preloaded_dictionary
             .lock()
@@ -3423,11 +3445,13 @@ mod tests {
         let expected = TargetAppGuard {
             process_id: Some(42),
             native_identity: Some("com.example.notes".to_string()),
+            ..TargetAppGuard::default()
         };
         assert!(expected.matches(&expected));
         assert!(!expected.matches(&TargetAppGuard {
             process_id: Some(99),
             native_identity: Some("com.example.browser".to_string()),
+            ..TargetAppGuard::default()
         }));
     }
 

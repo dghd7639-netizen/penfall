@@ -1,4 +1,5 @@
 pub mod cache;
+pub(crate) mod focus;
 pub mod platform;
 pub mod profiles;
 pub mod registry;
@@ -6,6 +7,7 @@ pub mod types;
 pub mod user_mappings;
 
 pub use cache::ContextDetectorHandle;
+pub(crate) use platform::capture_recording_target;
 
 #[cfg(test)]
 mod context_types_tests {

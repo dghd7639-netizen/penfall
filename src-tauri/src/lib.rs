@@ -10,6 +10,8 @@ pub mod hotkey;
 mod linux_x11;
 pub mod llm;
 pub mod local_models;
+#[cfg(target_os = "macos")]
+mod macos_ax;
 pub mod mouse_hotkey;
 pub mod native_hotkey;
 pub mod output;

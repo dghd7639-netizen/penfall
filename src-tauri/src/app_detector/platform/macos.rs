@@ -11,16 +11,20 @@ use crate::app_detector::types::{
 pub struct MacOsContextSource;
 
 #[derive(Clone, Copy)]
-struct SupportedBrowser {
-    script_name: &'static str,
-    bundle_id: &'static str,
-    target: BrowserTarget,
+pub(super) struct SupportedBrowser {
+    pub(super) script_name: &'static str,
+    pub(super) bundle_id: &'static str,
+    pub(super) target: BrowserTarget,
 }
 
 pub(crate) fn restore_target_application(target: &TargetAppGuard) -> bool {
-    let Some(process_id) = target.process_id else {
-        return false;
-    };
+    target
+        .process_id
+        .and_then(|process_id| i32::try_from(process_id).ok())
+        .is_some_and(activate_process)
+}
+
+pub(super) fn activate_process(process_id: i32) -> bool {
     let script = format!(
         "tell application \"System Events\" to set frontmost of first application process whose unix id is {process_id} to true"
     );
@@ -105,7 +109,10 @@ tell application "System Events"
 end tell
 "#;
 
-fn supported_browser(identity: Option<&str>, app_name: &str) -> Option<SupportedBrowser> {
+pub(super) fn supported_browser(
+    identity: Option<&str>,
+    app_name: &str,
+) -> Option<SupportedBrowser> {
     let identity = identity.unwrap_or_default();
     match identity {
         "com.apple.Safari" => Some(SupportedBrowser {
@@ -167,7 +174,7 @@ extern "C" {
     ) -> i32;
 }
 
-fn automation_permission_status(bundle_id: &str, ask_user_if_needed: bool) -> i32 {
+pub(super) fn automation_permission_status(bundle_id: &str, ask_user_if_needed: bool) -> i32 {
     const TYPE_APPLICATION_BUNDLE_ID: u32 = u32::from_be_bytes(*b"bund");
     const CORE_EVENT_CLASS: u32 = u32::from_be_bytes(*b"core");
     const GET_DATA_EVENT_ID: u32 = u32::from_be_bytes(*b"getd");

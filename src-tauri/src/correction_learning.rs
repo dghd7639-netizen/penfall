@@ -424,84 +424,21 @@ mod platform {
 
     mod ax {
         use super::{normalize_text, MAX_FIELD_CHARS};
-        use objc2::{class, msg_send, rc::autoreleasepool, runtime::AnyObject};
+        #[cfg(test)]
+        use crate::macos_ax::kCFBooleanTrue;
+        pub(super) use crate::macos_ax::Element;
+        use crate::macos_ax::{
+            cf_string, copy_attribute, frontmost_application, read_cf_string,
+            AXUIElementCopyParameterizedAttributeValue, AXUIElementSetAttributeValue,
+            AXValueCreate, CFGetTypeID, CFNumberGetTypeID, CFNumberGetValue, CFRange, CFRelease,
+            CFTypeRef, K_AX_ERROR_SUCCESS,
+        };
         use std::collections::VecDeque;
+        #[cfg(test)]
         use std::ffi::c_void;
 
-        type CFTypeRef = *const c_void;
-        type AXUIElementRef = *const c_void;
-
-        #[repr(C)]
-        struct CFRange {
-            location: isize,
-            length: isize,
-        }
-
-        const K_AX_ERROR_SUCCESS: i32 = 0;
         const K_AX_VALUE_CF_RANGE_TYPE: u32 = 4;
         const K_CF_NUMBER_SINT64_TYPE: isize = 4;
-        const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
-
-        #[link(name = "ApplicationServices", kind = "framework")]
-        extern "C" {
-            fn AXUIElementCreateApplication(pid: i32) -> AXUIElementRef;
-            fn AXUIElementCreateSystemWide() -> AXUIElementRef;
-            fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> i32;
-            fn AXUIElementCopyParameterizedAttributeValue(
-                element: AXUIElementRef,
-                attribute: CFTypeRef,
-                parameter: CFTypeRef,
-                value: *mut CFTypeRef,
-            ) -> i32;
-            fn AXValueCreate(value_type: u32, value: *const c_void) -> CFTypeRef;
-            fn AXUIElementCopyAttributeValue(
-                element: AXUIElementRef,
-                attribute: CFTypeRef,
-                value: *mut CFTypeRef,
-            ) -> i32;
-            fn AXUIElementGetTypeID() -> usize;
-            fn AXUIElementSetAttributeValue(
-                element: AXUIElementRef,
-                attribute: CFTypeRef,
-                value: CFTypeRef,
-            ) -> i32;
-        }
-
-        #[link(name = "CoreFoundation", kind = "framework")]
-        extern "C" {
-            fn CFStringCreateWithBytes(
-                allocator: *const c_void,
-                bytes: *const u8,
-                num_bytes: isize,
-                encoding: u32,
-                is_external_representation: u8,
-            ) -> CFTypeRef;
-            fn CFStringGetTypeID() -> usize;
-            fn CFAttributedStringGetTypeID() -> usize;
-            fn CFAttributedStringGetString(value: CFTypeRef) -> CFTypeRef;
-            fn CFNumberGetTypeID() -> usize;
-            fn CFNumberGetValue(number: CFTypeRef, number_type: isize, value: *mut c_void) -> u8;
-            fn CFArrayGetTypeID() -> usize;
-            fn CFArrayGetCount(array: CFTypeRef) -> isize;
-            fn CFArrayGetValueAtIndex(array: CFTypeRef, index: isize) -> CFTypeRef;
-            fn CFRetain(value: CFTypeRef) -> CFTypeRef;
-            fn CFGetTypeID(cf: CFTypeRef) -> usize;
-            fn CFStringGetLength(string: CFTypeRef) -> isize;
-            fn CFStringGetCharacters(string: CFTypeRef, range: CFRange, buffer: *mut u16);
-            fn CFRelease(cf: CFTypeRef);
-            static kCFBooleanTrue: CFTypeRef;
-        }
-
-        /// An owned AXUIElement; AX calls on it are safe from any thread.
-        pub struct Element(AXUIElementRef);
-
-        unsafe impl Send for Element {}
-
-        impl Drop for Element {
-            fn drop(&mut self) {
-                unsafe { CFRelease(self.0) }
-            }
-        }
 
         pub struct FrontmostApp {
             element: Element,
@@ -511,31 +448,11 @@ mod platform {
 
         impl FrontmostApp {
             pub fn get() -> Option<Self> {
-                autoreleasepool(|_| unsafe {
-                    let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
-                    let app: *mut AnyObject = msg_send![workspace, frontmostApplication];
-                    if app.is_null() {
-                        return None;
-                    }
-                    let pid: i32 = msg_send![app, processIdentifier];
-                    if pid <= 0 {
-                        return None;
-                    }
-                    let bundle: *mut AnyObject = msg_send![app, bundleIdentifier];
-                    let bundle_id = if bundle.is_null() {
-                        "unknown".to_string()
-                    } else {
-                        read_string(bundle.cast()).unwrap_or_else(|| "unknown".to_string())
-                    };
-                    let element = AXUIElementCreateApplication(pid);
-                    if element.is_null() {
-                        return None;
-                    }
-                    Some(Self {
-                        element: Element(element),
-                        pid,
-                        bundle_id,
-                    })
+                let (pid, bundle_id) = frontmost_application()?;
+                Some(Self {
+                    element: Element::application(pid)?,
+                    pid,
+                    bundle_id: bundle_id.unwrap_or_else(|| "unknown".to_string()),
                 })
             }
 
@@ -551,8 +468,11 @@ mod platform {
                         if attribute.is_null() {
                             continue;
                         }
-                        let code =
-                            AXUIElementSetAttributeValue(self.element.0, attribute, kCFBooleanTrue);
+                        let code = AXUIElementSetAttributeValue(
+                            self.element.0,
+                            attribute,
+                            crate::macos_ax::kCFBooleanTrue,
+                        );
                         CFRelease(attribute);
                         tracing::debug!(
                             "Correction AX enable {name}: AX error {code} (pid {}, bundle {})",
@@ -620,52 +540,10 @@ mod platform {
         /// background, the system-wide focused element moves only once the app
         /// really has keyboard focus.
         pub fn keyboard_focus_pid() -> Option<i32> {
-            unsafe {
-                let system = AXUIElementCreateSystemWide();
-                if system.is_null() {
-                    return None;
-                }
-                let focused = Element(system)
-                    .element_attribute("AXFocusedUIElement")
-                    .ok()?;
-                let mut pid = 0;
-                (AXUIElementGetPid(focused.0, &mut pid) == K_AX_ERROR_SUCCESS && pid > 0)
-                    .then_some(pid)
-            }
+            crate::macos_ax::keyboard_focus()?.pid()
         }
 
         impl Element {
-            fn element_attribute(&self, name: &str) -> Result<Element, i32> {
-                unsafe {
-                    let value = copy_attribute(self.0, name)?;
-                    if CFGetTypeID(value) == AXUIElementGetTypeID() {
-                        Ok(Element(value))
-                    } else {
-                        CFRelease(value);
-                        Err(-1)
-                    }
-                }
-            }
-
-            fn children(&self, limit: usize) -> Vec<Element> {
-                unsafe {
-                    let Ok(array) = copy_attribute(self.0, "AXChildren") else {
-                        return Vec::new();
-                    };
-                    let mut children = Vec::new();
-                    if CFGetTypeID(array) == CFArrayGetTypeID() {
-                        for index in 0..CFArrayGetCount(array).min(limit as isize) {
-                            let child = CFArrayGetValueAtIndex(array, index);
-                            if !child.is_null() && CFGetTypeID(child) == AXUIElementGetTypeID() {
-                                children.push(Element(CFRetain(child)));
-                            }
-                        }
-                    }
-                    CFRelease(array);
-                    children
-                }
-            }
-
             pub fn string_attribute(&self, name: &str) -> Option<String> {
                 unsafe {
                     let value = copy_attribute(self.0, name).ok()?;
@@ -734,53 +612,7 @@ mod platform {
         }
 
         unsafe fn read_string(value: CFTypeRef) -> Option<String> {
-            let string = if CFGetTypeID(value) == CFAttributedStringGetTypeID() {
-                CFAttributedStringGetString(value)
-            } else if CFGetTypeID(value) == CFStringGetTypeID() {
-                value
-            } else {
-                return None;
-            };
-            let length = CFStringGetLength(string);
-            if !(0..=(MAX_FIELD_CHARS * 2) as isize).contains(&length) {
-                return None;
-            }
-            let mut buffer = vec![0u16; length as usize];
-            CFStringGetCharacters(
-                string,
-                CFRange {
-                    location: 0,
-                    length,
-                },
-                buffer.as_mut_ptr(),
-            );
-            Some(String::from_utf16_lossy(&buffer))
-        }
-
-        unsafe fn cf_string(text: &str) -> CFTypeRef {
-            CFStringCreateWithBytes(
-                std::ptr::null(),
-                text.as_ptr(),
-                text.len() as isize,
-                K_CF_STRING_ENCODING_UTF8,
-                0,
-            )
-        }
-
-        /// Returns an owned value, or the AX error code.
-        unsafe fn copy_attribute(element: AXUIElementRef, name: &str) -> Result<CFTypeRef, i32> {
-            let attribute = cf_string(name);
-            if attribute.is_null() {
-                return Err(-1);
-            }
-            let mut value: CFTypeRef = std::ptr::null();
-            let status = AXUIElementCopyAttributeValue(element, attribute, &mut value);
-            CFRelease(attribute);
-            match status {
-                K_AX_ERROR_SUCCESS if !value.is_null() => Ok(value),
-                K_AX_ERROR_SUCCESS => Err(-1),
-                code => Err(code),
-            }
+            read_cf_string(value, (MAX_FIELD_CHARS * 2) as isize)
         }
 
         #[cfg(test)]
