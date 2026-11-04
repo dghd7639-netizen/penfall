@@ -8,6 +8,8 @@
 use super::whisper_compat::WhisperCompatConfig;
 
 pub const LOCAL_SENSEVOICE_PROVIDER: &str = "local-sensevoice";
+/// The FireRedASR2 model of the local provider, as saved in `stt_models` (also its directory name).
+pub const LOCAL_FIREREDASR_MODEL_ID: &str = "fireredasr2-aed-int8-2026-02-26";
 pub const APPLE_SPEECH_PROVIDER: &str = "apple-speech";
 pub const CUSTOM_WHISPER_PROVIDER: &str = "custom-whisper";
 pub const CUSTOM_WHISPER_PRESET_SPEACHES: &str = "speaches";

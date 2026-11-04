@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
 import { SttPane } from '../SttPane'
 import * as tauri from '../../../lib/tauri'
+import { LOCAL_MODEL_FIRERED, LOCAL_MODEL_QWEN3 } from '../../../lib/local-models'
 
 // Mock Tauri
 vi.mock('../../../lib/tauri')
@@ -246,8 +247,12 @@ describe('SttPane', () => {
     mockAppStore.config.stt_provider = 'local-sensevoice'
     const view = render(<SttPane />)
     await waitFor(() =>
-      expect(screen.getByText('localModel.status.notDownloaded')).toBeInTheDocument(),
+      expect(screen.getAllByText('localModel.status.notDownloaded')).toHaveLength(2),
     )
+    expect(screen.getByText('localModel.title')).toBeInTheDocument()
+    expect(screen.getByText('localModel.firered.title')).toBeInTheDocument()
+    expect(tauri.getLocalModelStatus).toHaveBeenCalledWith(LOCAL_MODEL_QWEN3)
+    expect(tauri.getLocalModelStatus).toHaveBeenCalledWith(LOCAL_MODEL_FIRERED)
     expect(screen.queryByText('API Key')).not.toBeInTheDocument()
     expect(screen.queryByText('Service region')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Test' })).toBeDisabled()
@@ -280,10 +285,12 @@ describe('SttPane', () => {
     })
     render(<SttPane />)
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'localModel.download' })).toBeEnabled(),
+      expect(screen.getAllByRole('button', { name: 'localModel.download' })).toHaveLength(2),
     )
-    fireEvent.click(screen.getByRole('button', { name: 'localModel.download' }))
+    // The first card is Qwen3, the second FireRed; each downloads its own model.
+    fireEvent.click(screen.getAllByRole('button', { name: 'localModel.download' })[1])
     await waitFor(() => expect(tauri.startLocalModelDownload).toHaveBeenCalledOnce())
+    expect(tauri.startLocalModelDownload).toHaveBeenCalledWith(LOCAL_MODEL_FIRERED)
     expect(tauri.updateConfig).toHaveBeenCalledWith({
       ...saved,
       stt_local_model_mirror: 'https://mirror.example',
@@ -292,6 +299,47 @@ describe('SttPane', () => {
       vi.mocked(tauri.startLocalModelDownload).mock.invocationCallOrder[0],
     )
     mockAppStore.savedConfig = null
+  })
+
+  it('picks the local model dictation uses, Qwen3 until FireRed is chosen', async () => {
+    mockAppStore.config.stt_provider = 'local-sensevoice'
+    mockAppStore.config.stt_models = {}
+    vi.mocked(tauri.getLocalModelStatus).mockResolvedValue({ state: 'ready' })
+    render(<SttPane />)
+    // Nothing saved yet means Qwen3 is in use and FireRed offers itself.
+    await waitFor(() => expect(screen.getByText('localModel.inUse')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'localModel.use' }))
+    expect(mockAppStore.updateConfig).toHaveBeenCalledWith({
+      stt_models: { 'local-sensevoice': LOCAL_MODEL_FIRERED },
+    })
+    cleanup()
+    mockAppStore.config.stt_models = { 'local-sensevoice': LOCAL_MODEL_FIRERED }
+    render(<SttPane />)
+    await waitFor(() => expect(screen.getByText('localModel.inUse')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'localModel.use' }))
+    expect(mockAppStore.updateConfig).toHaveBeenLastCalledWith({
+      stt_models: { 'local-sensevoice': LOCAL_MODEL_QWEN3 },
+    })
+    mockAppStore.config.stt_models = {}
+  })
+
+  it('tests the chosen local model', async () => {
+    mockAppStore.config.stt_provider = 'local-sensevoice'
+    mockAppStore.config.stt_models = { 'local-sensevoice': LOCAL_MODEL_FIRERED }
+    vi.mocked(tauri.getLocalModelStatus).mockResolvedValue({ state: 'ready' })
+    vi.mocked(tauri.benchSttConnection).mockResolvedValue(1200)
+    render(<SttPane />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Test' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Test' }))
+    await waitFor(() =>
+      expect(tauri.benchSttConnection).toHaveBeenCalledWith(
+        expect.anything(),
+        'local-sensevoice',
+        undefined,
+        LOCAL_MODEL_FIRERED,
+      ),
+    )
+    mockAppStore.config.stt_models = {}
   })
 
   afterEach(() => {

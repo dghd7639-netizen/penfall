@@ -1043,11 +1043,15 @@ pub async fn test_stt_connection(
     provider_region: Option<String>,
     token_store: tauri::State<'_, SessionTokenStore>,
     client: tauri::State<'_, reqwest::Client>,
-    #[cfg(target_os = "macos")] manager: tauri::State<'_, crate::local_models::LocalModelManager>,
+    #[cfg(target_os = "macos")] models: tauri::State<'_, crate::local_models::LocalModels>,
 ) -> Result<bool, String> {
     if provider == stt::config::LOCAL_SENSEVOICE_PROVIDER {
         #[cfg(target_os = "macos")]
         {
+            // For the local provider `custom_model` names the local model to test.
+            let manager = models.get(Some(stt::local_sensevoice::model_id_for(
+                custom_model.as_deref(),
+            )))?;
             if manager.status() != crate::local_models::LocalModelState::Ready {
                 return Err("Local recognition model is not downloaded".into());
             }
@@ -1377,11 +1381,14 @@ pub async fn bench_stt_connection(
     provider_region: Option<String>,
     token_store: tauri::State<'_, SessionTokenStore>,
     client: tauri::State<'_, reqwest::Client>,
-    #[cfg(target_os = "macos")] manager: tauri::State<'_, crate::local_models::LocalModelManager>,
+    #[cfg(target_os = "macos")] models: tauri::State<'_, crate::local_models::LocalModels>,
 ) -> Result<u32, String> {
     if provider == stt::config::LOCAL_SENSEVOICE_PROVIDER {
         #[cfg(target_os = "macos")]
         {
+            let manager = models.get(Some(stt::local_sensevoice::model_id_for(
+                custom_model.as_deref(),
+            )))?;
             if manager.status() != crate::local_models::LocalModelState::Ready {
                 return Err("Local recognition model is not downloaded".into());
             }

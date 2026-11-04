@@ -5,8 +5,10 @@ import {
   deleteLocalModel,
   getLocalModelStatus,
   startLocalModelDownload,
+  type LocalModelProgress,
   type LocalModelState,
 } from '../lib/tauri'
+import { LOCAL_MODEL_QWEN3 } from '../lib/local-models'
 
 type Unlisten = () => void | Promise<void>
 function safeUnlisten(unlisten: Unlisten) {
@@ -17,7 +19,8 @@ function safeUnlisten(unlisten: Unlisten) {
   }
 }
 
-export function useLocalModel() {
+/** State and actions of one local model; without a name, the Qwen3 model. */
+export function useLocalModel(modelId?: string) {
   const [state, setState] = useState<LocalModelState | null>(null)
   const [supported, setSupported] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -31,10 +34,12 @@ export function useLocalModel() {
     let unlisten: Unlisten | undefined
     async function subscribeAndLoad() {
       try {
-        const dispose = await listen<LocalModelState>('local-model:progress', (event) => {
-          if (!cancelled) {
+        const dispose = await listen<LocalModelProgress>('local-model:progress', (event) => {
+          // Progress of the other model belongs to the other card.
+          const { model: owner, ...next } = event.payload
+          if (!cancelled && (owner === undefined || owner === (modelId ?? LOCAL_MODEL_QWEN3))) {
             version.current += 1
-            setState(event.payload)
+            setState(next as LocalModelState)
           }
         })
         if (cancelled) {
@@ -48,7 +53,7 @@ export function useLocalModel() {
       if (cancelled) return
       const initialVersion = version.current
       try {
-        const value = await getLocalModelStatus()
+        const value = await getLocalModelStatus(modelId)
         if (!cancelled && initialVersion === version.current) setState(value)
       } catch (e) {
         if (!cancelled) {
@@ -64,7 +69,7 @@ export function useLocalModel() {
       active.current = false
       if (unlisten) safeUnlisten(unlisten)
     }
-  }, [])
+  }, [modelId])
 
   const run = useCallback(async (action: () => Promise<LocalModelState>) => {
     setBusy(true)
@@ -90,9 +95,9 @@ export function useLocalModel() {
     start: (beforeStart?: () => Promise<void>) =>
       run(async () => {
         await beforeStart?.()
-        return startLocalModelDownload()
+        return startLocalModelDownload(modelId)
       }),
-    cancel: () => run(cancelLocalModelDownload),
-    remove: () => run(deleteLocalModel),
+    cancel: () => run(() => cancelLocalModelDownload(modelId)),
+    remove: () => run(() => deleteLocalModel(modelId)),
   }
 }

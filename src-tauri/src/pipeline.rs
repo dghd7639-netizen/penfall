@@ -1385,6 +1385,10 @@ impl PipelineHandle {
             model_dir: crate::local_models::model_dir_for(
                 &self.app_handle,
                 &config_data.stt_provider,
+                config_data
+                    .stt_models
+                    .get(&config_data.stt_provider)
+                    .map(String::as_str),
             ),
             model: config_data
                 .stt_models
@@ -2346,6 +2350,13 @@ impl PipelineHandle {
                 max_chars: config.skip_polish_max_chars as usize,
                 structured_style: config.polish_style == "structured",
                 correction_patterns: &correction_patterns,
+                recognizer_writes_punctuation: crate::local_models::recognizer_writes_punctuation(
+                    &config.stt_provider,
+                    config
+                        .stt_models
+                        .get(&config.stt_provider)
+                        .map(String::as_str),
+                ),
             }) {
                 None => {
                     tracing::info!(

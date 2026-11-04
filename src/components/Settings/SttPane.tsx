@@ -28,6 +28,7 @@ import {
   type SttProviderDiagnostics,
 } from '../../lib/tauri'
 import { useLocalModel } from '../../hooks/useLocalModel'
+import { LOCAL_MODEL_FIRERED, LOCAL_MODEL_QWEN3, resolveLocalModel } from '../../lib/local-models'
 import { LocalModelCard } from './LocalModelCard'
 import { FormField } from './shared/FormField'
 import { CheckCircle2, XCircle, Loader2, Crown, RefreshCw, ChevronDown } from 'lucide-react'
@@ -89,7 +90,29 @@ export function SttPane() {
   const isCloud = config.stt_provider === 'cloud'
   const isAppleSpeech = config.stt_provider === APPLE_SPEECH_PROVIDER
   const isLocal = config.stt_provider === LOCAL_SENSEVOICE_PROVIDER
-  const localModel = useLocalModel()
+  const qwen3Model = useLocalModel(LOCAL_MODEL_QWEN3)
+  const fireRedModel = useLocalModel(LOCAL_MODEL_FIRERED)
+  // Which local model dictation uses; a missing name means Qwen3, as before FireRed existed.
+  const selectedLocalModel = resolveLocalModel(config.stt_models?.[LOCAL_SENSEVOICE_PROVIDER])
+  const localModel = selectedLocalModel === LOCAL_MODEL_FIRERED ? fireRedModel : qwen3Model
+  const selectLocalModel = (model: string) =>
+    updateConfig({ stt_models: { ...config.stt_models, [LOCAL_SENSEVOICE_PROVIDER]: model } })
+  const beforeLocalDownload = async () => {
+    const mirror = config.stt_local_model_mirror
+    if (mirror && !mirror.startsWith('https://'))
+      throw new Error('Local model mirror must be an HTTPS base URL')
+    try {
+      const saved = await getConfig()
+      if (saved.stt_local_model_mirror !== mirror) {
+        await persistConfig({ ...saved, stt_local_model_mirror: mirror })
+        const snapshot = useAppStore.getState().savedConfig
+        if (snapshot)
+          useAppStore.getState().setSavedConfig({ ...snapshot, stt_local_model_mirror: mirror })
+      }
+    } catch {
+      throw new Error('Local model configuration could not be saved')
+    }
+  }
   const mirrorInvalid = Boolean(
     config.stt_local_model_mirror && !config.stt_local_model_mirror.startsWith('https://'),
   )
@@ -567,6 +590,14 @@ export function SttPane() {
           undefined,
           volcengineResourceId,
         )
+      } else if (isLocal) {
+        // For the local provider the model argument names which local model to test.
+        ms = await benchSttConnection(
+          apiKeyDraft,
+          config.stt_provider,
+          undefined,
+          selectedLocalModel,
+        )
       } else {
         ms = await benchSttConnection(apiKeyDraft, config.stt_provider)
       }
@@ -727,25 +758,17 @@ export function SttPane() {
       ) : isLocal ? (
         <div className="space-y-3">
           <LocalModelCard
-            model={localModel}
-            beforeStart={async () => {
-              const mirror = config.stt_local_model_mirror
-              if (mirror && !mirror.startsWith('https://'))
-                throw new Error('Local model mirror must be an HTTPS base URL')
-              try {
-                const saved = await getConfig()
-                if (saved.stt_local_model_mirror !== mirror) {
-                  await persistConfig({ ...saved, stt_local_model_mirror: mirror })
-                  const snapshot = useAppStore.getState().savedConfig
-                  if (snapshot)
-                    useAppStore
-                      .getState()
-                      .setSavedConfig({ ...snapshot, stt_local_model_mirror: mirror })
-                }
-              } catch {
-                throw new Error('Local model configuration could not be saved')
-              }
-            }}
+            model={qwen3Model}
+            beforeStart={beforeLocalDownload}
+            selected={selectedLocalModel === LOCAL_MODEL_QWEN3}
+            onSelect={() => selectLocalModel(LOCAL_MODEL_QWEN3)}
+          />
+          <LocalModelCard
+            variant="firered"
+            model={fireRedModel}
+            beforeStart={beforeLocalDownload}
+            selected={selectedLocalModel === LOCAL_MODEL_FIRERED}
+            onSelect={() => selectLocalModel(LOCAL_MODEL_FIRERED)}
           />
           <details className="text-[13px]">
             <summary className="cursor-pointer">{t('localModel.advanced')}</summary>

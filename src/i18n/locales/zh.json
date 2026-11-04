@@ -32,9 +32,18 @@
       "invalidMirror": "备用下载地址必须是 https:// 开头的地址",
       "failed": "下载失败"
     },
+    "use": "使用这个模型",
+    "inUse": "当前使用",
     "advanced": "高级",
     "mirror": "备用下载地址（可选，https://…）",
-    "testSuccess": "测试成功，加载用时 {{ms}} 毫秒"
+    "testSuccess": "测试成功，加载用时 {{ms}} 毫秒",
+    "firered": {
+      "title": "本地识别（FireRedASR2-AED，int8）",
+      "description": "不联网，声音不离开你的电脑。普通话识别很准，也支持英文和多种方言。它不输出标点，需要开着 AI 润色才有标点（关闭润色或润色失败时，文字没有标点）。模型加载后约占 2.3 GB 内存，空闲 10 分钟后释放；速度比 Qwen3-ASR 稍慢。",
+      "size": "下载约 840 MB，占用磁盘约 1.2 GB，下载过程中约需 2.5 GB 可用磁盘空间。",
+      "source": "模型：FireRedTeam 的 FireRedASR2-AED（Apache-2.0），从 GitHub 上 sherpa-onnx 的发布页下载；语音检测：Silero VAD（MIT）。许可证见应用的 licenses 文件夹。",
+      "confirmDelete": "确认删除（需重新下载 840 MB）"
+    }
   },
   "app": {
     "name": "Penfall",

@@ -81,4 +81,48 @@ describe('LocalModelCard', () => {
     if (reason === 'unexpected reason') expect(screen.getByRole('alert')).toHaveTextContent(reason)
     expect(screen.getByRole('button', { name: '重新下载' })).toBeInTheDocument()
   })
+
+  it('describes FireRedASR2 with its own texts, including the missing punctuation', () => {
+    render(<LocalModelCard variant="firered" model={model({ state: 'notDownloaded' })} />)
+    expect(screen.getByText(zh.localModel.firered.title)).toBeTruthy()
+    expect(screen.queryByText(zh.localModel.title)).toBeNull()
+    expect(zh.localModel.firered.description).toContain('标点')
+    expect(zh.localModel.firered.source).toContain('Apache-2.0')
+    expect(zh.localModel.firered.source).toContain('Silero VAD')
+  })
+
+  it('offers a downloaded model for use, and marks the one in use', () => {
+    const onSelect = vi.fn()
+    const { rerender } = render(
+      <LocalModelCard
+        variant="firered"
+        model={model({ state: 'ready' })}
+        selected={false}
+        onSelect={onSelect}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: zh.localModel.use }))
+    expect(onSelect).toHaveBeenCalledOnce()
+    rerender(
+      <LocalModelCard
+        variant="firered"
+        model={model({ state: 'ready' })}
+        selected
+        onSelect={onSelect}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: zh.localModel.use })).toBeNull()
+    expect(screen.getByText(zh.localModel.inUse)).toBeTruthy()
+  })
+
+  it('does not offer a model that is not downloaded', () => {
+    render(
+      <LocalModelCard
+        model={model({ state: 'notDownloaded' })}
+        selected={false}
+        onSelect={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: zh.localModel.use })).toBeNull()
+  })
 })

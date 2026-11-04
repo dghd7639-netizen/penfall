@@ -14,7 +14,7 @@ vi.mock('../../lib/tauri', () => ({
 
 describe('useLocalModel', () => {
   const unlisten = vi.fn()
-  let progress: (event: { payload: tauri.LocalModelState }) => void
+  let progress: (event: { payload: tauri.LocalModelProgress }) => void
   beforeEach(() => {
     vi.resetAllMocks()
     vi.mocked(listen).mockImplementation((async (_name, callback) => {
@@ -67,5 +67,34 @@ describe('useLocalModel', () => {
     unmount()
     await act(async () => resolve(unlisten))
     expect(unlisten).toHaveBeenCalledOnce()
+  })
+  it('follows only the model it was given', async () => {
+    const firered = 'fireredasr2-aed-int8-2026-02-26'
+    const qwen3 = 'qwen3-asr-0.6b-int8-2026-03-25'
+    vi.mocked(tauri.startLocalModelDownload).mockResolvedValue({ state: 'notDownloaded' })
+    const { result } = renderHook(() => useLocalModel(firered))
+    await waitFor(() => expect(result.current.state).toEqual({ state: 'notDownloaded' }))
+    expect(tauri.getLocalModelStatus).toHaveBeenCalledWith(firered)
+    // Progress of the other model is not this card's.
+    act(() =>
+      progress({
+        payload: { model: qwen3, state: 'downloading', stage: 'model', downloaded: 5, total: 9 },
+      }),
+    )
+    expect(result.current.state).toEqual({ state: 'notDownloaded' })
+    act(() =>
+      progress({
+        payload: { model: firered, state: 'downloading', stage: 'model', downloaded: 5, total: 9 },
+      }),
+    )
+    // The model name is routing information, not part of the state.
+    expect(result.current.state).toEqual({
+      state: 'downloading',
+      stage: 'model',
+      downloaded: 5,
+      total: 9,
+    })
+    await act(() => result.current.start())
+    expect(tauri.startLocalModelDownload).toHaveBeenCalledWith(firered)
   })
 })

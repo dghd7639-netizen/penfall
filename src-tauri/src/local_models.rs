@@ -40,7 +40,7 @@ pub fn validate_mirror(value: &str) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 mod macos {
     use super::*;
-    use crate::stt::local_sensevoice::{self, MODEL_DIR_NAME};
+    use crate::stt::local_sensevoice::{self, FIRERED_MODEL_DIR_NAME, MODEL_DIR_NAME};
     use bzip2::read::BzDecoder;
     use futures_util::StreamExt;
     use sha2::{Digest, Sha256};
@@ -81,7 +81,43 @@ mod macos {
                 file("tokenizer/tokenizer_config.json", 12487, "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c"),
                 file("tokenizer/vocab.json", 2776833, "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"),
             ],
-            vad: FileSpec { name: "silero_vad.onnx", url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx", size: 643854, sha256: "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6" },
+            vad: vad_spec(),
+        }
+    }
+    fn vad_spec() -> FileSpec {
+        FileSpec {
+            name: "silero_vad.onnx",
+            url:
+                "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+            size: 643854,
+            sha256: "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+        }
+    }
+    /// FireRedASR2-AED (int8) as packaged by sherpa-onnx; the same archive the speed and accuracy
+    /// check ran on.
+    fn firered_spec() -> ModelSpec {
+        let file = |name, size, sha256| FileSpec {
+            name,
+            url: "",
+            size,
+            sha256,
+        };
+        ModelSpec {
+            id: FIRERED_MODEL_DIR_NAME,
+            archive: FileSpec { name: "sherpa-onnx-fire-red-asr2-zh_en-int8-2026-02-26.tar.bz2", url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-fire-red-asr2-zh_en-int8-2026-02-26.tar.bz2", size: 838589068, sha256: "43015b3f1643a5688b4821e8ed323473d38b798c4ec291471fe00df1bcfc4f1c" },
+            files: vec![
+                file("encoder.int8.onnx", 817286833, "54048d66b6e8f3c80ea7ce95efe794587b0fd81d7271651d0decd3803852ae82"),
+                file("decoder.int8.onnx", 417291928, "b840ce7196ae4a14d05ae84bbf56082b6b61ccec5610fda907dddbcea37354ff"),
+                file("tokens.txt", 79172, "1bc613de2112d257e61a349c3e72d1b1a9cf19c33d3ca954197ad2171e5ea07b"),
+            ],
+            vad: vad_spec(),
+        }
+    }
+    fn spec_for(id: &str) -> Option<ModelSpec> {
+        match id {
+            MODEL_DIR_NAME => Some(pinned_spec()),
+            FIRERED_MODEL_DIR_NAME => Some(firered_spec()),
+            _ => None,
         }
     }
     #[derive(Serialize, Deserialize)]
@@ -238,7 +274,8 @@ mod macos {
         }
     }
     impl LocalModelManager {
-        pub fn new(data_dir: &Path, report: Arc<Report>) -> Self {
+        fn for_model(data_dir: &Path, id: &str, report: Arc<Report>) -> Option<Self> {
+            let spec = spec_for(id)?;
             let root = local_sensevoice::default_model_dir(data_dir)
                 .parent()
                 .unwrap()
@@ -246,12 +283,12 @@ mod macos {
             if clean_stale(&root).is_err() {
                 tracing::warn!("Local model temporary directory cleanup failed");
             }
-            Self::with_spec(
+            Some(Self::with_spec(
                 root,
-                pinned_spec(),
+                spec,
                 report,
                 Arc::new(local_sensevoice::unload_now),
-            )
+            ))
         }
         fn with_spec(
             root: PathBuf,
@@ -366,6 +403,63 @@ mod macos {
             emit(&self.0, LocalModelState::NotDownloaded);
             tracing::info!("Local model deleted");
             Ok(LocalModelState::NotDownloaded)
+        }
+    }
+    /// Every local model the app can install. Each has its own state, download and partial
+    /// files, but only one downloads at a time (a model is close to 1 GB).
+    #[derive(Clone)]
+    pub struct LocalModels {
+        models: Vec<(&'static str, LocalModelManager)>,
+    }
+    impl LocalModels {
+        pub fn new(
+            data_dir: &Path,
+            report: Arc<dyn Fn(&'static str, LocalModelState) + Send + Sync>,
+        ) -> Self {
+            let models = [MODEL_DIR_NAME, FIRERED_MODEL_DIR_NAME]
+                .into_iter()
+                .filter_map(|id| {
+                    let report = report.clone();
+                    LocalModelManager::for_model(
+                        data_dir,
+                        id,
+                        Arc::new(move |state| report(id, state)),
+                    )
+                    .map(|manager| (id, manager))
+                })
+                .collect();
+            Self { models }
+        }
+        /// The manager for `model`, or the Qwen3 one when no model is named.
+        pub fn get(&self, model: Option<&str>) -> Result<&LocalModelManager, String> {
+            let id = model.unwrap_or(MODEL_DIR_NAME);
+            self.models
+                .iter()
+                .find(|(known, _)| *known == id)
+                .map(|(_, manager)| manager)
+                .ok_or_else(|| "Unknown local model".to_string())
+        }
+        /// The directory of the model saved in the settings (Qwen3 unless FireRed is chosen).
+        pub fn model_dir(&self, model: Option<&str>) -> Option<PathBuf> {
+            self.get(Some(local_sensevoice::model_id_for(model)))
+                .ok()
+                .map(LocalModelManager::model_dir)
+        }
+        pub async fn start(
+            &self,
+            model: Option<&str>,
+            client: reqwest::Client,
+            mirror: String,
+        ) -> Result<LocalModelState, String> {
+            let manager = self.get(model)?;
+            let busy_elsewhere = self.models.iter().any(|(_, other)| {
+                !Arc::ptr_eq(&other.0, &manager.0)
+                    && matches!(other.status(), LocalModelState::Downloading { .. })
+            });
+            if busy_elsewhere {
+                return Err("already downloading".into());
+            }
+            manager.start(client, mirror).await
         }
     }
     #[allow(clippy::too_many_arguments)]
@@ -1457,6 +1551,153 @@ mod macos {
             std::fs::remove_dir_all(root).unwrap();
         }
         #[test]
+        fn firered_spec_is_pinned_to_its_own_files() {
+            let spec = spec_for(FIRERED_MODEL_DIR_NAME).unwrap();
+            assert_eq!(spec.id, FIRERED_MODEL_DIR_NAME);
+            assert_ne!(spec.id, pinned_spec().id);
+            let names: Vec<_> = spec.files.iter().map(|f| f.name).collect();
+            assert_eq!(
+                names,
+                ["encoder.int8.onnx", "decoder.int8.onnx", "tokens.txt"]
+            );
+            assert!(spec.archive.url.starts_with(
+                "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
+            ));
+            assert!(spec.archive.url.ends_with(spec.archive.name));
+            for file in spec.files.iter().chain([&spec.archive, &spec.vad]) {
+                assert_eq!(file.sha256.len(), 64, "{}", file.name);
+                assert!(file.size > 0, "{}", file.name);
+            }
+            assert!(spec_for("not-a-model").is_none());
+        }
+        #[test]
+        fn registry_serves_each_model_and_falls_back_to_qwen3() {
+            let root = root();
+            let models = LocalModels::new(&root, Arc::new(|_, _| ()));
+            assert!(models.get(None).is_ok());
+            assert!(models.get(Some(MODEL_DIR_NAME)).is_ok());
+            assert!(models.get(Some(FIRERED_MODEL_DIR_NAME)).is_ok());
+            assert!(models.get(Some("not-a-model")).is_err());
+            let dir = |model| models.model_dir(model).unwrap();
+            assert!(dir(None).ends_with(MODEL_DIR_NAME));
+            assert!(dir(Some(FIRERED_MODEL_DIR_NAME)).ends_with(FIRERED_MODEL_DIR_NAME));
+            // A saved name that is not a known model still resolves to Qwen3.
+            assert!(dir(Some("not-a-model")).ends_with(MODEL_DIR_NAME));
+            assert_eq!(
+                models.get(Some(FIRERED_MODEL_DIR_NAME)).unwrap().status(),
+                LocalModelState::NotDownloaded
+            );
+        }
+        #[test]
+        fn progress_events_say_which_model_they_belong_to() {
+            let event = crate::local_models::LocalModelProgress {
+                model: FIRERED_MODEL_DIR_NAME.into(),
+                state: LocalModelState::Downloading {
+                    stage: "model".into(),
+                    downloaded: 1,
+                    total: 2,
+                },
+            };
+            let json = serde_json::to_value(event).unwrap();
+            assert_eq!(json["model"], FIRERED_MODEL_DIR_NAME);
+            assert_eq!(json["state"], "downloading");
+            assert_eq!(json["downloaded"], 1);
+        }
+        #[tokio::test]
+        async fn only_one_model_downloads_at_a_time() {
+            let root = root();
+            let bytes = archive();
+            let base = server(bytes.clone(), b"vad".to_vec(), 200, true).await;
+            let qwen3 = fixture(
+                root.clone(),
+                &base,
+                &bytes,
+                Arc::new(|_| ()),
+                Arc::new(|| ()),
+            );
+            let firered = LocalModelManager::with_spec(
+                root.clone(),
+                firered_spec(),
+                Arc::new(|_| ()),
+                Arc::new(|| ()),
+            );
+            let models = LocalModels {
+                models: vec![
+                    (MODEL_DIR_NAME, qwen3.clone()),
+                    (FIRERED_MODEL_DIR_NAME, firered),
+                ],
+            };
+            models
+                .start(Some(MODEL_DIR_NAME), reqwest::Client::new(), String::new())
+                .await
+                .unwrap();
+            let second = models
+                .start(
+                    Some(FIRERED_MODEL_DIR_NAME),
+                    reqwest::Client::new(),
+                    String::new(),
+                )
+                .await;
+            assert_eq!(second, Err("already downloading".to_string()));
+            assert_eq!(
+                models.get(Some(FIRERED_MODEL_DIR_NAME)).unwrap().status(),
+                LocalModelState::NotDownloaded
+            );
+            qwen3.delete().await.unwrap();
+            std::fs::remove_dir_all(root).unwrap();
+        }
+        /// Installs FireRedASR2 from the real archive, already on disk as a finished partial
+        /// download, so only the small voice-detection file is fetched. Set
+        /// `PENFALL_FIRERED_ARCHIVE` to `sherpa-onnx-fire-red-asr2-zh_en-int8-2026-02-26.tar.bz2`.
+        #[tokio::test]
+        #[ignore]
+        async fn real_firered_install_from_a_cached_archive() {
+            let Some(archive) = std::env::var_os("PENFALL_FIRERED_ARCHIVE").map(PathBuf::from)
+            else {
+                eprintln!("PENFALL_FIRERED_ARCHIVE is unset; skipping real install test");
+                return;
+            };
+            let data_dir = root();
+            let models = LocalModels::new(&data_dir, Arc::new(|_, _| ()));
+            let spec = firered_spec();
+            let partial = data_dir
+                .join("local-models")
+                .join(format!(".partial-{}", spec.id));
+            std::fs::create_dir_all(&partial).unwrap();
+            std::fs::copy(&archive, partial.join(spec.archive.name)).unwrap();
+            let manager = models.get(Some(FIRERED_MODEL_DIR_NAME)).unwrap().clone();
+            models
+                .start(
+                    Some(FIRERED_MODEL_DIR_NAME),
+                    reqwest::Client::new(),
+                    String::new(),
+                )
+                .await
+                .unwrap();
+            for _ in 0..3000 {
+                if !matches!(manager.status(), LocalModelState::Downloading { .. }) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            assert_eq!(manager.status(), LocalModelState::Ready);
+            let dir = manager.model_dir();
+            assert!(local_sensevoice::model_files_ready(&dir));
+            assert!(dir.join("manifest.json").is_file());
+            assert!(!partial.exists());
+            assert_eq!(temp_dirs(&data_dir.join("local-models")), 0);
+            // The other model is untouched.
+            assert_eq!(
+                models.get(None).unwrap().status(),
+                LocalModelState::NotDownloaded
+            );
+            assert_eq!(
+                manager.delete().await.unwrap(),
+                LocalModelState::NotDownloaded
+            );
+            std::fs::remove_dir_all(data_dir).unwrap();
+        }
+        #[test]
         fn hostile_archive_does_not_escape_or_supply_required_files() {
             let root = root();
             std::fs::create_dir_all(&root).unwrap();
@@ -1595,20 +1836,37 @@ mod macos {
     }
 }
 #[cfg(target_os = "macos")]
-pub use macos::LocalModelManager;
+pub use macos::{LocalModelManager, LocalModels};
 
-/// The directory the local provider loads its model from, for `provider` only.
-pub fn model_dir_for(app: &tauri::AppHandle, provider: &str) -> Option<String> {
+/// The directory the local provider loads its model from, for `provider` only. `model` is the
+/// model name saved for that provider; without one the Qwen3 model is used.
+pub fn model_dir_for(
+    app: &tauri::AppHandle,
+    provider: &str,
+    model: Option<&str>,
+) -> Option<String> {
     #[cfg(target_os = "macos")]
     if provider == crate::stt::config::LOCAL_SENSEVOICE_PROVIDER {
         use tauri::Manager;
-        return Some(
-            app.state::<LocalModelManager>()
-                .model_dir()
-                .to_string_lossy()
-                .into_owned(),
-        );
+        return app
+            .state::<LocalModels>()
+            .model_dir(model)
+            .map(|dir| dir.to_string_lossy().into_owned());
     }
-    let _ = (app, provider);
+    let _ = (app, provider, model);
     None
+}
+
+/// False for a model that outputs no punctuation (FireRedASR2); polish adds it.
+pub fn recognizer_writes_punctuation(provider: &str, model: Option<&str>) -> bool {
+    !(provider == crate::stt::config::LOCAL_SENSEVOICE_PROVIDER
+        && model == Some(crate::stt::config::LOCAL_FIREREDASR_MODEL_ID))
+}
+
+/// Sent as `local-model:progress`: which model the state belongs to, then the state itself.
+#[derive(Clone, Debug, Serialize)]
+pub struct LocalModelProgress {
+    pub model: String,
+    #[serde(flatten)]
+    pub state: LocalModelState,
 }

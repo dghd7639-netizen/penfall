@@ -32,9 +32,18 @@
       "invalidMirror": "O endereço alternativo deve começar com https://",
       "failed": "Falha no download"
     },
+    "use": "Usar este modelo",
+    "inUse": "Em uso",
     "advanced": "Avançado",
     "mirror": "Endereço alternativo (opcional, https://…)",
-    "testSuccess": "Teste concluído, carregamento em {{ms}} ms"
+    "testSuccess": "Teste concluído, carregamento em {{ms}} ms",
+    "firered": {
+      "title": "Reconhecimento local (FireRedASR2-AED, int8)",
+      "description": "Funciona offline; sua voz não sai do computador. Muito preciso em mandarim e também entende inglês e dialetos chineses. Não escreve pontuação, então mantenha o refinamento com IA ligado para obtê-la (com o refinamento desligado ou se falhar, o texto fica sem pontuação). Cerca de 2,3 GB de memória enquanto carregado, liberados após 10 minutos de inatividade. Um pouco mais lento que o Qwen3-ASR.",
+      "size": "Download de cerca de 840 MB, cerca de 1,2 GB em disco; durante o download são necessários cerca de 2,5 GB livres.",
+      "source": "Modelo: FireRedASR2-AED da FireRedTeam (Apache-2.0), baixado das versões do sherpa-onnx no GitHub; detecção de voz: Silero VAD (MIT). As licenças estão na pasta licenses do app.",
+      "confirmDelete": "Confirmar exclusão (será preciso baixar 840 MB novamente)"
+    }
   },
   "app": {
     "name": "Penfall",

@@ -32,9 +32,18 @@
       "invalidMirror": "ミラーアドレスは https:// で始めてください",
       "failed": "ダウンロードに失敗しました"
     },
+    "use": "このモデルを使う",
+    "inUse": "使用中",
     "advanced": "詳細設定",
     "mirror": "ミラーアドレス（任意、https://…）",
-    "testSuccess": "テスト成功、読み込み時間 {{ms}} ms"
+    "testSuccess": "テスト成功、読み込み時間 {{ms}} ms",
+    "firered": {
+      "title": "ローカル認識（FireRedASR2-AED、int8）",
+      "description": "オフラインで動作し、音声がパソコンの外に出ません。標準中国語の認識精度が高く、英語や中国語の方言にも対応します。句読点は出力されないため、句読点が必要なときはAI整形をオンにしてください（整形がオフ、または失敗した場合は句読点なしになります）。読み込み後は約2.3GBのメモリを使い、10分間使わないと解放されます。Qwen3-ASRよりやや遅くなります。",
+      "size": "ダウンロードは約840MB、ディスク使用量は約1.2GBで、ダウンロード中は約2.5GBの空き容量が必要です。",
+      "source": "モデル：FireRedTeamのFireRedASR2-AED（Apache-2.0）。GitHubのsherpa-onnxのリリースからダウンロードします。音声検出：Silero VAD（MIT）。ライセンスはアプリのlicensesフォルダにあります。",
+      "confirmDelete": "削除を確認（840 MBの再ダウンロードが必要）"
+    }
   },
   "app": {
     "name": "Penfall",

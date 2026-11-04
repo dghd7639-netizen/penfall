@@ -696,18 +696,26 @@ export type LocalModelState =
   | { state: 'ready' }
   | { state: 'failed'; reason: string }
 
-export async function getLocalModelStatus(): Promise<LocalModelState> {
-  return invoke('get_local_model_status')
+/** Payload of `local-model:progress`: the model it belongs to, then its state. */
+export type LocalModelProgress = LocalModelState & { model?: string }
+
+// Without a model name the backend means the Qwen3 model, as it did before FireRed was added.
+function invokeLocalModel(command: string, model?: string): Promise<LocalModelState> {
+  return model ? invoke(command, { model }) : invoke(command)
 }
 
-export async function startLocalModelDownload(): Promise<LocalModelState> {
-  return invoke('start_local_model_download')
+export async function getLocalModelStatus(model?: string): Promise<LocalModelState> {
+  return invokeLocalModel('get_local_model_status', model)
 }
 
-export async function cancelLocalModelDownload(): Promise<LocalModelState> {
-  return invoke('cancel_local_model_download')
+export async function startLocalModelDownload(model?: string): Promise<LocalModelState> {
+  return invokeLocalModel('start_local_model_download', model)
 }
 
-export async function deleteLocalModel(): Promise<LocalModelState> {
-  return invoke('delete_local_model')
+export async function cancelLocalModelDownload(model?: string): Promise<LocalModelState> {
+  return invokeLocalModel('cancel_local_model_download', model)
+}
+
+export async function deleteLocalModel(model?: string): Promise<LocalModelState> {
+  return invokeLocalModel('delete_local_model', model)
 }

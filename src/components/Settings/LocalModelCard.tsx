@@ -5,11 +5,22 @@ import type { useLocalModel } from '../../hooks/useLocalModel'
 export function LocalModelCard({
   model,
   beforeStart,
+  variant = 'qwen3',
+  selected,
+  onSelect,
 }: {
   model: ReturnType<typeof useLocalModel>
   beforeStart?: () => Promise<void>
+  /** Which model the card describes; the texts differ, the download controls do not. */
+  variant?: 'qwen3' | 'firered'
+  /** Whether the dictation uses this model. Leave unset to hide the choice. */
+  selected?: boolean
+  onSelect?: () => void
 }) {
   const { t } = useTranslation()
+  // The Qwen3 texts keep their original keys; FireRed's live under `localModel.firered`.
+  const text = (key: string) =>
+    t(variant === 'firered' ? `localModel.firered.${key}` : `localModel.${key}`)
   const [confirming, setConfirming] = useState(false)
   const { state, supported, busy, error } = model
   const reason = error || (state?.state === 'failed' ? state.reason : '')
@@ -34,10 +45,10 @@ export function LocalModelCard({
   const status = state?.state ?? 'loading'
   return (
     <section className="border border-border rounded-[10px] px-3 py-3 space-y-2 text-[13px]">
-      <h3 className="font-medium text-text-primary">{t('localModel.title')}</h3>
-      <p className="text-text-secondary">{t('localModel.description')}</p>
-      <p className="text-text-tertiary text-[12px]">{t('localModel.size')}</p>
-      <p className="text-text-tertiary text-[12px]">{t('localModel.source')}</p>
+      <h3 className="font-medium text-text-primary">{text('title')}</h3>
+      <p className="text-text-secondary">{text('description')}</p>
+      <p className="text-text-tertiary text-[12px]">{text('size')}</p>
+      <p className="text-text-tertiary text-[12px]">{text('source')}</p>
       <p role="status">{t(`localModel.status.${supported ? status : 'unsupported'}`)}</p>
       {state?.state === 'downloading' && (
         <div className="space-y-1">
@@ -93,6 +104,24 @@ export function LocalModelCard({
           {t('localModel.cancel')}
         </button>
       )}
+      {state?.state === 'ready' && onSelect && (
+        <div>
+          {selected ? (
+            <p role="status" className="text-success">
+              {t('localModel.inUse')}
+            </p>
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onSelect}
+              className="px-3 py-1.5 rounded-[8px] bg-accent text-on-accent disabled:opacity-50"
+            >
+              {t('localModel.use')}
+            </button>
+          )}
+        </div>
+      )}
       {state?.state === 'ready' && (
         <div className="flex items-center gap-2">
           <button
@@ -107,7 +136,7 @@ export function LocalModelCard({
             }}
             className="px-3 py-1.5 rounded-[8px] border border-border disabled:opacity-50"
           >
-            {t(confirming ? 'localModel.confirmDelete' : 'localModel.delete')}
+            {confirming ? text('confirmDelete') : t('localModel.delete')}
           </button>
           {confirming && (
             <button

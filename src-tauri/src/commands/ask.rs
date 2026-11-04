@@ -1068,7 +1068,14 @@ pub(crate) async fn start_reserved_ask_dictation(
             stt::config::selected_whisper_config(&config)
         };
         let operation_id = synthetic_operation_id();
-        let model_dir = crate::local_models::model_dir_for(&app, &config.stt_provider);
+        let model_dir = crate::local_models::model_dir_for(
+            &app,
+            &config.stt_provider,
+            config
+                .stt_models
+                .get(&config.stt_provider)
+                .map(String::as_str),
+        );
         let stt_config =
             build_ask_stt_config(&config, stt_api_key, operation_id.clone(), model_dir);
         let managed_cloud_session_token =

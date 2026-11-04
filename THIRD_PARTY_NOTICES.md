@@ -144,6 +144,16 @@ Its model card names https://github.com/Wasser1462/Qwen3-ASR-onnx as the export 
 repository's page shows no license that I could find, so only the Qwen3-ASR license is relied on here. The
 model files are downloaded, not bundled.
 
+### FireRedASR2-AED (Apache-2.0), downloaded model
+
+Speech recognition model from FireRedTeam, released under the Apache License 2.0
+(https://github.com/FireRedTeam/FireRedASR2S and https://huggingface.co/FireRedTeam/FireRedASR2-LLM,
+whose model card names the license). Penfall downloads the int8 ONNX package
+`sherpa-onnx-fire-red-asr2-zh_en-int8-2026-02-26` published on the sherpa-onnx release page; its
+README states that the files are converted from https://www.modelscope.cn/models/FireRedTeam/FireRedASR2-AED.
+Only `encoder.int8.onnx`, `decoder.int8.onnx` and `tokens.txt` are taken from the package. The
+model files are downloaded, not bundled. Silero VAD (above) finds the speech segments for it too.
+
 ### Rust crates added for the model download manager
 
 - `tar` 0.4.46, `bzip2` 0.5.2, `bzip2-sys` 0.1.13 (bundles libbz2 1.0.8) and `sha2` 0.10.9:
@@ -154,7 +164,7 @@ model files are downloaded, not bundled.
 
 ### Apache License, Version 2.0
 
-The full text applies to sherpa-onnx, kaldifst/OpenFst, SentencePiece and Qwen3-ASR above,
+The full text applies to sherpa-onnx, kaldifst/OpenFst, SentencePiece, Qwen3-ASR and FireRedASR2 above,
 and to the Apache-2.0 option of the Rust crates.
 
 ```

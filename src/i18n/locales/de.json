@@ -3,7 +3,7 @@
     "title": "Lokale Erkennung (Qwen3-ASR-0.6B, int8)",
     "description": "Offline: Audiodaten verlassen Ihren Computer nicht. Chinesisch und Englisch werden gut erkannt; weitere Sprachen können ebenfalls funktionieren. Das geladene Modell benötigt ca. 1,6 GB Arbeitsspeicher, der nach 10 Minuten Inaktivität freigegeben wird. Beim ersten Diktat danach dauert das Laden des Modells ca. 2 Sekunden.",
     "size": "Download ca. 880 MB, Speicherbedarf auf der Festplatte ca. 970 MB. Während des Downloads werden ca. 2 GB freier Festplattenspeicher benötigt.",
-    "source": "Modell: Qwen3-ASR-0.6B vom Qwen-Team (Apache-2.0), heruntergeladen von den sherpa-onnx-Releases auf GitHub; Spracherkennung der Sprechpausen: Silero VAD (MIT). Die Lizenzen liegen im Ordner „licenses“ der App.",
+    "source": "Modell: Qwen3-ASR-0.6B vom Qwen-Team (Apache-2.0), heruntergeladen von den sherpa-onnx-Releases auf GitHub; Sprachaktivitätserkennung: Silero VAD (MIT). Die Lizenzen liegen im Ordner „licenses“ der App.",
     "status": {
       "loading": "Laden",
       "notDownloaded": "Nicht heruntergeladen",
@@ -32,9 +32,18 @@
       "invalidMirror": "Die Spiegeladresse muss mit https:// beginnen",
       "failed": "Download fehlgeschlagen"
     },
+    "use": "Dieses Modell verwenden",
+    "inUse": "In Verwendung",
     "advanced": "Erweitert",
     "mirror": "Spiegeladresse (optional, https://…)",
-    "testSuccess": "Test erfolgreich, Laden dauerte {{ms}} ms"
+    "testSuccess": "Test erfolgreich, Laden dauerte {{ms}} ms",
+    "firered": {
+      "title": "Lokale Erkennung (FireRedASR2-AED, int8)",
+      "description": "Funktioniert offline; Ihre Stimme verlässt den Computer nicht. Sehr genau bei Mandarin, versteht auch Englisch und chinesische Dialekte. Das Modell schreibt keine Satzzeichen – lassen Sie die KI-Glättung an, damit Satzzeichen ergänzt werden (ohne Glättung oder bei einem Fehler bleibt der Text ohne). Etwa 2,3 GB Arbeitsspeicher im geladenen Zustand, nach 10 Minuten Leerlauf freigegeben. Etwas langsamer als Qwen3-ASR.",
+      "size": "Download etwa 840 MB, etwa 1,2 GB auf der Festplatte; während des Downloads werden etwa 2,5 GB freier Speicher benötigt.",
+      "source": "Modell: FireRedASR2-AED von FireRedTeam (Apache-2.0), von den sherpa-onnx-Releases auf GitHub geladen; Sprachaktivitätserkennung: Silero VAD (MIT). Lizenzen liegen im Ordner licenses der App.",
+      "confirmDelete": "Löschen bestätigen (840 MB erneut herunterladen)"
+    }
   },
   "app": {
     "name": "Penfall",

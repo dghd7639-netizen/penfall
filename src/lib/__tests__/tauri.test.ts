@@ -198,6 +198,11 @@ describe('local model commands', () => {
     ] as const) {
       await expect(fn()).resolves.toEqual({ state: 'ready' })
       expect(invoke).toHaveBeenCalledWith(command)
+      // A named model is passed on; the backend defaults to Qwen3 without one.
+      await expect(fn('fireredasr2-aed-int8-2026-02-26')).resolves.toEqual({ state: 'ready' })
+      expect(invoke).toHaveBeenLastCalledWith(command, {
+        model: 'fireredasr2-aed-int8-2026-02-26',
+      })
     }
   })
 })

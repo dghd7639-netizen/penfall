@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use sherpa_onnx::{
-    OfflineQwen3ASRModelConfig, OfflineRecognizer, OfflineRecognizerConfig, SileroVadModelConfig,
-    VadModelConfig, VoiceActivityDetector,
+    OfflineFireRedAsrModelConfig, OfflineQwen3ASRModelConfig, OfflineRecognizer,
+    OfflineRecognizerConfig, SileroVadModelConfig, VadModelConfig, VoiceActivityDetector,
 };
 
 use super::{SttConfig, SttProvider, TranscriptEvent};
@@ -14,6 +14,8 @@ use crate::error::AppError;
 
 pub const LOCAL_SENSEVOICE_PROVIDER: &str = super::config::LOCAL_SENSEVOICE_PROVIDER;
 pub const MODEL_DIR_NAME: &str = "qwen3-asr-0.6b-int8-2026-03-25";
+/// The second local model. Its directory name doubles as its id in `stt_models`.
+pub const FIRERED_MODEL_DIR_NAME: &str = super::config::LOCAL_FIREREDASR_MODEL_ID;
 pub const IDLE_UNLOAD: Duration = Duration::from_secs(600);
 const SAMPLE_RATE: usize = 16_000;
 const MAX_AUDIO_BYTES: usize = 24 * 1024 * 1024;
@@ -23,19 +25,61 @@ pub fn default_model_dir(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join("local-models").join(MODEL_DIR_NAME)
 }
 
-/// Files the recognizer and the voice detector load, relative to the model directory.
-const MODEL_FILES: [&str; 7] = [
-    "conv_frontend.onnx",
-    "encoder.int8.onnx",
-    "decoder.int8.onnx",
-    "tokenizer/merges.txt",
-    "tokenizer/tokenizer_config.json",
-    "tokenizer/vocab.json",
-    "silero_vad.onnx",
-];
+/// Which local recognizer a model directory holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelKind {
+    Qwen3,
+    FireRed,
+}
+
+impl ModelKind {
+    /// The model installed in `dir`, told apart by its directory name. Anything that is not the
+    /// FireRed directory is Qwen3, which is what every install before FireRed held.
+    pub fn of_dir(dir: &Path) -> Self {
+        if dir
+            .file_name()
+            .is_some_and(|name| name == FIRERED_MODEL_DIR_NAME)
+        {
+            Self::FireRed
+        } else {
+            Self::Qwen3
+        }
+    }
+
+    /// Files the recognizer and the voice detector load, relative to the model directory.
+    fn files(self) -> &'static [&'static str] {
+        match self {
+            Self::Qwen3 => &[
+                "conv_frontend.onnx",
+                "encoder.int8.onnx",
+                "decoder.int8.onnx",
+                "tokenizer/merges.txt",
+                "tokenizer/tokenizer_config.json",
+                "tokenizer/vocab.json",
+                "silero_vad.onnx",
+            ],
+            Self::FireRed => &[
+                "encoder.int8.onnx",
+                "decoder.int8.onnx",
+                "tokens.txt",
+                "silero_vad.onnx",
+            ],
+        }
+    }
+}
+
+/// The local model id for the model name saved in `stt_models["local-sensevoice"]`; a missing or
+/// unknown name means Qwen3, the model every earlier install uses.
+pub fn model_id_for(model: Option<&str>) -> &'static str {
+    match model {
+        Some(FIRERED_MODEL_DIR_NAME) => FIRERED_MODEL_DIR_NAME,
+        _ => MODEL_DIR_NAME,
+    }
+}
 
 pub fn model_files_ready(dir: &Path) -> bool {
-    MODEL_FILES
+    ModelKind::of_dir(dir)
+        .files()
         .iter()
         .all(|name| std::fs::metadata(dir.join(name)).is_ok_and(|m| m.is_file() && m.len() > 0))
 }
@@ -121,13 +165,24 @@ fn load_real(dir: &Path) -> Result<Loaded, String> {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4)) as i32;
     let mut config = OfflineRecognizerConfig::default();
     let path = |name: &str| Some(dir.join(name).to_string_lossy().into_owned());
-    config.model_config.qwen3_asr = OfflineQwen3ASRModelConfig {
-        conv_frontend: path("conv_frontend.onnx"),
-        encoder: path("encoder.int8.onnx"),
-        decoder: path("decoder.int8.onnx"),
-        tokenizer: path("tokenizer"),
-        ..Default::default()
-    };
+    match ModelKind::of_dir(dir) {
+        ModelKind::Qwen3 => {
+            config.model_config.qwen3_asr = OfflineQwen3ASRModelConfig {
+                conv_frontend: path("conv_frontend.onnx"),
+                encoder: path("encoder.int8.onnx"),
+                decoder: path("decoder.int8.onnx"),
+                tokenizer: path("tokenizer"),
+                ..Default::default()
+            };
+        }
+        ModelKind::FireRed => {
+            config.model_config.fire_red_asr = OfflineFireRedAsrModelConfig {
+                encoder: path("encoder.int8.onnx"),
+                decoder: path("decoder.int8.onnx"),
+            };
+            config.model_config.tokens = path("tokens.txt");
+        }
+    }
     config.model_config.num_threads = threads;
     let engine = OfflineRecognizer::create(&config)
         .ok_or_else(|| "Local recognition model could not be loaded".to_string())?;
@@ -568,7 +623,7 @@ mod tests {
             ));
             std::fs::create_dir_all(&path).unwrap();
             std::fs::create_dir_all(path.join("tokenizer")).unwrap();
-            for name in MODEL_FILES {
+            for name in ModelKind::Qwen3.files() {
                 std::fs::write(path.join(name), b"fake").unwrap();
             }
             Self(path)
@@ -903,5 +958,135 @@ mod tests {
         }
         unload_now();
         assert_eq!(results, vec![(1, 0), (0, 1)]);
+    }
+
+    fn normalized(text: &str) -> Vec<char> {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    }
+    fn edit_distance(a: &[char], b: &[char]) -> usize {
+        let mut previous: Vec<usize> = (0..=b.len()).collect();
+        for (i, ca) in a.iter().enumerate() {
+            let mut row = vec![i + 1];
+            for (j, cb) in b.iter().enumerate() {
+                row.push(
+                    (previous[j + 1] + 1)
+                        .min(row[j] + 1)
+                        .min(previous[j] + usize::from(ca != cb)),
+                );
+            }
+            previous = row;
+        }
+        previous[b.len()]
+    }
+
+    /// Runs FireRedASR2 through the real provider (level, voice detection, padding, decoding) on
+    /// two recordings of a script and checks the character error rate. Needs
+    /// `PENFALL_FIRERED_SRC` (a folder with `encoder.int8.onnx`, `decoder.int8.onnx` and
+    /// `tokens.txt`), `PENFALL_VAD_MODEL` (`silero_vad.onnx`) and `PENFALL_REC_DIR` (a folder with
+    /// `normal.wav`, `soft.wav` as 16 kHz mono PCM, and `script.txt`).
+    #[tokio::test]
+    #[ignore]
+    async fn real_firered_recordings() {
+        let var = |name| std::env::var_os(name).map(PathBuf::from);
+        let (Some(src), Some(vad), Some(rec)) = (
+            var("PENFALL_FIRERED_SRC"),
+            var("PENFALL_VAD_MODEL"),
+            var("PENFALL_REC_DIR"),
+        ) else {
+            eprintln!(
+                "PENFALL_FIRERED_SRC, PENFALL_VAD_MODEL or PENFALL_REC_DIR is unset; skipping"
+            );
+            return;
+        };
+        let root =
+            std::env::temp_dir().join(format!("penfall-firered-real-{}", std::process::id()));
+        let dir = root.join(FIRERED_MODEL_DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["encoder.int8.onnx", "decoder.int8.onnx", "tokens.txt"] {
+            std::os::unix::fs::symlink(src.join(name), dir.join(name)).unwrap();
+        }
+        std::os::unix::fs::symlink(&vad, dir.join("silero_vad.onnx")).unwrap();
+        let script = std::fs::read_to_string(rec.join("script.txt")).unwrap();
+        let reference: Vec<char> = script
+            .lines()
+            .flat_map(|line| {
+                let text = line.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+                normalized(text)
+            })
+            .collect();
+        let config = SttConfig {
+            model_dir: Some(dir.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        let mut provider = LocalSenseVoiceProvider::new();
+        for take in ["normal", "soft"] {
+            let pcm = read_pcm_wav(&rec.join(format!("{take}.wav")));
+            provider.connect(&config).await.unwrap();
+            for chunk in pcm.chunks(3200) {
+                provider.send_audio(chunk).await.unwrap();
+            }
+            let text = provider.disconnect().await.unwrap().unwrap();
+            let errors = edit_distance(&reference, &normalized(&text));
+            let rate = errors as f32 / reference.len() as f32;
+            eprintln!(
+                "{take}: CER {:.1}% ({errors}/{}): {text}",
+                rate * 100.0,
+                reference.len()
+            );
+            assert!(rate < 0.2, "{take} error rate {rate}");
+        }
+        unload_now();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn model_kind_follows_the_directory_name() {
+        let root = Path::new("/data/local-models");
+        assert_eq!(
+            ModelKind::of_dir(&root.join(MODEL_DIR_NAME)),
+            ModelKind::Qwen3
+        );
+        assert_eq!(
+            ModelKind::of_dir(&root.join(FIRERED_MODEL_DIR_NAME)),
+            ModelKind::FireRed
+        );
+        // Any other name is treated as the original Qwen3 install.
+        assert_eq!(ModelKind::of_dir(&root.join("anything")), ModelKind::Qwen3);
+    }
+
+    #[test]
+    fn saved_model_name_picks_the_local_model() {
+        assert_eq!(model_id_for(None), MODEL_DIR_NAME);
+        assert_eq!(model_id_for(Some("")), MODEL_DIR_NAME);
+        assert_eq!(model_id_for(Some("something-else")), MODEL_DIR_NAME);
+        assert_eq!(model_id_for(Some(MODEL_DIR_NAME)), MODEL_DIR_NAME);
+        assert_eq!(
+            model_id_for(Some(FIRERED_MODEL_DIR_NAME)),
+            FIRERED_MODEL_DIR_NAME
+        );
+    }
+
+    #[test]
+    fn firered_needs_its_own_files() {
+        let root =
+            std::env::temp_dir().join(format!("penfall-firered-ready-{}", std::process::id()));
+        let dir = root.join(FIRERED_MODEL_DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Qwen3's files do not make a FireRed directory ready.
+        for name in [
+            "conv_frontend.onnx",
+            "encoder.int8.onnx",
+            "decoder.int8.onnx",
+            "silero_vad.onnx",
+        ] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        assert!(!model_files_ready(&dir));
+        std::fs::write(dir.join("tokens.txt"), b"x").unwrap();
+        assert!(model_files_ready(&dir));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

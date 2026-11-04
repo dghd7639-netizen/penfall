@@ -12,6 +12,8 @@ pub enum PolishReason {
     SelfCorrection,
     ListItems,
     SeveralSentences,
+    /// Chinese text with no punctuation at all, as some recognizers output; polish adds it.
+    NoPunctuation,
     CorrectionRule,
 }
 
@@ -52,6 +54,9 @@ const LIST_MARKERS: &[&str] = &[
 /// Repeated on purpose (laughter), not a stutter.
 const LAUGHTER: &[char] = &['哈', '呵', '嘿'];
 const SENTENCE_ENDS: &[char] = &['。', '？', '！', '?', '!'];
+const PUNCTUATION: &[char] = &[
+    '，', '。', '？', '！', '、', '；', '：', '…', ',', '.', '?', '!', ';', ':',
+];
 
 pub struct PolishGateInput<'a> {
     pub text: &'a str,
@@ -60,6 +65,9 @@ pub struct PolishGateInput<'a> {
     pub structured_style: bool,
     /// Phrases from the correction dictionary; the model applies them in context.
     pub correction_patterns: &'a [&'a str],
+    /// False for a recognizer that outputs no punctuation (the local FireRedASR2): its text
+    /// always goes to polish, which is what adds the punctuation.
+    pub recognizer_writes_punctuation: bool,
 }
 
 /// `None` means the dictation is clean enough to type as recognized.
@@ -86,6 +94,9 @@ pub fn polish_reason(input: &PolishGateInput<'_>) -> Option<PolishReason> {
     if has_several_sentences(text) {
         return Some(PolishReason::SeveralSentences);
     }
+    if !input.recognizer_writes_punctuation && lacks_punctuation(text) {
+        return Some(PolishReason::NoPunctuation);
+    }
     if input
         .correction_patterns
         .iter()
@@ -94,6 +105,13 @@ pub fn polish_reason(input: &PolishGateInput<'_>) -> Option<PolishReason> {
         return Some(PolishReason::CorrectionRule);
     }
     None
+}
+
+/// Chinese with not one punctuation mark: the recognizer does not write any (FireRedASR2 does
+/// not), so typing it as is would leave a bare run of characters.
+fn lacks_punctuation(text: &str) -> bool {
+    let has_chinese = text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+    has_chinese && !text.chars().any(|c| PUNCTUATION.contains(&c))
 }
 
 fn has_filler(text: &str, content: &[char], lower: &str) -> bool {
@@ -155,6 +173,7 @@ mod tests {
             max_chars: 30,
             structured_style: false,
             correction_patterns: &[],
+            recognizer_writes_punctuation: true,
         })
     }
 
@@ -211,6 +230,7 @@ mod tests {
             max_chars: 30,
             structured_style: true,
             correction_patterns: &[],
+            recognizer_writes_punctuation: true,
         });
         assert_eq!(structured, Some(PolishReason::ListItems));
     }
@@ -222,6 +242,7 @@ mod tests {
             max_chars: 30,
             structured_style: false,
             correction_patterns: &["同意", " "],
+            recognizer_writes_punctuation: true,
         };
         assert_eq!(
             polish_reason(&input("我同意这个说法")),
@@ -237,11 +258,31 @@ mod tests {
             max_chars,
             structured_style: false,
             correction_patterns: &[],
+            recognizer_writes_punctuation: true,
         };
         assert_eq!(polish_reason(&input("好的，谢谢！", 4)), None);
         assert_eq!(
             polish_reason(&input("好的，谢谢你！", 4)),
             Some(PolishReason::TooLong)
         );
+    }
+
+    #[test]
+    fn text_without_punctuation_goes_to_polish_only_for_a_recognizer_that_writes_none() {
+        let input = |text, writes| PolishGateInput {
+            text,
+            max_chars: 30,
+            structured_style: false,
+            correction_patterns: &[],
+            recognizer_writes_punctuation: writes,
+        };
+        assert_eq!(polish_reason(&input("帮我看一下这个报错", true)), None);
+        assert_eq!(
+            polish_reason(&input("帮我看一下这个报错", false)),
+            Some(PolishReason::NoPunctuation)
+        );
+        // Punctuation present, or no Chinese at all: nothing for polish to add.
+        assert_eq!(polish_reason(&input("好的，没问题。", false)), None);
+        assert_eq!(polish_reason(&input("OK", false)), None);
     }
 }

@@ -972,10 +972,16 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 let event_app = app_handle.clone();
-                app.manage(local_models::LocalModelManager::new(
+                app.manage(local_models::LocalModels::new(
                     &data_dir,
-                    Arc::new(move |state| {
-                        let _ = event_app.emit("local-model:progress", state);
+                    Arc::new(move |model, state| {
+                        let _ = event_app.emit(
+                            "local-model:progress",
+                            local_models::LocalModelProgress {
+                                model: model.to_string(),
+                                state,
+                            },
+                        );
                     }),
                 ));
             }
