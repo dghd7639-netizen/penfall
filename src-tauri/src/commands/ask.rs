@@ -659,6 +659,7 @@ fn build_ask_stt_config(
     api_key: String,
     operation_id: String,
     model_dir: Option<String>,
+    hotwords: Vec<String>,
 ) -> SttConfig {
     SttConfig {
         api_key,
@@ -682,6 +683,7 @@ fn build_ask_stt_config(
         provider_region: stt::provider_region_setting(config),
         model_dir,
         model: config.stt_models.get(&config.stt_provider).cloned(),
+        hotwords,
     }
 }
 
@@ -1076,8 +1078,11 @@ pub(crate) async fn start_reserved_ask_dictation(
                 .get(&config.stt_provider)
                 .map(String::as_str),
         );
+        let hotwords = crate::term_matcher::hotwords(
+            &app.state::<crate::storage::DictionaryStore>().words().await,
+        );
         let stt_config =
-            build_ask_stt_config(&config, stt_api_key, operation_id.clone(), model_dir);
+            build_ask_stt_config(&config, stt_api_key, operation_id.clone(), model_dir, hotwords);
         let managed_cloud_session_token =
             (config.stt_provider == "cloud").then(|| stt_config.api_key.clone());
         if let Some(session_token) = managed_cloud_session_token.clone() {
@@ -1926,6 +1931,7 @@ mod tests {
             "session-token".to_string(),
             "operation-1".to_string(),
             None,
+            Vec::new(),
         );
 
         assert_eq!(stt_config.api_key, "session-token");
@@ -1944,7 +1950,13 @@ mod tests {
             .insert(config.stt_provider.clone(), "paraformer-realtime-v2".into());
         let saved = serde_json::to_string(&config).unwrap();
         let config: storage::AppConfig = serde_json::from_str(&saved).unwrap();
-        let stt = build_ask_stt_config(&config, "fake-key".into(), "operation".into(), None);
+        let stt = build_ask_stt_config(
+            &config,
+            "fake-key".into(),
+            "operation".into(),
+            None,
+            Vec::new(),
+        );
         assert_eq!(stt.model.as_deref(), Some("paraformer-realtime-v2"));
     }
 
@@ -1959,6 +1971,7 @@ mod tests {
             String::new(),
             "operation".into(),
             Some("/models/sensevoice".into()),
+            Vec::new(),
         );
         assert_eq!(stt.model_dir.as_deref(), Some("/models/sensevoice"));
         assert!(stt.api_key.is_empty());

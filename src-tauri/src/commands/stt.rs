@@ -97,6 +97,7 @@ async fn check_volcengine_doubao_connection(
         provider_region: None,
         model: None,
         model_dir: None,
+        hotwords: Vec::new(),
     };
     provider.connect(&config).await.map_err(|e| e.to_string())?;
     let _ = provider.disconnect().await;
@@ -119,6 +120,7 @@ async fn check_aliyun_qwen_audio_connection(
         provider_region,
         model: None,
         model_dir: None,
+        hotwords: Vec::new(),
     };
     provider
         .connect(&config)
@@ -147,6 +149,7 @@ async fn check_aliyun_qwen3_connection(
         provider_region: region,
         model: None,
         model_dir: None,
+        hotwords: Vec::new(),
     };
     provider
         .connect(&config)

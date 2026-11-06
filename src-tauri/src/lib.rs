@@ -22,6 +22,7 @@ pub mod recording_deadline;
 pub mod selection;
 pub mod storage;
 pub mod stt;
+pub mod term_matcher;
 pub mod tray;
 pub mod voice_intent;
 

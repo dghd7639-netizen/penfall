@@ -20,6 +20,12 @@ pub const IDLE_UNLOAD: Duration = Duration::from_secs(600);
 const SAMPLE_RATE: usize = 16_000;
 const MAX_AUDIO_BYTES: usize = 24 * 1024 * 1024;
 const PADDING: usize = 4_800;
+/// Qwen3's prompt, audio and output share 512 tokens, and a 30-second segment fills nearly all of
+/// them: with 30 hotwords a 28-second segment stopped after 34 characters instead of 144. So
+/// longer segments go without hotwords, and the rest get a short list.
+const HOTWORD_MAX_SEGMENT_SAMPLES: usize = 20 * SAMPLE_RATE;
+const HOTWORD_MAX_COUNT: usize = 10;
+const HOTWORD_MAX_CHARS: usize = 60;
 
 pub fn default_model_dir(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join("local-models").join(MODEL_DIR_NAME)
@@ -85,7 +91,8 @@ pub fn model_files_ready(dir: &Path) -> bool {
 }
 
 trait LocalAsrEngine: Send + Sync {
-    fn transcribe(&self, samples: &[f32]) -> Result<String, String>;
+    /// `hotwords` is a comma-separated list of terms to expect; may be empty.
+    fn transcribe(&self, samples: &[f32], hotwords: &str) -> Result<String, String>;
 }
 /// How readily the voice detector calls a stretch of audio speech.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,12 +112,24 @@ struct Loaded {
     engine: Box<dyn LocalAsrEngine>,
     vad: Box<dyn Segmenter>,
 }
-struct RealEngine(OfflineRecognizer);
+struct RealEngine {
+    recognizer: OfflineRecognizer,
+    kind: ModelKind,
+}
 impl LocalAsrEngine for RealEngine {
-    fn transcribe(&self, samples: &[f32]) -> Result<String, String> {
-        let stream = self.0.create_stream();
+    fn transcribe(&self, samples: &[f32], hotwords: &str) -> Result<String, String> {
+        let stream = self.recognizer.create_stream();
+        // Qwen3 reads hotwords from this stream option. Not `create_stream_with_hotwords`: in
+        // sherpa-onnx 1.13.8 that stops the whole process for anything but a transducer model.
+        // FireRed has no such setting.
+        if self.kind == ModelKind::Qwen3
+            && !hotwords.is_empty()
+            && samples.len() <= HOTWORD_MAX_SEGMENT_SAMPLES
+        {
+            stream.set_option("hotwords", hotwords);
+        }
         stream.accept_waveform(SAMPLE_RATE as i32, samples);
-        self.0.decode(&stream);
+        self.recognizer.decode(&stream);
         stream
             .get_result()
             .map(|r| r.text)
@@ -165,7 +184,8 @@ fn load_real(dir: &Path) -> Result<Loaded, String> {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4)) as i32;
     let mut config = OfflineRecognizerConfig::default();
     let path = |name: &str| Some(dir.join(name).to_string_lossy().into_owned());
-    match ModelKind::of_dir(dir) {
+    let kind = ModelKind::of_dir(dir);
+    match kind {
         ModelKind::Qwen3 => {
             config.model_config.qwen3_asr = OfflineQwen3ASRModelConfig {
                 conv_frontend: path("conv_frontend.onnx"),
@@ -192,7 +212,10 @@ fn load_real(dir: &Path) -> Result<Loaded, String> {
         threads
     );
     Ok(Loaded {
-        engine: Box::new(RealEngine(engine)),
+        engine: Box::new(RealEngine {
+            recognizer: engine,
+            kind,
+        }),
         vad: Box::new(RealVad(dir.join("silero_vad.onnx"))),
     })
 }
@@ -406,7 +429,22 @@ fn normalize_level(samples: &mut [f32]) -> Level {
     }
 }
 
-fn decode(model: &Loaded, audio: &[u8]) -> Result<String, String> {
+/// The comma-separated list for Qwen3, within what its token budget can spare.
+fn hotword_list(words: &[String]) -> String {
+    let mut list = String::new();
+    for word in words.iter().take(HOTWORD_MAX_COUNT) {
+        if list.chars().count() + word.chars().count() + 1 > HOTWORD_MAX_CHARS {
+            break;
+        }
+        if !list.is_empty() {
+            list.push(',');
+        }
+        list.push_str(word);
+    }
+    list
+}
+
+fn decode(model: &Loaded, audio: &[u8], hotwords: &str) -> Result<String, String> {
     if audio.len() % 2 != 0 {
         return Err("Local recognition received incomplete PCM audio".into());
     }
@@ -432,7 +470,7 @@ fn decode(model: &Loaded, audio: &[u8]) -> Result<String, String> {
     let segments = padded_segments(ranges, samples.len());
     let texts = segments
         .iter()
-        .map(|r| model.engine.transcribe(&samples[r.clone()]))
+        .map(|r| model.engine.transcribe(&samples[r.clone()], hotwords))
         .collect::<Result<Vec<_>, _>>()?;
     let text = join_texts(texts);
     tracing::info!(
@@ -448,6 +486,7 @@ fn decode(model: &Loaded, audio: &[u8]) -> Result<String, String> {
 pub struct LocalSenseVoiceProvider {
     audio: Vec<u8>,
     dir: Option<PathBuf>,
+    hotwords: String,
     cache: Arc<Cache>,
     loading: Option<tokio::task::JoinHandle<Result<(), String>>>,
 }
@@ -459,6 +498,7 @@ impl LocalSenseVoiceProvider {
         Self {
             audio: Vec::new(),
             dir: None,
+            hotwords: String::new(),
             cache,
             loading: None,
         }
@@ -493,6 +533,7 @@ impl SttProvider for LocalSenseVoiceProvider {
             cache.get(&load_dir, &runtime).map(|_| ())
         }));
         self.dir = Some(dir);
+        self.hotwords = hotword_list(&config.hotwords);
         Ok(())
     }
     async fn send_audio(&mut self, chunk: &[u8]) -> Result<(), AppError> {
@@ -523,11 +564,12 @@ impl SttProvider for LocalSenseVoiceProvider {
                 })?;
         }
         let audio = std::mem::take(&mut self.audio);
+        let hotwords = std::mem::take(&mut self.hotwords);
         let cache = self.cache.clone();
         let runtime = tokio::runtime::Handle::current();
         let result = tokio::task::spawn_blocking(move || {
             let model = cache.get(&dir, &runtime)?;
-            let result = decode(&model, &audio);
+            let result = decode(&model, &audio, &hotwords);
             cache.touch(&model);
             result
         })
@@ -574,7 +616,7 @@ mod tests {
     type FakeFixture = (Arc<Cache>, CapturedAudio, Arc<AtomicUsize>);
     struct FakeEngine(CapturedAudio);
     impl LocalAsrEngine for FakeEngine {
-        fn transcribe(&self, samples: &[f32]) -> Result<String, String> {
+        fn transcribe(&self, samples: &[f32], _hotwords: &str) -> Result<String, String> {
             self.0.lock().unwrap().push(samples.to_vec());
             Ok("  hello  ".into())
         }
@@ -713,7 +755,7 @@ mod tests {
             .iter()
             .flat_map(|v| ((v * 32767.0) as i16).to_le_bytes())
             .collect();
-        let text = decode(&loaded, &pcm).unwrap();
+        let text = decode(&loaded, &pcm, "").unwrap();
         assert_eq!(text, "hello");
         let decoded = seen.lock().unwrap().clone();
         assert_eq!(decoded.len(), 1);
@@ -731,7 +773,7 @@ mod tests {
             }),
         };
         let pcm = vec![0u8; SAMPLE_RATE * 4];
-        assert_eq!(decode(&loaded, &pcm).unwrap(), "");
+        assert_eq!(decode(&loaded, &pcm, "").unwrap(), "");
         assert!(seen.lock().unwrap().is_empty());
     }
     #[test]
@@ -816,7 +858,7 @@ mod tests {
         assert!(Arc::ptr_eq(&a, &b));
         assert_eq!(count.load(Ordering::SeqCst), 1);
         cache.unload();
-        assert_eq!(a.engine.transcribe(&[0.0]).unwrap(), "  hello  ");
+        assert_eq!(a.engine.transcribe(&[0.0], "").unwrap(), "  hello  ");
         cache.get(&dir.0, &handle).unwrap();
         assert_eq!(count.load(Ordering::SeqCst), 2);
         tokio::time::sleep(Duration::from_millis(150)).await;
@@ -1040,6 +1082,63 @@ mod tests {
         }
         unload_now();
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Hotwords go through the real recognizers without stopping the process (the sherpa-onnx
+    /// call meant for transducers does that). Needs `PENFALL_LOCAL_MODEL_DIR` (Qwen3),
+    /// `PENFALL_FIRERED_SRC` and `PENFALL_HOTWORD_WAV` (16 kHz mono PCM with speech).
+    #[tokio::test]
+    #[ignore]
+    async fn real_models_accept_hotwords() {
+        let var = |name| std::env::var_os(name).map(PathBuf::from);
+        let (Some(qwen3), Some(src), Some(wav)) = (
+            var("PENFALL_LOCAL_MODEL_DIR"),
+            var("PENFALL_FIRERED_SRC"),
+            var("PENFALL_HOTWORD_WAV"),
+        ) else {
+            eprintln!("Model or audio paths are unset; skipping");
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("penfall-hotwords-{}", std::process::id()));
+        let firered = root.join(FIRERED_MODEL_DIR_NAME);
+        std::fs::create_dir_all(&firered).unwrap();
+        for name in ["encoder.int8.onnx", "decoder.int8.onnx", "tokens.txt"] {
+            std::os::unix::fs::symlink(src.join(name), firered.join(name)).unwrap();
+        }
+        std::os::unix::fs::symlink(
+            qwen3.join("silero_vad.onnx"),
+            firered.join("silero_vad.onnx"),
+        )
+        .unwrap();
+        let pcm = read_pcm_wav(&wav);
+        for dir in [&qwen3, &firered] {
+            let mut provider = LocalSenseVoiceProvider::new();
+            let config = SttConfig {
+                model_dir: Some(dir.to_string_lossy().into_owned()),
+                hotwords: vec!["hermes".to_string(), "Opencodex".to_string()],
+                ..Default::default()
+            };
+            provider.connect(&config).await.unwrap();
+            provider.send_audio(&pcm).await.unwrap();
+            let text = provider.disconnect().await.unwrap().unwrap();
+            eprintln!("{}: {text}", dir.display());
+            assert!(!text.trim().is_empty());
+        }
+        unload_now();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_hotword_list_stays_within_the_token_budget() {
+        let few = ["hermes".to_string(), "Opencodex".to_string()];
+        assert_eq!(hotword_list(&few), "hermes,Opencodex");
+        assert_eq!(hotword_list(&[]), "");
+        let many: Vec<String> = (0..30).map(|i| format!("Terminology{i}")).collect();
+        let list = hotword_list(&many);
+        assert!(list.chars().count() <= HOTWORD_MAX_CHARS, "{list}");
+        assert!(list.split(',').count() <= HOTWORD_MAX_COUNT);
+        let short: Vec<String> = (0..30).map(|i| format!("t{i}")).collect();
+        assert_eq!(hotword_list(&short).split(',').count(), HOTWORD_MAX_COUNT);
     }
 
     #[test]

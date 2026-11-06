@@ -2091,7 +2091,7 @@ impl DictionaryStore {
     pub async fn enabled_correction_rules(&self) -> Vec<CorrectionRule> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = match conn.prepare(
-            "SELECT id, pattern, replacement, enabled FROM correction_rules WHERE enabled = 1 ORDER BY id DESC LIMIT 100",
+            "SELECT id, pattern, replacement, enabled FROM correction_rules WHERE enabled = 1 ORDER BY id DESC",
         ) {
             Ok(s) => s,
             Err(_) => return Vec::new(),

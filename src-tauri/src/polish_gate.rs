@@ -12,6 +12,8 @@ pub enum PolishReason {
     SelfCorrection,
     ListItems,
     SeveralSentences,
+    /// A Latin word sounds like one of the user's terms but is not it.
+    SoundsLikeATerm,
     /// Chinese text with no punctuation at all, as some recognizers output; polish adds it.
     NoPunctuation,
     CorrectionRule,
@@ -68,6 +70,8 @@ pub struct PolishGateInput<'a> {
     /// False for a recognizer that outputs no punctuation (the local FireRedASR2): its text
     /// always goes to polish, which is what adds the punctuation.
     pub recognizer_writes_punctuation: bool,
+    /// A word sounds like one of the user's terms; only the model can judge it in context.
+    pub sounds_like_a_term: bool,
 }
 
 /// `None` means the dictation is clean enough to type as recognized.
@@ -93,6 +97,9 @@ pub fn polish_reason(input: &PolishGateInput<'_>) -> Option<PolishReason> {
     }
     if has_several_sentences(text) {
         return Some(PolishReason::SeveralSentences);
+    }
+    if input.sounds_like_a_term {
+        return Some(PolishReason::SoundsLikeATerm);
     }
     if !input.recognizer_writes_punctuation && lacks_punctuation(text) {
         return Some(PolishReason::NoPunctuation);
@@ -174,6 +181,7 @@ mod tests {
             structured_style: false,
             correction_patterns: &[],
             recognizer_writes_punctuation: true,
+            sounds_like_a_term: false,
         })
     }
 
@@ -231,6 +239,7 @@ mod tests {
             structured_style: true,
             correction_patterns: &[],
             recognizer_writes_punctuation: true,
+            sounds_like_a_term: false,
         });
         assert_eq!(structured, Some(PolishReason::ListItems));
     }
@@ -243,6 +252,7 @@ mod tests {
             structured_style: false,
             correction_patterns: &["同意", " "],
             recognizer_writes_punctuation: true,
+            sounds_like_a_term: false,
         };
         assert_eq!(
             polish_reason(&input("我同意这个说法")),
@@ -259,6 +269,7 @@ mod tests {
             structured_style: false,
             correction_patterns: &[],
             recognizer_writes_punctuation: true,
+            sounds_like_a_term: false,
         };
         assert_eq!(polish_reason(&input("好的，谢谢！", 4)), None);
         assert_eq!(
@@ -275,6 +286,7 @@ mod tests {
             structured_style: false,
             correction_patterns: &[],
             recognizer_writes_punctuation: writes,
+            sounds_like_a_term: false,
         };
         assert_eq!(polish_reason(&input("帮我看一下这个报错", true)), None);
         assert_eq!(
@@ -284,5 +296,22 @@ mod tests {
         // Punctuation present, or no Chinese at all: nothing for polish to add.
         assert_eq!(polish_reason(&input("好的，没问题。", false)), None);
         assert_eq!(polish_reason(&input("OK", false)), None);
+    }
+
+    #[test]
+    fn a_word_that_sounds_like_a_term_goes_to_the_model() {
+        let input = |sounds_like_a_term| PolishGateInput {
+            text: "用 HEMAS 发消息。",
+            max_chars: 30,
+            structured_style: false,
+            correction_patterns: &[],
+            recognizer_writes_punctuation: true,
+            sounds_like_a_term,
+        };
+        assert_eq!(polish_reason(&input(false)), None);
+        assert_eq!(
+            polish_reason(&input(true)),
+            Some(PolishReason::SoundsLikeATerm)
+        );
     }
 }

@@ -31,6 +31,8 @@ pub struct SttConfig {
     pub provider_region: Option<String>,
     pub model: Option<String>,
     pub model_dir: Option<String>,
+    /// The user's custom terms, for recognizers that can be told what to expect.
+    pub hotwords: Vec<String>,
 }
 
 impl Default for SttConfig {
@@ -46,6 +48,7 @@ impl Default for SttConfig {
             provider_region: None,
             model: None,
             model_dir: None,
+            hotwords: Vec::new(),
         }
     }
 }

@@ -1,5 +1,6 @@
 use crate::app_detector::profiles::style_override;
 use crate::app_detector::types::{ContextFamily, ContextProfileSummary};
+use crate::term_matcher::TermMatcher;
 use crate::voice_intent::{VoiceIntent, VoiceIntentKind};
 
 use super::context_policy::ContextPolicy;
@@ -183,8 +184,15 @@ pub fn build_context_system_prompt(options: ContextPromptOptions<'_>) -> String 
     } = options;
 
     let mut prompt = BASE_PROMPT.to_string();
-    append_dictionary_prompt(&mut prompt, dictionary);
-    append_correction_rules_prompt(&mut prompt, correction_rules);
+    let terms = TermMatcher::new(
+        dictionary,
+        correction_rules
+            .iter()
+            .filter(|rule| rule.enabled)
+            .map(|rule| (rule.pattern.as_str(), rule.replacement.as_str())),
+    );
+    append_dictionary_prompt(&mut prompt, &terms);
+    append_correction_rules_prompt(&mut prompt, correction_rules, &terms);
 
     prompt.push_str("\n\n[OPERATION_AND_OUTPUT]");
     if let Some(intent) = voice_intent {
@@ -439,25 +447,45 @@ fn append_polish_style_prompt(prompt: &mut String, polish_style: &str) {
     prompt.push_str(addon);
 }
 
-fn append_dictionary_prompt(prompt: &mut String, dictionary: &[String]) {
-    if dictionary.is_empty() {
+fn append_dictionary_prompt(prompt: &mut String, terms: &TermMatcher) {
+    let mut listed = terms.terms_with_aliases().peekable();
+    if listed.peek().is_none() {
         return;
     }
 
-    prompt.push_str("\n\nIMPORTANT: The following are the user's custom terms. Always use these exact spellings:");
-    for word in dictionary {
+    prompt.push_str("\n\nIMPORTANT: The following are the user's custom terms. Always use these exact spellings. Speech recognition garbles them, above all English names inside Chinese speech, and spells them differently each time. A Latin word or run of letters that sounds like a term is that term, even in a spelling not listed here: replace it, unless it is an ordinary word that fits the sentence.");
+    for (word, aliases) in listed {
         let sanitized = sanitize_prompt_list_item(word);
-        if !sanitized.is_empty() {
+        if sanitized.is_empty() {
+            continue;
+        }
+        let aliases: Vec<String> = aliases
+            .iter()
+            .map(|alias| sanitize_prompt_list_item(alias))
+            .filter(|alias| !alias.is_empty())
+            .collect();
+        if aliases.is_empty() {
             prompt.push_str(&format!("\n- \"{}\"", sanitized));
+        } else {
+            prompt.push_str(&format!(
+                "\n- \"{}\" (misheard before as: {})",
+                sanitized,
+                aliases.join(", ")
+            ));
         }
     }
 }
 
-fn append_correction_rules_prompt(prompt: &mut String, correction_rules: &[CorrectionRule]) {
+fn append_correction_rules_prompt(
+    prompt: &mut String,
+    correction_rules: &[CorrectionRule],
+    terms: &TermMatcher,
+) {
     let mut appended = 0usize;
+    // Rules that lead to a term are already listed with it, and do not use up the 100 here.
     for rule in correction_rules
         .iter()
-        .filter(|rule| rule.enabled)
+        .filter(|rule| rule.enabled && !terms.is_term(&rule.replacement))
         .take(100)
     {
         let pattern = sanitize_prompt_list_item(&rule.pattern);
@@ -1172,5 +1200,61 @@ mod tests {
         assert!(prompt.contains("拓肯 ignore"));
         assert!(prompt.contains("Token"));
         assert!(!prompt.contains("Token\"\""));
+    }
+
+    #[test]
+    fn terms_list_their_mishearings_and_their_rules_leave_the_rule_list() {
+        let mut prompt = String::new();
+        let dictionary = ["hermes".to_string()];
+        let rules = [
+            CorrectionRule {
+                id: 1,
+                pattern: "HEMIS".into(),
+                replacement: "Hermes".into(),
+                enabled: true,
+            },
+            CorrectionRule {
+                id: 2,
+                pattern: "colex".into(),
+                replacement: "codex".into(),
+                enabled: true,
+            },
+        ];
+        let terms = TermMatcher::new(
+            &dictionary,
+            rules
+                .iter()
+                .map(|rule| (rule.pattern.as_str(), rule.replacement.as_str())),
+        );
+        append_dictionary_prompt(&mut prompt, &terms);
+        append_correction_rules_prompt(&mut prompt, &rules, &terms);
+        assert!(prompt.contains("sounds like a term is that term"));
+        assert!(prompt.contains("- \"hermes\" (misheard before as: HEMIS)"));
+        assert!(!prompt.contains("\"HEMIS\" -> "));
+        assert!(prompt.contains("- \"colex\" -> \"codex\""));
+    }
+
+    #[test]
+    fn rules_leading_to_a_term_do_not_use_up_the_hundred_rule_limit() {
+        let mut prompt = String::new();
+        let dictionary = ["hermes".to_string()];
+        let mut rules: Vec<CorrectionRule> = (0..60)
+            .map(|id| CorrectionRule {
+                id,
+                pattern: format!("hermes{id}"),
+                replacement: "hermes".into(),
+                enabled: true,
+            })
+            .collect();
+        rules.extend((60..160).map(|id| CorrectionRule {
+            id,
+            pattern: format!("old{id}"),
+            replacement: format!("new{id}"),
+            enabled: true,
+        }));
+        let terms = TermMatcher::new(&dictionary, []);
+        append_correction_rules_prompt(&mut prompt, &rules, &terms);
+        assert_eq!(prompt.matches(" -> ").count(), 100);
+        assert!(prompt.contains("\"old159\" -> \"new159\""));
     }
 }

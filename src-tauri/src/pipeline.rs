@@ -217,7 +217,8 @@ fn soften_pause_periods(text: &str) -> String {
 /// Whether a clean short dictation may be typed without the model. Anything
 /// that changes even clean text needs the model: translation, scenes, a custom
 /// prompt, script conversion, the Professional rewrite, email formatting, and
-/// custom vocabulary (a misheard term only the model can map back to it).
+/// custom vocabulary that cannot be checked on the device (Latin terms are: the
+/// polish gate sends a word that sounds like one to the model).
 fn clean_dictation_may_skip_polish(
     config: &storage::AppConfig,
     family: crate::app_detector::types::ContextFamily,
@@ -1228,6 +1229,7 @@ impl PipelineHandle {
         );
         let dictionary_store = self.app_handle.state::<storage::DictionaryStore>();
         let dict_words = dictionary_store.words().await;
+        let hotwords = crate::term_matcher::hotwords(&dict_words);
         let correction_rules = dictionary_store
             .enabled_correction_rules()
             .await
@@ -1394,6 +1396,7 @@ impl PipelineHandle {
                 .stt_models
                 .get(&config_data.stt_provider)
                 .cloned(),
+            hotwords,
         };
         let managed_cloud_session_token =
             (config_data.stt_provider == "cloud").then(|| stt_config.api_key.clone());
@@ -2278,6 +2281,20 @@ impl PipelineHandle {
                 message,
             );
         };
+        // Known mishearings of the user's terms are fixed here, so they do not depend on a model
+        // call: this also covers polish being off, skipped or failing.
+        let terms = crate::term_matcher::TermMatcher::new(
+            &dictionary_words,
+            correction_rules
+                .iter()
+                .filter(|rule| rule.enabled)
+                .map(|rule| (rule.pattern.as_str(), rule.replacement.as_str())),
+        );
+        let corrected_text = terms.apply(provider_text);
+        if corrected_text != provider_text {
+            tracing::info!("Replaced known mishearings of custom terms");
+        }
+        let provider_text = corrected_text.as_str();
         let llm_api_key = if config.llm_provider == "cloud" {
             session_token
         } else {
@@ -2336,7 +2353,7 @@ impl PipelineHandle {
             && clean_dictation_may_skip_polish(
                 config,
                 app_ctx.profile.family,
-                !dictionary_words.is_empty(),
+                terms.has_term_only_the_model_can_check(),
             )
         {
             let correction_patterns: Vec<&str> = correction_rules
@@ -2357,6 +2374,7 @@ impl PipelineHandle {
                         .get(&config.stt_provider)
                         .map(String::as_str),
                 ),
+                sounds_like_a_term: terms.sounds_like_a_term(provider_text),
             }) {
                 None => {
                     tracing::info!(

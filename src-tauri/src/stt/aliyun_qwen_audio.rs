@@ -26,6 +26,8 @@ type WsStream =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 pub const ALIYUN_QWEN_AUDIO_PROVIDER: &str = "aliyun-qwen-audio";
+/// Strongest ordinary hot word weight (1 to 5).
+const HOTWORD_WEIGHT: u32 = 5;
 pub const ALIYUN_QWEN_AUDIO_MODEL: &str = "qwen-audio-3.0-asr-flash-streaming";
 /// 100 ms of 16 kHz 16-bit mono PCM.
 const AUDIO_CHUNK_BYTES: usize = 3200;
@@ -201,8 +203,16 @@ impl AliyunQwenAudioProvider {
             .map_err(|error| AppError::Config(error.to_string()))
     }
 
-    fn run_task_message(&self, sample_rate: u32, model: Option<&str>) -> serde_json::Value {
-        serde_json::json!({
+    fn run_task_message(
+        &self,
+        sample_rate: u32,
+        model: Option<&str>,
+        hotwords: &[String],
+    ) -> serde_json::Value {
+        let model = model
+            .filter(|m| !m.is_empty())
+            .unwrap_or(ALIYUN_QWEN_AUDIO_MODEL);
+        let mut message = serde_json::json!({
             "header": {
                 "action": "run-task",
                 "task_id": self.task_id,
@@ -212,14 +222,24 @@ impl AliyunQwenAudioProvider {
                 "task_group": "audio",
                 "task": "asr",
                 "function": "recognition",
-                "model": model.filter(|m| !m.is_empty()).unwrap_or(ALIYUN_QWEN_AUDIO_MODEL),
+                "model": model,
                 "parameters": {
                     "format": "pcm",
                     "sample_rate": sample_rate
                 },
                 "input": {}
             }
-        })
+        });
+        // Instant hot words are a Qwen-Audio 3.x setting; Fun-ASR and Paraformer share this
+        // message but only take a list created in advance.
+        if model.starts_with("qwen-audio-3.") && !hotwords.is_empty() {
+            let vocabulary: serde_json::Map<String, serde_json::Value> = hotwords
+                .iter()
+                .map(|word| (word.clone(), serde_json::json!(HOTWORD_WEIGHT)))
+                .collect();
+            message["payload"]["parameters"]["vocabulary"] = vocabulary.into();
+        }
+        message
     }
 
     fn finish_task_message(&self) -> serde_json::Value {
@@ -281,7 +301,11 @@ impl SttProvider for AliyunQwenAudioProvider {
         self.sent_audio_bytes = 0;
         self.finished_sentence_ids.clear();
 
-        let run_task = self.run_task_message(config.sample_rate, config.model.as_deref());
+        let run_task = self.run_task_message(
+            config.sample_rate,
+            config.model.as_deref(),
+            &config.hotwords,
+        );
         let ws = self.ws.as_mut().expect("just connected");
         Self::send_text(ws, run_task).await?;
 
@@ -576,13 +600,33 @@ mod tests {
     }
 
     #[test]
+    fn instant_hot_words_go_to_qwen_audio_only() {
+        let provider = AliyunQwenAudioProvider::new();
+        let hotwords = ["hermes".to_string()];
+        let message = provider.run_task_message(
+            16_000,
+            Some("qwen-audio-3.1-asr-flash-streaming"),
+            &hotwords,
+        );
+        assert_eq!(
+            message["payload"]["parameters"]["vocabulary"]["hermes"],
+            HOTWORD_WEIGHT
+        );
+        let fun_asr = provider.run_task_message(16_000, Some("fun-asr-realtime"), &hotwords);
+        assert!(fun_asr["payload"]["parameters"]["vocabulary"].is_null());
+        let none = provider.run_task_message(16_000, None, &[]);
+        assert!(none["payload"]["parameters"]["vocabulary"].is_null());
+    }
+
+    #[test]
     fn run_task_names_the_streaming_model() {
         let mut provider = AliyunQwenAudioProvider::new();
         provider.task_id = "task-1".to_string();
-        let message = provider.run_task_message(16_000, None);
+        let message = provider.run_task_message(16_000, None, &[]);
         assert_eq!(message["header"]["action"], "run-task");
         assert_eq!(message["payload"]["model"], ALIYUN_QWEN_AUDIO_MODEL);
-        let chosen = provider.run_task_message(16_000, Some("qwen-audio-3.1-asr-flash-streaming"));
+        let chosen =
+            provider.run_task_message(16_000, Some("qwen-audio-3.1-asr-flash-streaming"), &[]);
         assert_eq!(
             chosen["payload"]["model"],
             "qwen-audio-3.1-asr-flash-streaming"
@@ -695,7 +739,7 @@ mod tests {
         let (ws, _) = connect_async(request).await.unwrap();
         provider.ws = Some(ws);
         provider.task_id = "t".to_string();
-        let run_task = provider.run_task_message(16_000, None);
+        let run_task = provider.run_task_message(16_000, None, &[]);
         AliyunQwenAudioProvider::send_text(provider.ws.as_mut().unwrap(), run_task)
             .await
             .unwrap();

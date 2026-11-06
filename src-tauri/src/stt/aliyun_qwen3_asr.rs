@@ -552,6 +552,7 @@ mod tests {
             provider_region: None,
             model: None,
             model_dir: None,
+            hotwords: Vec::new(),
         }
     }
 
