@@ -391,6 +391,20 @@ describe('SttPane', () => {
       expect(tauri.fetchSttModels).not.toHaveBeenCalled()
     })
 
+    it('lists Fun-ASR realtime before searching and runs it on the Qwen-Audio client', () => {
+      mockAppStore.config.stt_provider = 'aliyun-qwen3-asr'
+      render(<SttPane />)
+
+      fireEvent.click(screen.getByLabelText('Model'))
+      const list = screen.getByRole('listbox')
+      fireEvent.click(within(list).getByText('fun-asr-realtime'))
+      expect(mockAppStore.updateConfig).toHaveBeenCalledWith({
+        stt_provider: 'aliyun-qwen-audio',
+        stt_models: { 'aliyun-qwen-audio': 'fun-asr-realtime' },
+      })
+      expect(tauri.fetchAliyunSttModels).not.toHaveBeenCalled()
+    })
+
     it('displays the selected Alibaba model id and its default when none is saved', () => {
       mockAppStore.config.stt_provider = 'aliyun-qwen-audio'
       const { rerender } = render(<SttPane />)
@@ -1482,12 +1496,13 @@ describe('SttPane', () => {
       const rows = within(list).getAllByRole('option')
       expect(rows.map((row) => row.textContent)).toEqual([
         'qwen3-asr-flash-realtime',
+        'fun-asr-realtime',
         'qwen-audio-3.0-asr-flash-streaming',
         `${supported}19 ms`,
         'fun-asrsettings.aliyunUnsupportedModel',
         'paraformersettings.aliyunUnsupportedModel',
       ])
-      const unavailable = within(list).getByRole('button', { name: /fun-asr/ })
+      const unavailable = within(list).getByRole('button', { name: /^fun-asr(?!-)/ })
       expect(unavailable).toBeDisabled()
       expect(unavailable).toHaveAttribute('aria-disabled', 'true')
       expect(unavailable).toHaveAttribute('title', 'settings.aliyunUnsupportedModelHint')
@@ -1642,7 +1657,7 @@ describe('SttPane', () => {
       render(<SttPane />)
       fireEvent.click(screen.getByRole('button', { name: 'settings.searchModels' }))
       const list = await screen.findByRole('listbox')
-      expect(within(list).getByRole('button', { name: /fun-asr/ })).toBeDisabled()
+      expect(within(list).getByRole('button', { name: /^fun-asr(?!-)/ })).toBeDisabled()
       expect(within(list).getByText('qwen3-asr-flash-realtime')).toBeInTheDocument()
       expect(within(list).getByText('qwen-audio-3.0-asr-flash-streaming')).toBeInTheDocument()
       expect(screen.getByText(/Unsupported: 1/)).toHaveTextContent(

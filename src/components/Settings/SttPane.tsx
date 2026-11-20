@@ -46,6 +46,12 @@ const DEFAULT_STT_MODELS: Record<string, string> = {
   'aliyun-qwen3-asr': 'qwen3-asr-flash-realtime',
   'aliyun-qwen-audio': 'qwen-audio-3.0-asr-flash-streaming',
 }
+/** Alibaba Cloud models listed without searching, and the client each one runs on. */
+const ALIYUN_BUILTIN_MODELS: Record<string, 'aliyun-qwen3-asr' | 'aliyun-qwen-audio'> = {
+  'qwen3-asr-flash-realtime': 'aliyun-qwen3-asr',
+  'fun-asr-realtime': 'aliyun-qwen-audio',
+  'qwen-audio-3.0-asr-flash-streaming': 'aliyun-qwen-audio',
+}
 
 const RECORDING_LIMIT_PRESETS = [30, 60, 120, 300, 600, 1800, 3600]
 const MIN_CUSTOM_RECORDING_SECONDS = 30
@@ -153,8 +159,7 @@ export function SttPane() {
   const displayedModels = isAliyun
     ? [
         ...new Set([
-          DEFAULT_STT_MODELS['aliyun-qwen3-asr'],
-          DEFAULT_STT_MODELS['aliyun-qwen-audio'],
+          ...Object.keys(ALIYUN_BUILTIN_MODELS),
           ...[
             ...models,
             ...(aliyunModels.some((model) => model.id === selectedModel && !model.supported)
@@ -303,13 +308,7 @@ export function SttPane() {
     else if (isAliyun) {
       const entry = aliyunModels.find((item) => item.id === model)
       if (entry && (!entry.supported || !entry.provider)) return
-      const provider =
-        entry?.provider ??
-        (model === DEFAULT_STT_MODELS['aliyun-qwen-audio']
-          ? 'aliyun-qwen-audio'
-          : model === DEFAULT_STT_MODELS['aliyun-qwen3-asr']
-            ? 'aliyun-qwen3-asr'
-            : config.stt_provider)
+      const provider = entry?.provider ?? ALIYUN_BUILTIN_MODELS[model] ?? config.stt_provider
       updateConfig({
         stt_provider: provider,
         stt_models: { ...config.stt_models, [provider]: model },
