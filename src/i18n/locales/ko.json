@@ -569,8 +569,8 @@
   },
   "dictionary": {
     "word": "단어",
-    "pronunciation": "발음",
-    "pronunciationOptional": "발음 (선택)",
+    "pronunciation": "자주 오인식되는 표현",
+    "pronunciationOptional": "자주 오인식되는 표현 (선택, 쉼표로 구분)",
     "add": "추가",
     "addCorrection": "교정 추가",
     "removeEntry": "항목 삭제",

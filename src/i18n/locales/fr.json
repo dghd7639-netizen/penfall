@@ -569,8 +569,8 @@
   },
   "dictionary": {
     "word": "Mot",
-    "pronunciation": "Prononciation",
-    "pronunciationOptional": "Prononciation (facultatif)",
+    "pronunciation": "Souvent reconnu comme",
+    "pronunciationOptional": "Souvent reconnu comme (facultatif, séparer par des virgules)",
     "add": "Ajouter",
     "addCorrection": "Ajouter une correction",
     "removeEntry": "Supprimer l'entrée",

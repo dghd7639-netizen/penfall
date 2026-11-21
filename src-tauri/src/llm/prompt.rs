@@ -110,7 +110,7 @@ pub struct SystemPromptOptions<'a> {
 
 pub struct ContextPromptOptions<'a> {
     pub context: &'a ContextProfileSummary,
-    pub dictionary: &'a [String],
+    pub dictionary: &'a [crate::storage::DictionaryEntry],
     pub correction_rules: &'a [CorrectionRule],
     pub polish_style: &'a str,
     pub personal_style_prompt: &'a str,
@@ -123,6 +123,18 @@ pub struct ContextPromptOptions<'a> {
     pub voice_intent: Option<&'a VoiceIntent>,
 }
 
+fn entries_from_words(words: &[String]) -> Vec<crate::storage::DictionaryEntry> {
+    words
+        .iter()
+        .enumerate()
+        .map(|(i, word)| crate::storage::DictionaryEntry {
+            id: i as i64,
+            word: word.clone(),
+            pronunciation: None,
+        })
+        .collect()
+}
+
 pub fn build_system_prompt(
     app_type: AppType,
     dictionary: &[String],
@@ -133,9 +145,10 @@ pub fn build_system_prompt(
     has_selected_text: bool,
 ) -> String {
     let context = legacy_context_summary(app_type);
+    let entries = entries_from_words(dictionary);
     build_context_system_prompt(ContextPromptOptions {
         context: &context,
-        dictionary,
+        dictionary: &entries,
         correction_rules: &[],
         polish_style: "clean",
         personal_style_prompt: "",
@@ -151,9 +164,10 @@ pub fn build_system_prompt(
 
 pub fn build_system_prompt_with_scene(options: SystemPromptOptions<'_>) -> String {
     let context = legacy_context_summary(options.app_type);
+    let entries = entries_from_words(options.dictionary);
     build_context_system_prompt(ContextPromptOptions {
         context: &context,
-        dictionary: options.dictionary,
+        dictionary: &entries,
         correction_rules: options.correction_rules,
         polish_style: options.polish_style,
         personal_style_prompt: "",
@@ -1256,5 +1270,40 @@ mod tests {
         append_correction_rules_prompt(&mut prompt, &rules, &terms);
         assert_eq!(prompt.matches(" -> ").count(), 100);
         assert!(prompt.contains("\"old159\" -> \"new159\""));
+    }
+
+    #[test]
+    fn near_miss_term_replacements_and_user_aliases_list_under_term_without_misspelling() {
+        let mut prompt = String::new();
+        let dictionary = [crate::storage::DictionaryEntry {
+            id: 1,
+            word: "Claude".into(),
+            pronunciation: Some("克劳德".into()),
+        }];
+        let rules = [
+            CorrectionRule {
+                id: 1,
+                pattern: "Cloud".into(),
+                replacement: "Cluade".into(),
+                enabled: true,
+            },
+            CorrectionRule {
+                id: 2,
+                pattern: "cloud。".into(),
+                replacement: "Claud".into(),
+                enabled: true,
+            },
+        ];
+        let terms = TermMatcher::new(
+            &dictionary,
+            rules
+                .iter()
+                .map(|rule| (rule.pattern.as_str(), rule.replacement.as_str())),
+        );
+        append_dictionary_prompt(&mut prompt, &terms);
+        append_correction_rules_prompt(&mut prompt, &rules, &terms);
+        assert!(prompt.contains("- \"Claude\" (misheard before as: 克劳德, Cloud)"));
+        assert!(!prompt.contains("Cluade"));
+        assert!(!prompt.contains("Claud\""));
     }
 }

@@ -82,7 +82,7 @@ impl Default for LlmConfig {
 pub struct PolishRequest {
     pub raw_text: String,
     pub context: ContextProfileSummary,
-    pub dictionary: Vec<String>,
+    pub dictionary: Vec<crate::storage::DictionaryEntry>,
     pub correction_rules: Vec<CorrectionRule>,
     pub polish_style: String,
     pub mapped_scene_prompt: String,

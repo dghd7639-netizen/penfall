@@ -569,8 +569,8 @@
   },
   "dictionary": {
     "word": "Слово",
-    "pronunciation": "Произношение",
-    "pronunciationOptional": "Произношение (необязательно)",
+    "pronunciation": "Часто распознаётся как",
+    "pronunciationOptional": "Часто распознаётся как (необязательно, через запятую)",
     "add": "Добавить",
     "addCorrection": "Добавить исправление",
     "removeEntry": "Удалить запись",

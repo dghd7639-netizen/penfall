@@ -1890,7 +1890,7 @@ fn context_family_from_db(value: &str) -> ContextFamily {
 
 // ─── DictionaryStore (SQLite backed) ───
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DictionaryEntry {
     pub id: i64,
     pub word: String,
@@ -1994,6 +1994,10 @@ impl DictionaryStore {
             entries.push(row?);
         }
         Ok(entries)
+    }
+
+    pub async fn entries(&self) -> Vec<DictionaryEntry> {
+        self.list().await.unwrap_or_default()
     }
 
     pub async fn words(&self) -> Vec<String> {

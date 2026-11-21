@@ -11,12 +11,54 @@ const PROMPT_ALIASES_PER_TERM: usize = 12;
 const MIN_LETTERS_TO_COMPARE: usize = 4;
 /// Most terms passed to a recognizer: they lengthen its prompt.
 const MAX_HOTWORDS: usize = 30;
+const TRAILING_PUNCTUATION: &[char] = &['。', '，', '.', ',', '!', '?', '！', '？'];
+
+pub trait DictionaryTerm {
+    fn word(&self) -> &str;
+    fn pronunciation(&self) -> Option<&str> {
+        None
+    }
+}
+
+impl DictionaryTerm for String {
+    fn word(&self) -> &str {
+        self
+    }
+}
+
+impl DictionaryTerm for crate::storage::DictionaryEntry {
+    fn word(&self) -> &str {
+        &self.word
+    }
+    fn pronunciation(&self) -> Option<&str> {
+        self.pronunciation.as_deref()
+    }
+}
+
+#[cfg(test)]
+impl DictionaryTerm for &str {
+    fn word(&self) -> &str {
+        self
+    }
+}
+
+#[cfg(test)]
+impl DictionaryTerm for (&str, &str) {
+    fn word(&self) -> &str {
+        self.0
+    }
+    fn pronunciation(&self) -> Option<&str> {
+        Some(self.1)
+    }
+}
 
 struct Term {
     word: String,
     /// Consonant outline, for Latin terms long enough to compare.
     outline: Option<Vec<char>>,
-    /// Rule patterns that lead to this term, newest first, as the user's rules spell them.
+    /// How many leading entries in `aliases` were entered by the user for this term.
+    user_alias_count: usize,
+    /// User-entered spellings first, then rule patterns that lead to this term (newest first).
     aliases: Vec<String>,
 }
 
@@ -85,43 +127,88 @@ fn sounds_alike(term_outline: &[char], word: &str) -> bool {
         && within_one_edit(term_outline, &candidate)
 }
 
+fn trim_rule_punctuation(text: &str) -> &str {
+    text.trim().trim_end_matches(TRAILING_PUNCTUATION).trim()
+}
+
+/// True when `candidate` is a near-miss Latin spelling of a Latin `term` (4+ letters, within
+/// Damerau-Levenshtein distance 1 case-insensitively).
+fn is_near_miss_of_term(term: &str, candidate: &str) -> bool {
+    if !is_latin_text(term) || !is_latin_text(candidate) {
+        return false;
+    }
+    let term_letters = term.chars().filter(char::is_ascii_alphabetic).count();
+    if term_letters < MIN_LETTERS_TO_COMPARE {
+        return false;
+    }
+    let a: Vec<char> = term.chars().map(|c| c.to_ascii_lowercase()).collect();
+    let b: Vec<char> = candidate.chars().map(|c| c.to_ascii_lowercase()).collect();
+    within_one_edit(&a, &b)
+}
+
+/// Splits a dictionary entry's "often recognized as" field into distinct mishearings.
+pub fn parse_aliases(term: &str, pronunciation: Option<&str>) -> Vec<String> {
+    let term = term.trim();
+    let Some(raw) = pronunciation else {
+        return Vec::new();
+    };
+    let mut aliases: Vec<String> = Vec::new();
+    for part in raw.split([',', '，', '、', ';', '；', '\n', '\r']) {
+        let spelling = part.trim();
+        if spelling.chars().count() < 2
+            || spelling.eq_ignore_ascii_case(term)
+            || aliases.iter().any(|a| a.eq_ignore_ascii_case(spelling))
+        {
+            continue;
+        }
+        aliases.push(spelling.to_string());
+    }
+    aliases
+}
+
 /// The rule pattern without the sentence punctuation that auto-learning sometimes keeps
 /// (`GTR。`). A single letter says nothing about a term.
 fn alias_spelling(pattern: &str) -> Option<&str> {
-    let spelling = pattern
-        .trim()
-        .trim_end_matches(['。', '，', '.', ','])
-        .trim();
+    let spelling = trim_rule_punctuation(pattern);
     (spelling.chars().count() >= 2).then_some(spelling)
 }
 
 impl TermMatcher {
     /// `rules` are (pattern, replacement) pairs, newest first.
-    pub fn new<'a>(
-        dictionary: &'a [String],
+    pub fn new<'a, T: DictionaryTerm>(
+        dictionary: &'a [T],
         rules: impl IntoIterator<Item = (&'a str, &'a str)>,
     ) -> Self {
         let mut terms: Vec<Term> = Vec::new();
-        for word in dictionary.iter().map(|word| word.trim()) {
+        for entry in dictionary {
+            let word = entry.word().trim();
             if word.is_empty() || terms.iter().any(|t| t.word.eq_ignore_ascii_case(word)) {
                 continue;
             }
             let letters = word.chars().filter(char::is_ascii_alphabetic).count();
+            let aliases = parse_aliases(word, entry.pronunciation());
+            let user_alias_count = aliases.len();
             terms.push(Term {
                 word: word.to_string(),
                 outline: (is_latin_text(word)
                     && !word.contains(' ')
                     && letters >= MIN_LETTERS_TO_COMPARE)
                     .then(|| outline(word)),
-                aliases: Vec::new(),
+                user_alias_count,
+                aliases,
             });
         }
         for (pattern, replacement) in rules {
-            let replacement = replacement.trim();
-            let Some(index) = terms
+            let replacement = trim_rule_punctuation(replacement);
+            let index = terms
                 .iter()
                 .position(|t| t.word.eq_ignore_ascii_case(replacement))
-            else {
+                .or_else(|| {
+                    terms
+                        .iter()
+                        .position(|t| is_near_miss_of_term(&t.word, replacement))
+                });
+            let Some(index) = index else {
                 continue;
             };
             let Some(spelling) = alias_spelling(pattern) else {
@@ -138,21 +225,31 @@ impl TermMatcher {
         }
         let mut replacements = Vec::new();
         for term in &terms {
-            if !is_latin_text(&term.word) {
-                continue;
-            }
             let mut add = |spelling: &str, whole_word: bool| {
-                replacements.push(Replacement {
-                    spelling: spelling.to_ascii_lowercase(),
-                    term: term.word.clone(),
-                    whole_word,
-                });
+                let lower = spelling.to_ascii_lowercase();
+                if !replacements
+                    .iter()
+                    .any(|r: &Replacement| r.spelling == lower)
+                {
+                    replacements.push(Replacement {
+                        spelling: lower,
+                        term: term.word.clone(),
+                        whole_word,
+                    });
+                }
             };
-            if term.word.len() >= 2 {
+            if is_latin_text(&term.word) && term.word.len() >= 2 {
                 // A term in the wrong case ("HERMES") is the term.
                 add(&term.word, true);
             }
-            for alias in &term.aliases {
+            for alias in &term.aliases[..term.user_alias_count] {
+                // User-entered aliases are trusted for this term without a sounds-alike check.
+                add(alias, is_latin_text(alias));
+            }
+            if !is_latin_text(&term.word) {
+                continue;
+            }
+            for alias in &term.aliases[term.user_alias_count..] {
                 // A Chinese spelling of an English name ("黑梅斯") is a transliteration, not a
                 // word that means something else, so the rule can be trusted anywhere. A Latin
                 // spelling must sound like the term: a rule such as `context -> codex` is right
@@ -228,8 +325,10 @@ impl TermMatcher {
     }
 
     pub fn is_term(&self, word: &str) -> bool {
-        let word = word.trim();
-        self.terms.iter().any(|t| t.word.eq_ignore_ascii_case(word))
+        let word = trim_rule_punctuation(word);
+        self.terms
+            .iter()
+            .any(|t| t.word.eq_ignore_ascii_case(word) || is_near_miss_of_term(&t.word, word))
     }
 
     /// Each term with its known mishearings, for the polish prompt.
@@ -242,10 +341,10 @@ impl TermMatcher {
 }
 
 /// The terms to pass to a recognizer.
-pub fn hotwords(dictionary: &[String]) -> Vec<String> {
+pub fn hotwords<T: DictionaryTerm>(dictionary: &[T]) -> Vec<String> {
     dictionary
         .iter()
-        .map(|word| word.trim().replace(',', " "))
+        .map(|entry| entry.word().trim().replace(',', " "))
         .filter(|word| !word.is_empty())
         .take(MAX_HOTWORDS)
         .collect()
@@ -412,5 +511,60 @@ mod tests {
             hotwords(&[" a,b ".to_string(), "  ".to_string()]),
             ["a b".to_string()]
         );
+    }
+
+    #[test]
+    fn parses_user_entered_aliases_across_separators_and_ignores_noise() {
+        let parsed = parse_aliases(
+            "Claude",
+            Some(" cloud, Cloud ， 克劳德、Claud; cluade；\n a \n 克 \n CLAUDE \n X \n "),
+        );
+        assert_eq!(parsed, ["cloud", "克劳德", "Claud", "cluade"]);
+        assert!(parse_aliases("Claude", None).is_empty());
+    }
+
+    #[test]
+    fn user_entered_latin_and_chinese_aliases_are_trusted_with_trailing_punctuation() {
+        let terms = TermMatcher::new(
+            &[
+                ("Antigravity", "那你提过我不提"),
+                ("Claude", "cloud, Cloud"),
+                ("Codex", "Connects"),
+            ],
+            [("colex", "Codex")],
+        );
+        assert_eq!(terms.apply("Connects."), "Codex.");
+        assert_eq!(terms.apply("那你提过我不提"), "Antigravity");
+        assert_eq!(
+            terms.apply("用那你提过我不提写代码。"),
+            "用Antigravity写代码。"
+        );
+        assert_eq!(terms.apply("cloud。"), "Claude。");
+        assert_eq!(terms.apply("Cloud."), "Claude.");
+        // User-entered aliases are listed before learned aliases.
+        let listed: Vec<_> = terms.terms_with_aliases().collect();
+        assert_eq!(
+            listed[2],
+            ("Codex", &["Connects".to_string(), "colex".to_string()][..])
+        );
+    }
+
+    #[test]
+    fn learned_rules_with_near_miss_term_replacements_become_term_aliases() {
+        let terms = TermMatcher::new(
+            &["Claude".to_string()],
+            [
+                ("Cloud", "Cluade"),
+                ("Cloud", "Claud"),
+                ("cloud。", "claude"),
+            ],
+        );
+        assert_eq!(terms.apply("Cloud."), "Claude.");
+        assert_eq!(terms.apply("cloud。"), "Claude。");
+        let listed: Vec<_> = terms.terms_with_aliases().collect();
+        assert_eq!(listed[0], ("Claude", &["Cloud".to_string()][..]));
+        assert!(terms.is_term("Cluade"));
+        assert!(terms.is_term("Claud"));
+        assert!(terms.is_term("claude"));
     }
 }

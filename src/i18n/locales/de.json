@@ -569,8 +569,8 @@
   },
   "dictionary": {
     "word": "Wort",
-    "pronunciation": "Aussprache",
-    "pronunciationOptional": "Aussprache (optional)",
+    "pronunciation": "Oft erkannt als",
+    "pronunciationOptional": "Oft erkannt als (optional, mit Kommas trennen)",
     "add": "Hinzufügen",
     "addCorrection": "Korrektur hinzufügen",
     "removeEntry": "Eintrag entfernen",

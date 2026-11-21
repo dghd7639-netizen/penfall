@@ -1,12 +1,57 @@
 //! Learns correction rules from small edits the user makes to dictated text before sending it.
 
+use pinyin::ToPinyin;
 use serde::Serialize;
+use std::collections::HashSet;
 use std::ops::Range;
 
 const MAX_EDIT_CHARS: usize = 12;
 /// Each edited phrase becomes its own rule; more than this in one pass reads as a rewrite.
 const MAX_CORRECTIONS: usize = 8;
 const MAX_DIFF_CHARS: usize = 1_000;
+const TRAILING_RULE_PUNCTUATION: &[char] = &['。', '，', '.', ',', '!', '?', '！', '？'];
+
+pub trait RulePair {
+    fn pattern(&self) -> &str;
+    fn replacement(&self) -> &str;
+    fn is_enabled(&self) -> bool {
+        true
+    }
+}
+
+impl RulePair for crate::llm::CorrectionRule {
+    fn pattern(&self) -> &str {
+        &self.pattern
+    }
+    fn replacement(&self) -> &str {
+        &self.replacement
+    }
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+}
+
+impl RulePair for crate::storage::CorrectionRule {
+    fn pattern(&self) -> &str {
+        &self.pattern
+    }
+    fn replacement(&self) -> &str {
+        &self.replacement
+    }
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+}
+
+#[cfg(test)]
+impl RulePair for (&str, &str) {
+    fn pattern(&self) -> &str {
+        self.0
+    }
+    fn replacement(&self) -> &str {
+        self.1
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Correction {
@@ -94,6 +139,7 @@ fn detect_with_region(
             || pattern.contains('\n')
             || replacement.contains('\n')
             || looks_like_ime_composition(pattern, replacement)
+            || !chinese_rule_sounds_alike(pattern, replacement)
         {
             continue;
         }
@@ -221,6 +267,154 @@ fn is_cjk(c: char) -> bool {
     matches!(c as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FA1F)
 }
 
+fn trim_rule_side(text: &str) -> &str {
+    text.trim()
+        .trim_end_matches(TRAILING_RULE_PUNCTUATION)
+        .trim()
+}
+
+fn rule_key(text: &str) -> String {
+    trim_rule_side(text).to_ascii_lowercase()
+}
+
+fn is_only_cjk(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(is_cjk)
+}
+
+fn normalize_pinyin_syllable(syllable: &str) -> String {
+    let mut s = if let Some(rest) = syllable.strip_prefix("zh") {
+        format!("z{rest}")
+    } else if let Some(rest) = syllable.strip_prefix("ch") {
+        format!("c{rest}")
+    } else if let Some(rest) = syllable.strip_prefix("sh") {
+        format!("s{rest}")
+    } else if let Some(rest) = syllable.strip_prefix('l') {
+        format!("n{rest}")
+    } else {
+        syllable.to_string()
+    };
+    if s.ends_with("ing") || s.ends_with("eng") || s.ends_with("ang") {
+        s.pop();
+    }
+    s
+}
+
+/// A Chinese-to-Chinese rule is only a real misrecognition when the two sides sound alike;
+/// anything else is the user rewriting their wording. Rules with Latin text are not filtered.
+pub fn chinese_rule_sounds_alike(pattern: &str, replacement: &str) -> bool {
+    let pattern = trim_rule_side(pattern);
+    let replacement = trim_rule_side(replacement);
+    if !is_only_cjk(pattern) || !is_only_cjk(replacement) {
+        return true;
+    }
+    let left: Vec<String> = pattern
+        .to_pinyin()
+        .flatten()
+        .map(|p| normalize_pinyin_syllable(p.plain()))
+        .collect();
+    let right: Vec<String> = replacement
+        .to_pinyin()
+        .flatten()
+        .map(|p| normalize_pinyin_syllable(p.plain()))
+        .collect();
+    let longer = left.len().max(right.len());
+    if longer == 0 || left.len().abs_diff(right.len()) > 1 {
+        return false;
+    }
+    let matches = left.iter().zip(&right).filter(|(a, b)| a == b).count();
+    matches * 2 >= longer
+}
+
+/// Keeps the enabled correction rules (given newest first) that should take effect:
+/// drops older rules for an already-seen pattern, the older half of an `A -> B` / `B -> A`
+/// cycle, and Chinese-to-Chinese rewrites that do not sound alike.
+pub fn effective_rules<R: RulePair>(rules: impl IntoIterator<Item = R>) -> Vec<R> {
+    let mut seen_patterns = HashSet::new();
+    let mut seen_pairs = HashSet::new();
+    let mut kept = Vec::new();
+    let mut skipped_same_pattern = 0usize;
+    let mut skipped_cycles = 0usize;
+    let mut skipped_rewrites = 0usize;
+
+    for rule in rules {
+        if !rule.is_enabled() {
+            continue;
+        }
+        let pat_key = rule_key(rule.pattern());
+        let rep_key = rule_key(rule.replacement());
+        if pat_key.is_empty() || rep_key.is_empty() {
+            continue;
+        }
+        if !chinese_rule_sounds_alike(rule.pattern(), rule.replacement()) {
+            skipped_rewrites += 1;
+            continue;
+        }
+        if seen_patterns.contains(&pat_key) {
+            skipped_same_pattern += 1;
+            continue;
+        }
+        if pat_key != rep_key && seen_pairs.contains(&(rep_key.clone(), pat_key.clone())) {
+            skipped_cycles += 1;
+            continue;
+        }
+        seen_patterns.insert(pat_key.clone());
+        seen_pairs.insert((pat_key, rep_key));
+        kept.push(rule);
+    }
+
+    if skipped_same_pattern > 0 || skipped_cycles > 0 || skipped_rewrites > 0 {
+        tracing::info!(
+            "Filtered correction rules: {} active, skipped {} duplicate pattern(s), {} cycle(s), {} rewrite(s)",
+            kept.len(),
+            skipped_same_pattern,
+            skipped_cycles,
+            skipped_rewrites
+        );
+    }
+    kept
+}
+
+/// Saves detected corrections, skipping non-homophone Chinese rewrites and disabling any
+/// older enabled rule that points in the opposite direction (`A -> B` when saving `B -> A`).
+async fn record_learned_corrections(
+    store: &crate::storage::DictionaryStore,
+    corrections: Vec<Correction>,
+) -> Vec<LearnedCorrection> {
+    let mut learned = Vec::new();
+    for correction in corrections {
+        if !chinese_rule_sounds_alike(&correction.pattern, &correction.replacement) {
+            continue;
+        }
+        match store
+            .add_correction(&correction.pattern, &correction.replacement)
+            .await
+        {
+            Ok(id) => {
+                let pat_key = rule_key(&correction.pattern);
+                let rep_key = rule_key(&correction.replacement);
+                if pat_key != rep_key {
+                    for existing in store.enabled_correction_rules().await {
+                        if existing.id != id
+                            && rule_key(&existing.pattern) == rep_key
+                            && rule_key(&existing.replacement) == pat_key
+                        {
+                            let _ = store.set_correction_enabled(existing.id, false).await;
+                        }
+                    }
+                }
+                learned.push(LearnedCorrection {
+                    id,
+                    pattern: correction.pattern,
+                    replacement: correction.replacement,
+                });
+            }
+            Err(error) if error.to_string() == "correction_duplicate" => {}
+            Err(_) => tracing::warn!("Failed to save learned correction"),
+        }
+    }
+    learned
+}
+
 /// Pinyin still being composed in an input method is not a finished correction.
 fn looks_like_ime_composition(pattern: &str, replacement: &str) -> bool {
     pattern.chars().any(is_cjk)
@@ -242,7 +436,7 @@ pub use platform::{keyboard_focus_pid, prepare_frontmost_app, stop_watching, wat
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use super::{detect_with_region, normalize_text, Correction, LearnedCorrection};
+    use super::{detect_with_region, normalize_text, record_learned_corrections, Correction};
     use crate::storage::DictionaryStore;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant};
@@ -399,21 +593,8 @@ mod platform {
 
     fn save_and_announce(app: &tauri::AppHandle, corrections: Vec<Correction>) -> usize {
         let store = app.state::<DictionaryStore>();
-        let mut learned = Vec::new();
-        for correction in corrections {
-            let saved = tauri::async_runtime::block_on(
-                store.add_correction(&correction.pattern, &correction.replacement),
-            );
-            match saved {
-                Ok(id) => learned.push(LearnedCorrection {
-                    id,
-                    pattern: correction.pattern,
-                    replacement: correction.replacement,
-                }),
-                Err(error) if error.to_string() == "correction_duplicate" => {}
-                Err(_) => tracing::warn!("Failed to save learned correction"),
-            }
-        }
+        let learned =
+            tauri::async_runtime::block_on(record_learned_corrections(&store, corrections));
         let count = learned.len();
         if !learned.is_empty() {
             tracing::info!("Learned {count} correction rule(s) from user edits");
@@ -844,5 +1025,137 @@ mod tests {
     fn ignores_punctuation_only_changes() {
         let text = "好的，明天见";
         assert!(learn(text, text, "好的。明天见").is_empty());
+    }
+
+    #[test]
+    fn chinese_rules_count_only_when_they_sound_alike() {
+        for (pattern, replacement) in [
+            ("绘画", "会话"),
+            ("起重", "启动"),
+            ("真留", "蒸馏"),
+            ("苍炎", "沧元"),
+            ("黑梅斯", "hermes"),
+            ("Connects", "codex"),
+        ] {
+            assert!(
+                chinese_rule_sounds_alike(pattern, replacement),
+                "{pattern} -> {replacement} should count"
+            );
+        }
+        for (pattern, replacement) in [
+            ("大家", "他"),
+            ("一个", "上"),
+            ("所有", "推送推文"),
+            ("其实", "偶尔"),
+            ("需求", "问题"),
+            ("检查", "测试"),
+            ("下载", "最新"),
+            ("国外", "世界顶尖"),
+        ] {
+            assert!(
+                !chinese_rule_sounds_alike(pattern, replacement),
+                "{pattern} -> {replacement} should not count"
+            );
+        }
+    }
+
+    #[test]
+    fn effective_rules_keeps_newest_and_drops_cycles_and_rewrites() {
+        let rules = [
+            // Same pattern with several replacements (including trailing punctuation & case):
+            // only newest counts.
+            ("Cloud", "Cluade"),
+            ("Cloud", "Claud"),
+            ("Cloud", "Claude"),
+            ("cloud。", "claude"),
+            // Cycles: only the newest of each pair counts (and non-homophone Chinese pairs drop).
+            ("Codex", "Codes"),
+            ("Codes", "Codex"),
+            ("有四", "有五"),
+            ("有五", "有四"),
+            ("下载", "最新"),
+            ("最新", "下载"),
+            ("国外", "世界顶尖"),
+            ("世界顶尖", "国外"),
+            // Rewrites dropped.
+            ("大家", "他"),
+            ("一个", "上"),
+            ("所有", "推送推文"),
+            ("其实", "偶尔"),
+            ("需求", "问题"),
+            ("检查", "测试"),
+            // Valid homophones and transliterations kept.
+            ("绘画", "会话"),
+            ("起重", "启动"),
+            ("真留", "蒸馏"),
+            ("苍炎", "沧元"),
+            ("黑梅斯", "hermes"),
+        ];
+        assert_eq!(
+            effective_rules(rules),
+            vec![
+                ("Cloud", "Cluade"),
+                ("Codex", "Codes"),
+                ("有四", "有五"),
+                ("绘画", "会话"),
+                ("起重", "启动"),
+                ("真留", "蒸馏"),
+                ("苍炎", "沧元"),
+                ("黑梅斯", "hermes"),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn learning_skips_rewrites_and_disables_the_reversed_rule() {
+        // Non-homophone Chinese rewrites inside an otherwise unchanged sentence are not learned.
+        let original = "大家今天先看一下这个需求然后我们再检查绘画模块";
+        let edited = "他今天先看一下这个问题然后我们再检查会话模块";
+        assert_eq!(
+            learn(original, original, edited),
+            vec![pair("绘画", "会话")]
+        );
+
+        let dir = std::env::temp_dir().join(format!(
+            "penfall-correction-learning-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = crate::storage::DictionaryStore::new(dir.join("dict.db")).unwrap();
+
+        let first_id = store.add_correction("Codex", "Codes").await.unwrap();
+        let saved = record_learned_corrections(
+            &store,
+            vec![
+                Correction {
+                    pattern: "需求".into(),
+                    replacement: "问题".into(),
+                },
+                Correction {
+                    pattern: "codes。".into(),
+                    replacement: "codex".into(),
+                },
+            ],
+        )
+        .await;
+
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].pattern, "codes。");
+        assert_eq!(saved[0].replacement, "codex");
+
+        let all_rules = store.correction_rules().await.unwrap();
+        assert_eq!(all_rules.len(), 2);
+        assert_eq!(all_rules[0].id, first_id);
+        assert!(!all_rules[0].enabled);
+        assert_eq!(all_rules[1].id, saved[0].id);
+        assert!(all_rules[1].enabled);
+
+        // Per-rule undo removes the newly learned rule by id.
+        store.remove_correction(saved[0].id).await.unwrap();
+        assert_eq!(store.correction_rules().await.unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -569,8 +569,8 @@
   },
   "dictionary": {
     "word": "Parola",
-    "pronunciation": "Pronuncia",
-    "pronunciationOptional": "Pronuncia (opzionale)",
+    "pronunciation": "Spesso riconosciuto come",
+    "pronunciationOptional": "Spesso riconosciuto come (opzionale, separare con virgole)",
     "add": "Aggiungi",
     "addCorrection": "Aggiungi correzione",
     "removeEntry": "Rimuovi voce",

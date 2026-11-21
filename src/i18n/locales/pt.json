@@ -569,8 +569,8 @@
   },
   "dictionary": {
     "word": "Palavra",
-    "pronunciation": "Pronúncia",
-    "pronunciationOptional": "Pronúncia (opcional)",
+    "pronunciation": "Frequentemente reconhecido como",
+    "pronunciationOptional": "Frequentemente reconhecido como (opcional, separar por vírgulas)",
     "add": "Adicionar",
     "addCorrection": "Adicionar correção",
     "removeEntry": "Remover entrada",

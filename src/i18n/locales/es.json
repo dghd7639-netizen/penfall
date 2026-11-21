@@ -569,8 +569,8 @@
   },
   "dictionary": {
     "word": "Palabra",
-    "pronunciation": "Pronunciación",
-    "pronunciationOptional": "Pronunciación (opcional)",
+    "pronunciation": "Suele reconocerse como",
+    "pronunciationOptional": "Suele reconocerse como (opcional, separar con comas)",
     "add": "Agregar",
     "addCorrection": "Agregar corrección",
     "removeEntry": "Eliminar entrada",

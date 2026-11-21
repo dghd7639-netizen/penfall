@@ -107,11 +107,28 @@ pub fn polish_reason(input: &PolishGateInput<'_>) -> Option<PolishReason> {
     if input
         .correction_patterns
         .iter()
-        .any(|pattern| !pattern.trim().is_empty() && text.contains(pattern.trim()))
+        .any(|pattern| matches_correction_pattern(&lower, pattern))
     {
         return Some(PolishReason::CorrectionRule);
     }
     None
+}
+
+fn matches_correction_pattern(lower_text: &str, pattern: &str) -> bool {
+    let pattern = pattern.trim().trim_end_matches(PUNCTUATION).trim();
+    if pattern.is_empty() {
+        return false;
+    }
+    let pattern = pattern.to_lowercase();
+    if pattern.is_ascii() && pattern.chars().any(|c| c.is_ascii_alphabetic()) {
+        let bytes = lower_text.as_bytes();
+        let is_word_byte = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_alphanumeric);
+        lower_text
+            .match_indices(&pattern)
+            .any(|(i, _)| (i == 0 || !is_word_byte(i - 1)) && !is_word_byte(i + pattern.len()))
+    } else {
+        lower_text.contains(&pattern)
+    }
 }
 
 /// Chinese with not one punctuation mark: the recognizer does not write any (FireRedASR2 does
@@ -313,5 +330,27 @@ mod tests {
             polish_reason(&input(true)),
             Some(PolishReason::SoundsLikeATerm)
         );
+    }
+
+    #[test]
+    fn correction_patterns_match_ignoring_trailing_punctuation_and_latin_case() {
+        let input = |text| PolishGateInput {
+            text,
+            max_chars: 30,
+            structured_style: false,
+            correction_patterns: &["cloud。"],
+            recognizer_writes_punctuation: true,
+            sounds_like_a_term: false,
+        };
+        assert_eq!(
+            polish_reason(&input("cloud.")),
+            Some(PolishReason::CorrectionRule)
+        );
+        assert_eq!(
+            polish_reason(&input("Cloud.")),
+            Some(PolishReason::CorrectionRule)
+        );
+        // Once on-device replacement has already turned "cloud." into "Claude.", the gate skips polish.
+        assert_eq!(polish_reason(&input("Claude.")), None);
     }
 }

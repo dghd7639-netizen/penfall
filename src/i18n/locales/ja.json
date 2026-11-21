@@ -569,8 +569,8 @@
   },
   "dictionary": {
     "word": "単語",
-    "pronunciation": "発音",
-    "pronunciationOptional": "発音（任意）",
+    "pronunciation": "誤認識されやすい表記",
+    "pronunciationOptional": "誤認識されやすい表記（任意、カンマ区切り）",
     "add": "追加",
     "addCorrection": "修正を追加",
     "removeEntry": "エントリを削除",

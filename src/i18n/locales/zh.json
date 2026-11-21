@@ -569,8 +569,8 @@
   },
   "dictionary": {
     "word": "词语",
-    "pronunciation": "发音",
-    "pronunciationOptional": "发音（可选）",
+    "pronunciation": "常被识别成",
+    "pronunciationOptional": "常被识别成（可选，多个用逗号隔开）",
     "add": "添加",
     "addCorrection": "添加纠错",
     "removeEntry": "删除条目",

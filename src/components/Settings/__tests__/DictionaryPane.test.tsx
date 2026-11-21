@@ -11,8 +11,8 @@ vi.mock('react-i18next', () => ({
       const translations: Record<string, string> = {
         'dictionary.word': 'Word',
         'dictionary.words': 'Words',
-        'dictionary.pronunciation': 'Pronunciation',
-        'dictionary.pronunciationOptional': 'Pronunciation optional',
+        'dictionary.pronunciation': 'Often recognized as',
+        'dictionary.pronunciationOptional': 'Often recognized as (optional, separate with commas)',
         'dictionary.add': 'Add',
         'dictionary.addCorrection': 'Add correction',
         'dictionary.noEntries': 'No words yet',
@@ -93,11 +93,18 @@ describe('DictionaryPane', () => {
   })
 
   it('shows words and corrections as separate compact sections', () => {
+    mockAppStore.dictionary = [
+      { id: 1, word: 'Antigravity', pronunciation: '那你提过我不提, anti gravity' },
+    ]
     render(<DictionaryPane />)
 
     expect(screen.getByRole('button', { name: 'Words' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Corrections' })).toBeInTheDocument()
-    expect(screen.getByPlaceholderText('Pronunciation optional')).toBeInTheDocument()
+    expect(screen.getByText('Often recognized as')).toBeInTheDocument()
+    expect(
+      screen.getByPlaceholderText('Often recognized as (optional, separate with commas)'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('那你提过我不提, anti gravity')).toBeInTheDocument()
     expect(screen.queryByPlaceholderText('Wrong phrase')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Corrections' }))
@@ -105,16 +112,21 @@ describe('DictionaryPane', () => {
     expect(screen.getByPlaceholderText('Wrong phrase')).toBeInTheDocument()
     expect(screen.getByPlaceholderText('Correct phrase')).toBeInTheDocument()
     expect(screen.getByText('No corrections yet')).toBeInTheDocument()
-    expect(screen.queryByPlaceholderText('Pronunciation optional')).toBeNull()
+    expect(
+      screen.queryByPlaceholderText('Often recognized as (optional, separate with commas)'),
+    ).toBeNull()
   })
 
   it('preserves unfinished drafts when switching sections', () => {
     render(<DictionaryPane />)
 
     fireEvent.change(screen.getByPlaceholderText('Word'), { target: { value: 'TalkMore' } })
-    fireEvent.change(screen.getByPlaceholderText('Pronunciation optional'), {
-      target: { value: 'talk more' },
-    })
+    fireEvent.change(
+      screen.getByPlaceholderText('Often recognized as (optional, separate with commas)'),
+      {
+        target: { value: 'talk more' },
+      },
+    )
     fireEvent.click(screen.getByRole('button', { name: 'Corrections' }))
     fireEvent.change(screen.getByPlaceholderText('Wrong phrase'), {
       target: { value: 'talk more app' },
@@ -125,7 +137,9 @@ describe('DictionaryPane', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Words' }))
     expect(screen.getByPlaceholderText('Word')).toHaveValue('TalkMore')
-    expect(screen.getByPlaceholderText('Pronunciation optional')).toHaveValue('talk more')
+    expect(
+      screen.getByPlaceholderText('Often recognized as (optional, separate with commas)'),
+    ).toHaveValue('talk more')
 
     fireEvent.click(screen.getByRole('button', { name: 'Corrections' }))
     expect(screen.getByPlaceholderText('Wrong phrase')).toHaveValue('talk more app')
@@ -166,10 +180,14 @@ describe('DictionaryPane', () => {
     ]
     render(<DictionaryPane />)
 
+    expect(screen.getByText('open typeless')).toBeInTheDocument()
+    expect(screen.getByText('mee-lo')).toBeInTheDocument()
+
     fireEvent.change(screen.getByPlaceholderText('Search dictionary'), {
       target: { value: 'mee-lo' },
     })
     expect(screen.getByText('MeloLab')).toBeInTheDocument()
+    expect(screen.getByText('mee-lo')).toBeInTheDocument()
     expect(screen.queryByText('OpenTypeless')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Corrections' }))
@@ -188,7 +206,7 @@ describe('DictionaryPane', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit entry Token' }))
     fireEvent.change(screen.getByLabelText('Word'), { target: { value: 'TalkMore' } })
-    fireEvent.change(screen.getByLabelText('Pronunciation'), {
+    fireEvent.change(screen.getByLabelText('Often recognized as'), {
       target: { value: 'talk more' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Save edit' }))

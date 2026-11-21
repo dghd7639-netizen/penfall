@@ -774,7 +774,7 @@ pub struct PipelineHandle {
     /// Where the cursor was as recording started, read in the background so the
     /// start is not held up; replaces the cached target once it is in.
     pending_recording_target: Arc<Mutex<Option<tokio::task::JoinHandle<Option<TargetAppGuard>>>>>,
-    preloaded_dictionary: Arc<Mutex<Option<Vec<String>>>>,
+    preloaded_dictionary: Arc<Mutex<Option<Vec<storage::DictionaryEntry>>>>,
     preloaded_correction_rules: Arc<Mutex<Option<Vec<llm::CorrectionRule>>>>,
     preloaded_selected_text: Arc<Mutex<Option<String>>>,
     preloaded_voice_mode: Arc<Mutex<Option<crate::voice_intent::VoiceMode>>>,
@@ -796,7 +796,7 @@ struct PolishTextInput<'a> {
     voice_mode: crate::voice_intent::VoiceMode,
     config: &'a storage::AppConfig,
     app_ctx: &'a RecordingContext,
-    dictionary_words: Vec<String>,
+    dictionary_words: Vec<storage::DictionaryEntry>,
     correction_rules: Vec<llm::CorrectionRule>,
     selected_text: Option<String>,
     session_token: String,
@@ -1228,8 +1228,8 @@ impl PipelineHandle {
                 .snapshot_for_recording_enabled(config_data.context_adaptation_enabled),
         );
         let dictionary_store = self.app_handle.state::<storage::DictionaryStore>();
-        let dict_words = dictionary_store.words().await;
-        let hotwords = crate::term_matcher::hotwords(&dict_words);
+        let dict_entries = dictionary_store.entries().await;
+        let hotwords = crate::term_matcher::hotwords(&dict_entries);
         let correction_rules = dictionary_store
             .enabled_correction_rules()
             .await
@@ -1244,7 +1244,7 @@ impl PipelineHandle {
         *self
             .preloaded_dictionary
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(dict_words);
+            .unwrap_or_else(|e| e.into_inner()) = Some(dict_entries);
         *self
             .preloaded_correction_rules
             .lock()
@@ -2281,6 +2281,7 @@ impl PipelineHandle {
                 message,
             );
         };
+        let correction_rules = crate::correction_learning::effective_rules(correction_rules);
         // Known mishearings of the user's terms are fixed here, so they do not depend on a model
         // call: this also covers polish being off, skipped or failing.
         let terms = crate::term_matcher::TermMatcher::new(
@@ -2356,12 +2357,17 @@ impl PipelineHandle {
                 terms.has_term_only_the_model_can_check(),
             )
         {
-            let correction_patterns: Vec<&str> = correction_rules
-                .iter()
-                .filter(|rule| rule.enabled)
-                .take(100)
-                .map(|rule| rule.pattern.as_str())
+            let mut correction_patterns: Vec<&str> = terms
+                .terms_with_aliases()
+                .flat_map(|(_, aliases)| aliases.iter().map(String::as_str))
                 .collect();
+            correction_patterns.extend(
+                correction_rules
+                    .iter()
+                    .filter(|rule| rule.enabled)
+                    .take(100)
+                    .map(|rule| rule.pattern.as_str()),
+            );
             match crate::polish_gate::polish_reason(&crate::polish_gate::PolishGateInput {
                 text: provider_text,
                 max_chars: config.skip_polish_max_chars as usize,
@@ -2846,7 +2852,7 @@ impl PipelineHandle {
         self.abort_flag.store(false, Ordering::SeqCst);
 
         let dictionary_store = self.app_handle.state::<storage::DictionaryStore>();
-        let dictionary_words = dictionary_store.words().await;
+        let dictionary_words = dictionary_store.entries().await;
         let correction_rules = dictionary_store
             .enabled_correction_rules()
             .await
