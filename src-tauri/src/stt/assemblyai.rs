@@ -356,6 +356,7 @@ mod tests {
             model: None,
             model_dir: None,
             hotwords: Vec::new(),
+            vocabulary_id: None,
         }
     }
 

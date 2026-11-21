@@ -1363,6 +1363,8 @@ impl PipelineHandle {
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(cloud_operation_id.clone());
 
+        let vocabulary_id =
+            stt::aliyun_vocabulary::cached_vocabulary_id_for_config(&self.app_handle, &config_data);
         let stt_config = SttConfig {
             api_key: stt_api_key,
             language: if config_data.stt_language == "multi" {
@@ -1397,6 +1399,7 @@ impl PipelineHandle {
                 .get(&config_data.stt_provider)
                 .cloned(),
             hotwords,
+            vocabulary_id,
         };
         let managed_cloud_session_token =
             (config_data.stt_provider == "cloud").then(|| stt_config.api_key.clone());

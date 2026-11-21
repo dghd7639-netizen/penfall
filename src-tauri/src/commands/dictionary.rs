@@ -32,6 +32,7 @@ pub async fn get_dictionary(
 
 #[tauri::command]
 pub async fn add_dictionary_entry(
+    app: tauri::AppHandle,
     state: tauri::State<'_, storage::DictionaryStore>,
     word: String,
     pronunciation: Option<String>,
@@ -40,11 +41,14 @@ pub async fn add_dictionary_entry(
     state
         .add(&word, pronunciation.as_deref())
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::stt::aliyun_vocabulary::trigger_sync(&app);
+    Ok(())
 }
 
 #[tauri::command]
 pub async fn update_dictionary_entry(
+    app: tauri::AppHandle,
     state: tauri::State<'_, storage::DictionaryStore>,
     id: i64,
     word: String,
@@ -54,15 +58,20 @@ pub async fn update_dictionary_entry(
     state
         .update(id, &word, pronunciation.as_deref())
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    crate::stt::aliyun_vocabulary::trigger_sync(&app);
+    Ok(())
 }
 
 #[tauri::command]
 pub async fn remove_dictionary_entry(
+    app: tauri::AppHandle,
     state: tauri::State<'_, storage::DictionaryStore>,
     id: i64,
 ) -> Result<(), String> {
-    state.remove(id).await.map_err(|e| e.to_string())
+    state.remove(id).await.map_err(|e| e.to_string())?;
+    crate::stt::aliyun_vocabulary::trigger_sync(&app);
+    Ok(())
 }
 
 fn validate_correction_inputs(
@@ -157,15 +166,18 @@ pub async fn preview_dictionary_import(
 
 #[tauri::command]
 pub async fn commit_dictionary_import(
+    app: tauri::AppHandle,
     state: tauri::State<'_, storage::DictionaryStore>,
     bytes: Vec<u8>,
     format: dictionary_io::ImportFormat,
 ) -> Result<dictionary_io::DictionaryImportReport, String> {
     let parsed = dictionary_io::parse_dictionary_import(&bytes, format)
         .map_err(|error| error.to_string())?;
-    dictionary_io::commit_dictionary_import(&state, parsed)
+    let report = dictionary_io::commit_dictionary_import(&state, parsed)
         .await
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    crate::stt::aliyun_vocabulary::trigger_sync(&app);
+    Ok(report)
 }
 
 #[tauri::command]

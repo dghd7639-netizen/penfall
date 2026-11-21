@@ -1,5 +1,6 @@
 pub mod aliyun_qwen3_asr;
 pub mod aliyun_qwen_audio;
+pub mod aliyun_vocabulary;
 pub mod apple_speech;
 pub mod assemblyai;
 pub mod capabilities;
@@ -33,6 +34,8 @@ pub struct SttConfig {
     pub model_dir: Option<String>,
     /// The user's custom terms, for recognizers that can be told what to expect.
     pub hotwords: Vec<String>,
+    /// Pre-created Alibaba Cloud hot word list ID, for Fun-ASR and Paraformer realtime.
+    pub vocabulary_id: Option<String>,
 }
 
 impl Default for SttConfig {
@@ -49,6 +52,7 @@ impl Default for SttConfig {
             model: None,
             model_dir: None,
             hotwords: Vec::new(),
+            vocabulary_id: None,
         }
     }
 }

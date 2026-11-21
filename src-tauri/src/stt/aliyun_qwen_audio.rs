@@ -50,8 +50,10 @@ fn workspace_label(input: &str) -> &str {
     label.trim_matches(|c| c == '<' || c == '>')
 }
 
-/// Builds the WebSocket URL from a [`region_setting`] value.
-pub fn endpoint_url(region_setting: Option<&str>) -> Result<String, AppError> {
+/// Parses a [`region_setting`] value into `(canonical_region, region_host, workspace_id)`.
+pub(crate) fn parse_region_workspace(
+    region_setting: Option<&str>,
+) -> Result<(&'static str, &'static str, &str), AppError> {
     let (region, workspace) = region_setting
         .unwrap_or_default()
         .split_once('/')
@@ -72,15 +74,25 @@ pub fn endpoint_url(region_setting: Option<&str>) -> Result<String, AppError> {
             "The Workspace ID may only contain letters, digits, '-' and '_'.".to_string(),
         ));
     }
-    let region_host = match region.trim() {
-        ALIYUN_QWEN3_ASR_REGION_INTERNATIONAL => "ap-southeast-1",
-        ALIYUN_QWEN3_ASR_REGION_CHINA_MAINLAND | "" => "cn-beijing",
+    let (canonical_region, region_host) = match region.trim() {
+        ALIYUN_QWEN3_ASR_REGION_INTERNATIONAL => {
+            (ALIYUN_QWEN3_ASR_REGION_INTERNATIONAL, "ap-southeast-1")
+        }
+        ALIYUN_QWEN3_ASR_REGION_CHINA_MAINLAND | "" => {
+            (ALIYUN_QWEN3_ASR_REGION_CHINA_MAINLAND, "cn-beijing")
+        }
         other => {
             return Err(AppError::Config(format!(
                 "Unknown Qwen-Audio region: {other}"
             )))
         }
     };
+    Ok((canonical_region, region_host, workspace))
+}
+
+/// Builds the WebSocket URL from a [`region_setting`] value.
+pub fn endpoint_url(region_setting: Option<&str>) -> Result<String, AppError> {
+    let (_, region_host, workspace) = parse_region_workspace(region_setting)?;
     Ok(format!(
         "wss://{workspace}.{region_host}.maas.aliyuncs.com/api-ws/v1/inference"
     ))
@@ -208,6 +220,7 @@ impl AliyunQwenAudioProvider {
         sample_rate: u32,
         model: Option<&str>,
         hotwords: &[String],
+        vocabulary_id: Option<&str>,
     ) -> serde_json::Value {
         let model = model
             .filter(|m| !m.is_empty())
@@ -238,6 +251,10 @@ impl AliyunQwenAudioProvider {
                 .map(|word| (word.clone(), serde_json::json!(HOTWORD_WEIGHT)))
                 .collect();
             message["payload"]["parameters"]["vocabulary"] = vocabulary.into();
+        } else if super::aliyun_vocabulary::uses_vocabulary_list(Some(model)) {
+            if let Some(id) = vocabulary_id.filter(|id| !id.is_empty()) {
+                message["payload"]["parameters"]["vocabulary_id"] = id.into();
+            }
         }
         message
     }
@@ -305,6 +322,7 @@ impl SttProvider for AliyunQwenAudioProvider {
             config.sample_rate,
             config.model.as_deref(),
             &config.hotwords,
+            config.vocabulary_id.as_deref(),
         );
         let ws = self.ws.as_mut().expect("just connected");
         Self::send_text(ws, run_task).await?;
@@ -607,26 +625,50 @@ mod tests {
             16_000,
             Some("qwen-audio-3.1-asr-flash-streaming"),
             &hotwords,
+            Some("vocab-1"),
         );
         assert_eq!(
             message["payload"]["parameters"]["vocabulary"]["hermes"],
             HOTWORD_WEIGHT
         );
-        let fun_asr = provider.run_task_message(16_000, Some("fun-asr-realtime"), &hotwords);
+        assert!(message["payload"]["parameters"]["vocabulary_id"].is_null());
+        let fun_asr =
+            provider.run_task_message(16_000, Some("fun-asr-realtime"), &hotwords, Some("vocab-1"));
         assert!(fun_asr["payload"]["parameters"]["vocabulary"].is_null());
-        let none = provider.run_task_message(16_000, None, &[]);
+        assert_eq!(fun_asr["payload"]["parameters"]["vocabulary_id"], "vocab-1");
+        let fun_asr_no_id =
+            provider.run_task_message(16_000, Some("fun-asr-realtime"), &hotwords, None);
+        assert!(fun_asr_no_id["payload"]["parameters"]["vocabulary"].is_null());
+        assert!(fun_asr_no_id["payload"]["parameters"]["vocabulary_id"].is_null());
+        let paraformer = provider.run_task_message(
+            16_000,
+            Some("paraformer-realtime-v2"),
+            &hotwords,
+            Some("vocab-2"),
+        );
+        assert!(paraformer["payload"]["parameters"]["vocabulary"].is_null());
+        assert_eq!(
+            paraformer["payload"]["parameters"]["vocabulary_id"],
+            "vocab-2"
+        );
+        let none = provider.run_task_message(16_000, None, &[], None);
         assert!(none["payload"]["parameters"]["vocabulary"].is_null());
+        assert!(none["payload"]["parameters"]["vocabulary_id"].is_null());
     }
 
     #[test]
     fn run_task_names_the_streaming_model() {
         let mut provider = AliyunQwenAudioProvider::new();
         provider.task_id = "task-1".to_string();
-        let message = provider.run_task_message(16_000, None, &[]);
+        let message = provider.run_task_message(16_000, None, &[], None);
         assert_eq!(message["header"]["action"], "run-task");
         assert_eq!(message["payload"]["model"], ALIYUN_QWEN_AUDIO_MODEL);
-        let chosen =
-            provider.run_task_message(16_000, Some("qwen-audio-3.1-asr-flash-streaming"), &[]);
+        let chosen = provider.run_task_message(
+            16_000,
+            Some("qwen-audio-3.1-asr-flash-streaming"),
+            &[],
+            None,
+        );
         assert_eq!(
             chosen["payload"]["model"],
             "qwen-audio-3.1-asr-flash-streaming"
@@ -739,7 +781,7 @@ mod tests {
         let (ws, _) = connect_async(request).await.unwrap();
         provider.ws = Some(ws);
         provider.task_id = "t".to_string();
-        let run_task = provider.run_task_message(16_000, None, &[]);
+        let run_task = provider.run_task_message(16_000, None, &[], None);
         AliyunQwenAudioProvider::send_text(provider.ws.as_mut().unwrap(), run_task)
             .await
             .unwrap();

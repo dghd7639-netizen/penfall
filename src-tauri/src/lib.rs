@@ -1024,6 +1024,7 @@ pub fn run() {
             app.manage(context_detector);
             app.manage(pipeline_handle);
             app.manage(commands::ask::AskDictationState::default());
+            app.manage(stt::aliyun_vocabulary::AliyunVocabularySync::default());
             app.manage(HotkeyModeCache(Arc::new(Mutex::new(
                 initial_config.hotkey_mode.clone(),
             ))));
@@ -1275,6 +1276,10 @@ pub fn run() {
                 let pipeline = warm_handle.state::<pipeline::PipelineHandle>();
                 pipeline.pre_warm().await;
             });
+
+            if stt::aliyun_vocabulary::should_sync_config(&initial_config) {
+                stt::aliyun_vocabulary::trigger_sync(&app_handle);
+            }
 
             let startup_args = std::env::args().collect::<Vec<_>>();
             if let Some(action) = parse_cli_action(&startup_args) {

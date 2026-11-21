@@ -165,6 +165,22 @@ fn provider_connection_config_changed(
         || previous.polish_enabled != next.polish_enabled
 }
 
+fn aliyun_vocabulary_config_changed(
+    previous: &storage::AppConfig,
+    next: &storage::AppConfig,
+) -> bool {
+    crate::stt::aliyun_vocabulary::should_sync_config(next)
+        && (previous.stt_provider != next.stt_provider
+            || previous.stt_aliyun_qwen_region != next.stt_aliyun_qwen_region
+            || previous.stt_aliyun_workspace_id != next.stt_aliyun_workspace_id
+            || previous
+                .stt_models
+                .get(crate::stt::aliyun_qwen_audio::ALIYUN_QWEN_AUDIO_PROVIDER)
+                != next
+                    .stt_models
+                    .get(crate::stt::aliyun_qwen_audio::ALIYUN_QWEN_AUDIO_PROVIDER))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HotkeyRuntimeRefreshError {
     pub registration_error: String,
@@ -251,6 +267,7 @@ pub async fn update_config(
     let patch = config_patch_between(&previous, &config);
     let refresh_hotkeys = hotkey_runtime_config_changed(&previous, &config);
     let refresh_provider_connections = provider_connection_config_changed(&previous, &config);
+    let refresh_aliyun_vocabulary = aliyun_vocabulary_config_changed(&previous, &config);
 
     if refresh_hotkeys {
         let generation = hotkey_supervisor.wake_for_settings_change();
@@ -300,6 +317,9 @@ pub async fn update_config(
                 pipeline.pre_warm().await;
             });
         }
+    }
+    if refresh_aliyun_vocabulary {
+        crate::stt::aliyun_vocabulary::trigger_sync(&app);
     }
     Ok(())
 }
@@ -731,5 +751,43 @@ mod tests {
         assert_eq!(attempts, vec![next.hotkey, previous.hotkey]);
         assert_eq!(error.registration_error, "shortcut occupied");
         assert_eq!(error.rollback_error, None);
+    }
+
+    #[test]
+    fn aliyun_vocabulary_config_changed_detects_model_region_and_workspace_updates() {
+        let mut base = storage::AppConfig {
+            stt_provider: "aliyun-qwen-audio".to_string(),
+            stt_aliyun_qwen_region: "china-mainland".to_string(),
+            stt_aliyun_workspace_id: "ws-1".to_string(),
+            ..storage::AppConfig::default()
+        };
+        base.stt_models.insert(
+            "aliyun-qwen-audio".to_string(),
+            "fun-asr-realtime".to_string(),
+        );
+
+        assert!(!aliyun_vocabulary_config_changed(&base, &base));
+
+        let mut region_changed = base.clone();
+        region_changed.stt_aliyun_qwen_region = "international".to_string();
+        assert!(aliyun_vocabulary_config_changed(&base, &region_changed));
+
+        let mut workspace_changed = base.clone();
+        workspace_changed.stt_aliyun_workspace_id = "ws-2".to_string();
+        assert!(aliyun_vocabulary_config_changed(&base, &workspace_changed));
+
+        let mut model_changed = base.clone();
+        model_changed.stt_models.insert(
+            "aliyun-qwen-audio".to_string(),
+            "paraformer-realtime-v2".to_string(),
+        );
+        assert!(aliyun_vocabulary_config_changed(&base, &model_changed));
+
+        let mut qwen_audio = base.clone();
+        qwen_audio.stt_models.insert(
+            "aliyun-qwen-audio".to_string(),
+            "qwen-audio-3.0-asr-flash-streaming".to_string(),
+        );
+        assert!(!aliyun_vocabulary_config_changed(&base, &qwen_audio));
     }
 }

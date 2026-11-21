@@ -684,6 +684,7 @@ fn build_ask_stt_config(
         model_dir,
         model: config.stt_models.get(&config.stt_provider).cloned(),
         hotwords,
+        vocabulary_id: None,
     }
 }
 
@@ -1081,8 +1082,10 @@ pub(crate) async fn start_reserved_ask_dictation(
         let hotwords = crate::term_matcher::hotwords(
             &app.state::<crate::storage::DictionaryStore>().words().await,
         );
-        let stt_config =
+        let mut stt_config =
             build_ask_stt_config(&config, stt_api_key, operation_id.clone(), model_dir, hotwords);
+        stt_config.vocabulary_id =
+            stt::aliyun_vocabulary::cached_vocabulary_id_for_config(&app, &config);
         let managed_cloud_session_token =
             (config.stt_provider == "cloud").then(|| stt_config.api_key.clone());
         if let Some(session_token) = managed_cloud_session_token.clone() {
