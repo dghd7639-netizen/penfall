@@ -12,7 +12,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, act, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act, cleanup, within } from '@testing-library/react'
 import React from 'react'
 import { useAppStore } from '../../../stores/appStore'
 import { LlmPane } from '../LlmPane'
@@ -362,7 +362,33 @@ describe('Settings tab 切换', () => {
     expect(screen.getByText('历史记录与隐私')).toBeDefined()
     expect(screen.getByText('30 天')).toBeDefined()
     expect(screen.queryByText('settings.askHotkey')).toBeNull()
-    expect(screen.queryByText('settings.translateHotkey')).toBeNull()
+    expect(screen.getByText('settings.translateHotkey')).toBeDefined()
+  })
+
+  it('adds a translate shortcut binding through the General pane', () => {
+    const originalPlatform = window.navigator.platform
+    Object.defineProperty(window.navigator, 'platform', {
+      value: 'MacIntel',
+      configurable: true,
+    })
+
+    try {
+      const { container } = renderSettings()
+      const translateList = container.querySelector('[data-hotkey-role="translate"]') as HTMLElement
+      expect(translateList).not.toBeNull()
+
+      fireEvent.click(within(translateList).getByRole('button', { name: 'settings.shortcutAdd' }))
+      fireEvent.click(within(translateList).getByRole('button', { name: 'Fn + Left Shift' }))
+
+      const expectedBinding = { primary: 'LeftShift', modifiers: ['Fn'] }
+      expect(useAppStore.getState().config.hotkeys.translateBindings).toEqual([expectedBinding])
+      expect(useAppStore.getState().config.hotkeys.translate).toEqual(expectedBinding)
+    } finally {
+      Object.defineProperty(window.navigator, 'platform', {
+        value: originalPlatform,
+        configurable: true,
+      })
+    }
   })
 
   it('keeps startup and capsule preferences under Advanced', () => {

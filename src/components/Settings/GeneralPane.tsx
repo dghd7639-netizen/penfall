@@ -93,6 +93,7 @@ export function GeneralPane() {
     hotkeyRegistrationError?.includes('Accessibility permission may be denied'),
   )
   const dictationSpecialOptions = isMac ? [{ value: 'Fn', label: 'Fn' }] : []
+  const translateSpecialOptions = isMac ? [{ value: 'Fn+LeftShift', label: 'Fn + Left Shift' }] : []
   const dictationBindings = config.hotkeys.dictationBindings?.length
     ? config.hotkeys.dictationBindings
     : [config.hotkeys.dictation]
@@ -141,6 +142,15 @@ export function GeneralPane() {
             required
             specialOptions={dictationSpecialOptions}
             onChange={(bindings) => updateCoreBindings('dictation', bindings)}
+          />
+          <ShortcutBindingList
+            role="translate"
+            label={t('settings.translateHotkey')}
+            bindings={translateBindings}
+            otherBindings={otherBindingsFor('translate')}
+            required={false}
+            specialOptions={translateSpecialOptions}
+            onChange={(bindings) => updateCoreBindings('translate', bindings)}
           />
         </div>
         {platformCapabilities && !platformCapabilities.globalHotkeyReliable && (
