@@ -214,6 +214,26 @@ fn soften_pause_periods(text: &str) -> String {
     out
 }
 
+/// Match polished text's ending when a clean dictation skips the model.
+fn strip_terminal_period(text: &str) -> &str {
+    let mut ending = text.trim_end().chars();
+    let period = ending.next_back();
+    let before_period = ending.as_str();
+    let removable = match period {
+        Some('。') => !before_period.ends_with('。'),
+        Some('.') => {
+            !before_period.ends_with(char::is_numeric) && !ending.rev().take(4).any(|c| c == '.')
+        }
+        _ => false,
+    };
+
+    if removable && !before_period.trim().is_empty() {
+        before_period
+    } else {
+        text
+    }
+}
+
 /// Whether a clean short dictation may be typed without the model. Anything
 /// that changes even clean text needs the model: translation, scenes, a custom
 /// prompt, script conversion, the Professional rewrite, email formatting, and
@@ -2391,8 +2411,9 @@ impl PipelineHandle {
                         "Skipping polish: {} chars came out clean",
                         provider_text.chars().count()
                     );
-                    self.output_unpolished(provider_text, app_ctx, config).await;
-                    return PolishTextOutcome::skipped(provider_text.to_string());
+                    let text = strip_terminal_period(provider_text);
+                    self.output_unpolished(text, app_ctx, config).await;
+                    return PolishTextOutcome::skipped(text.to_string());
                 }
                 Some(reason) => tracing::info!("Polishing because of {reason:?}"),
             }
@@ -3767,6 +3788,38 @@ mod tests {
             "你能明白吗？ 明白的话告诉我。"
         );
         assert_eq!(soften_pause_periods("第一句。第二句。"), "第一句。第二句。");
+    }
+
+    #[test]
+    fn terminal_period_is_dropped_from_clean_dictations() {
+        for (text, expected) in [
+            ("可以。", "可以"),
+            ("好的。 ", "好的"),
+            ("want to.", "want to"),
+            ("a.甲乙丙丁.", "a.甲乙丙丁"),
+        ] {
+            assert_eq!(strip_terminal_period(text), expected, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn other_endings_are_kept_in_clean_dictations() {
+        for text in [
+            "你明白吗？",
+            "没问题!",
+            "太好了！",
+            "等一下… ",
+            "等一下...",
+            "版本3.",
+            "U.S.",
+            "e.g. ",
+            "a.甲乙丙.",
+            "。",
+            ".",
+            "好的。。",
+        ] {
+            assert_eq!(strip_terminal_period(text), text, "{text:?}");
+        }
     }
 
     #[test]
