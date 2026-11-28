@@ -1,15 +1,17 @@
 //! Learns correction rules from small edits the user makes to dictated text before sending it.
 
-use pinyin::ToPinyin;
+use pinyin::{ToPinyin, ToPinyinMulti};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::ops::Range;
+use std::sync::OnceLock;
 
 const MAX_EDIT_CHARS: usize = 12;
 /// Each edited phrase becomes its own rule; more than this in one pass reads as a rewrite.
 const MAX_CORRECTIONS: usize = 8;
 const MAX_DIFF_CHARS: usize = 1_000;
 const TRAILING_RULE_PUNCTUATION: &[char] = &['。', '，', '.', ',', '!', '?', '！', '？'];
+const CLAUSE_PUNCTUATION: &str = "，。！？；：,!?;:";
 
 pub trait RulePair {
     fn pattern(&self) -> &str;
@@ -79,29 +81,29 @@ fn detect_corrections(baseline: &str, inserted: &str, edited: &str) -> Vec<Corre
     detect_with_region(baseline, inserted, edited).0
 }
 
-/// Like [`detect_corrections`], also returning how the dictated part reads in `edited`, so a
-/// later pass only counts edits made after this one.
+#[cfg(test)]
 fn detect_with_region(
     baseline: &str,
     inserted: &str,
     edited: &str,
 ) -> (Vec<Correction>, Option<String>) {
-    let Some(start) = baseline.rfind(inserted) else {
-        return (Vec::new(), None);
-    };
+    let region = dictated_region(baseline, inserted, edited);
+    let corrections = region.map_or_else(Vec::new, |region| detect_region_edits(inserted, region));
+    (corrections, region.map(str::to_string))
+}
+
+/// Only compare the dictated part when the surrounding text stayed untouched.
+fn dictated_region<'a>(baseline: &str, inserted: &str, edited: &'a str) -> Option<&'a str> {
+    let start = baseline.rfind(inserted)?;
     let (lead, tail) = (&baseline[..start], &baseline[start + inserted.len()..]);
-    // Only the dictated part is compared; the text around it must be untouched.
-    let Some(region) = edited
-        .strip_prefix(lead)
-        .and_then(|rest| rest.strip_suffix(tail))
-    else {
-        return (Vec::new(), None);
-    };
-    let region_text = Some(region.to_string());
+    edited.strip_prefix(lead)?.strip_suffix(tail)
+}
+
+fn detect_region_edits(inserted: &str, region: &str) -> Vec<Correction> {
     let old: Vec<char> = inserted.chars().collect();
     let new: Vec<char> = region.chars().collect();
     if old == new || old.len() > MAX_DIFF_CHARS || new.len() > MAX_DIFF_CHARS {
-        return (Vec::new(), region_text);
+        return Vec::new();
     }
 
     let hunks = diff_hunks(&old, &new);
@@ -110,7 +112,7 @@ fn detect_with_region(
     // at all (a short dictation) means the field was refilled, e.g. a chat box that reads as
     // its "询问 ChatGPT" placeholder once the message is sent.
     if changed >= old.len() || changed * 10 > old.len().max(4) * 7 {
-        return (Vec::new(), region_text);
+        return Vec::new();
     }
 
     let mut hunks = merge_same_word_hunks(hunks, &old, &new);
@@ -120,7 +122,7 @@ fn detect_with_region(
         .filter(|h| !h.old.is_empty() && !h.new.is_empty())
         .collect();
     if replacements.len() > MAX_CORRECTIONS {
-        return (Vec::new(), region_text);
+        return Vec::new();
     }
 
     let mut corrections = Vec::new();
@@ -130,17 +132,9 @@ fn detect_with_region(
         let (pattern, replacement) = (pattern.trim(), replacement.trim());
         if pattern.chars().count() > MAX_EDIT_CHARS || replacement.chars().count() > MAX_EDIT_CHARS
         {
-            return (Vec::new(), region_text);
+            return Vec::new();
         }
-        let has_content = |s: &str| s.chars().any(char::is_alphanumeric);
-        if pattern == replacement
-            || !has_content(pattern)
-            || !has_content(replacement)
-            || pattern.contains('\n')
-            || replacement.contains('\n')
-            || looks_like_ime_composition(pattern, replacement)
-            || !chinese_rule_sounds_alike(pattern, replacement)
-        {
+        if !is_learnable_rule(pattern, replacement) {
             continue;
         }
         corrections.push(Correction {
@@ -148,7 +142,7 @@ fn detect_with_region(
             replacement: replacement.to_string(),
         });
     }
-    (corrections, region_text)
+    corrections
 }
 
 /// Character-level LCS diff, returned as the changed ranges.
@@ -234,6 +228,7 @@ fn widen_hunks(hunks: &mut [Hunk], old: &[char], new: &[char]) {
         if hunk.old.is_empty() || hunk.new.is_empty() {
             continue;
         }
+        widen_version_separator(hunk, old, new, lower, upper);
         let edge_is_word = |o: usize, n: usize| is_word_char(old[o]) || is_word_char(new[n]);
         if edge_is_word(hunk.old.start, hunk.new.start) {
             while hunk.old.start > lower && is_word_char(old[hunk.old.start - 1]) {
@@ -259,6 +254,53 @@ fn widen_hunks(hunks: &mut [Hunk], old: &[char], new: &[char]) {
     }
 }
 
+/// A space or hyphen between a name and a dotted version belongs to the version phrase.
+fn widen_version_separator(
+    hunk: &mut Hunk,
+    old: &[char],
+    new: &[char],
+    lower: usize,
+    upper: usize,
+) {
+    if !matches!(
+        (&old[hunk.old.clone()], &new[hunk.new.clone()]),
+        ([' '], ['-']) | (['-'], [' '])
+    ) || hunk.old.end == upper
+        || !old[hunk.old.end].is_ascii_digit()
+    {
+        return;
+    }
+    let name_len = old[lower..hunk.old.start]
+        .iter()
+        .rev()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .count();
+    if !old[hunk.old.start - name_len..hunk.old.start]
+        .iter()
+        .any(char::is_ascii_alphabetic)
+    {
+        return;
+    }
+    let mut end = hunk.old.end;
+    let mut dotted = false;
+    while end < upper {
+        if old[end].is_ascii_digit() {
+            end += 1;
+        } else if old[end] == '.' && end + 1 < upper && old[end + 1].is_ascii_digit() {
+            dotted = true;
+            end += 2;
+        } else {
+            break;
+        }
+    }
+    if dotted {
+        hunk.new.end += end - hunk.old.end;
+        hunk.old.end = end;
+        hunk.old.start -= name_len;
+        hunk.new.start -= name_len;
+    }
+}
+
 fn is_word_char(c: char) -> bool {
     c.is_ascii_alphanumeric()
 }
@@ -279,6 +321,47 @@ fn rule_key(text: &str) -> String {
 
 fn is_only_cjk(text: &str) -> bool {
     !text.is_empty() && text.chars().all(is_cjk)
+}
+
+fn is_learnable_rule(pattern: &str, replacement: &str) -> bool {
+    let (pattern, replacement) = (trim_rule_side(pattern), trim_rule_side(replacement));
+    let valid_side = |text: &str| {
+        text.chars().count() >= 2
+            && text.chars().any(char::is_alphanumeric)
+            && !text.contains('\n')
+            && !has_clause_punctuation(text)
+    };
+    let ascii_len = |text: &str| {
+        text.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b' ')
+            .then(|| text.bytes().filter(u8::is_ascii_alphanumeric).count())
+    };
+    valid_side(pattern)
+        && valid_side(replacement)
+        && rule_key(pattern) != rule_key(replacement)
+        && !matches!(
+            (ascii_len(pattern), ascii_len(replacement)),
+            (Some(0..=2), Some(_)) | (Some(_), Some(0..=2))
+        )
+        && !looks_like_ime_composition(pattern, replacement)
+        && chinese_rule_sounds_alike(pattern, replacement)
+}
+
+fn has_clause_punctuation(text: &str) -> bool {
+    if text.starts_with(|c: char| {
+        c.is_ascii_punctuation()
+            || "、〈〉《》「」『』【】〔〕〖〗（）［］｛｝“”‘’—–…·＂＇／＼－．".contains(c)
+    }) {
+        return true;
+    }
+    let bytes = text.as_bytes();
+    text.char_indices().any(|(i, c)| {
+        CLAUSE_PUNCTUATION.contains(c)
+            || (c == '.'
+                && !(i > 0
+                    && bytes[i - 1].is_ascii_digit()
+                    && bytes.get(i + 1).is_some_and(u8::is_ascii_digit)))
+    })
 }
 
 fn normalize_pinyin_syllable(syllable: &str) -> String {
@@ -325,16 +408,44 @@ pub fn chinese_rule_sounds_alike(pattern: &str, replacement: &str) -> bool {
     matches * 2 >= longer
 }
 
-/// Keeps the enabled correction rules (given newest first) that should take effect:
-/// drops older rules for an already-seen pattern, the older half of an `A -> B` / `B -> A`
-/// cycle, and Chinese-to-Chinese rewrites that do not sound alike.
-pub fn effective_rules<R: RulePair>(rules: impl IntoIterator<Item = R>) -> Vec<R> {
+struct DictionaryRuleFilter {
+    terms: HashSet<String>,
+    aliases: HashSet<String>,
+}
+
+impl DictionaryRuleFilter {
+    fn new(entries: &[crate::storage::DictionaryEntry]) -> Self {
+        let terms = entries.iter().map(|entry| rule_key(&entry.word)).collect();
+        let aliases = entries
+            .iter()
+            .flat_map(|entry| {
+                crate::term_matcher::parse_aliases(&entry.word, entry.pronunciation.as_deref())
+            })
+            .map(|alias| rule_key(&alias))
+            .collect();
+        Self { terms, aliases }
+    }
+
+    fn conflicts(&self, pattern_key: &str, replacement_key: &str) -> bool {
+        (pattern_key != replacement_key && self.terms.contains(pattern_key))
+            || self.aliases.contains(replacement_key)
+    }
+}
+
+/// Filters enabled rules (newest first) before local matching and polishing. Dictionary
+/// terms and their aliases take precedence, including over conflicts already saved in the DB.
+pub fn effective_rules<R: RulePair>(
+    rules: impl IntoIterator<Item = R>,
+    entries: &[crate::storage::DictionaryEntry],
+) -> Vec<R> {
+    let dictionary = DictionaryRuleFilter::new(entries);
     let mut seen_patterns = HashSet::new();
     let mut seen_pairs = HashSet::new();
     let mut kept = Vec::new();
     let mut skipped_same_pattern = 0usize;
     let mut skipped_cycles = 0usize;
     let mut skipped_rewrites = 0usize;
+    let mut skipped_dictionary_conflicts = 0usize;
 
     for rule in rules {
         if !rule.is_enabled() {
@@ -343,6 +454,10 @@ pub fn effective_rules<R: RulePair>(rules: impl IntoIterator<Item = R>) -> Vec<R
         let pat_key = rule_key(rule.pattern());
         let rep_key = rule_key(rule.replacement());
         if pat_key.is_empty() || rep_key.is_empty() {
+            continue;
+        }
+        if dictionary.conflicts(&pat_key, &rep_key) {
+            skipped_dictionary_conflicts += 1;
             continue;
         }
         if !chinese_rule_sounds_alike(rule.pattern(), rule.replacement()) {
@@ -371,18 +486,27 @@ pub fn effective_rules<R: RulePair>(rules: impl IntoIterator<Item = R>) -> Vec<R
             skipped_rewrites
         );
     }
+    if skipped_dictionary_conflicts > 0 {
+        tracing::info!(
+            "Skipped {skipped_dictionary_conflicts} dictionary-conflicting correction rule(s)"
+        );
+    }
     kept
 }
 
-/// Saves detected corrections, skipping non-homophone Chinese rewrites and disabling any
-/// older enabled rule that points in the opposite direction (`A -> B` when saving `B -> A`).
+/// Preserves dictionary spellings and disables any older rule that reverses a saved correction.
 async fn record_learned_corrections(
     store: &crate::storage::DictionaryStore,
     corrections: Vec<Correction>,
 ) -> Vec<LearnedCorrection> {
+    let dictionary = DictionaryRuleFilter::new(&store.entries().await);
     let mut learned = Vec::new();
     for correction in corrections {
-        if !chinese_rule_sounds_alike(&correction.pattern, &correction.replacement) {
+        let pat_key = rule_key(&correction.pattern);
+        let rep_key = rule_key(&correction.replacement);
+        if dictionary.conflicts(&pat_key, &rep_key)
+            || !chinese_rule_sounds_alike(&correction.pattern, &correction.replacement)
+        {
             continue;
         }
         match store
@@ -390,8 +514,6 @@ async fn record_learned_corrections(
             .await
         {
             Ok(id) => {
-                let pat_key = rule_key(&correction.pattern);
-                let rep_key = rule_key(&correction.replacement);
                 if pat_key != rep_key {
                     for existing in store.enabled_correction_rules().await {
                         if existing.id != id
@@ -415,12 +537,119 @@ async fn record_learned_corrections(
     learned
 }
 
-/// Pinyin still being composed in an input method is not a finished correction.
 fn looks_like_ime_composition(pattern: &str, replacement: &str) -> bool {
-    pattern.chars().any(is_cjk)
-        && replacement
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c == '\'' || c == ' ')
+    let mixed_composition = !pattern.bytes().any(|b| b.is_ascii_alphabetic())
+        && replacement.chars().any(is_cjk)
+        && replacement.bytes().any(|b| b.is_ascii_lowercase());
+    mixed_composition
+        || (pattern.chars().any(is_cjk) && looks_like_pinyin(replacement))
+        || (pattern.bytes().all(|b| b.is_ascii_lowercase())
+            && is_only_cjk(replacement)
+            && looks_like_pinyin(pattern))
+}
+
+/// Every piece must be complete except for the syllable the user is currently typing.
+fn looks_like_pinyin(text: &str) -> bool {
+    static SYLLABLES: OnceLock<(HashSet<&'static str>, usize)> = OnceLock::new();
+    if !text
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || matches!(b, b'\'' | b' '))
+    {
+        return false;
+    }
+    let mut pieces = text.split(['\'', ' ']).filter(|s| !s.is_empty()).peekable();
+    if pieces.peek().is_none() {
+        return false;
+    }
+    let (syllables, max_len) = SYLLABLES.get_or_init(|| {
+        let syllables: HashSet<_> = ('\u{4e00}'..='\u{9fff}')
+            .filter_map(|c| c.to_pinyin_multi())
+            .flatten()
+            .map(|p| p.plain())
+            .collect();
+        let max_len = syllables.iter().map(|s| s.len()).max().unwrap_or_default();
+        (syllables, max_len)
+    });
+    while let Some(piece) = pieces.next() {
+        let is_last_piece = pieces.peek().is_none();
+        let mut reachable = vec![false; piece.len() + 1];
+        reachable[0] = true;
+        for start in 0..piece.len() {
+            if !reachable[start] {
+                continue;
+            }
+            let tail = &piece[start..];
+            // A lone initial needs a boundary: otherwise "bug" would split into "bu" + "g".
+            if is_last_piece
+                && tail.len() <= *max_len
+                && (start == 0 || tail.len() >= 2)
+                && syllables.iter().any(|s| s.starts_with(tail))
+            {
+                reachable[piece.len()] = true;
+                break;
+            }
+            for end in start + 1..=(start + max_len).min(piece.len()) {
+                if syllables.contains(&piece[start..end]) {
+                    reachable[end] = true;
+                }
+            }
+        }
+        if !reachable[piece.len()] {
+            return false;
+        }
+    }
+    true
+}
+
+/// Only new pinyin runs directly next to Han characters can defer a learning pass.
+fn has_composition_run(inserted: &str, current_region: &str) -> bool {
+    let mut start = 0;
+    let mut touches_cjk_on_left = false;
+    for (end, c) in current_region
+        .char_indices()
+        .chain(std::iter::once((current_region.len(), '\0')))
+    {
+        if c.is_ascii_lowercase() || c == '\'' {
+            continue;
+        }
+        let run = &current_region[start..end];
+        if !run.is_empty()
+            && (touches_cjk_on_left || is_cjk(c))
+            && !inserted.contains(run)
+            && looks_like_pinyin(run)
+        {
+            return true;
+        }
+        start = end + c.len_utf8();
+        touches_cjk_on_left = is_cjk(c);
+    }
+    false
+}
+
+/// A deferred pass keeps the last learned text so the completed edit is compared to it.
+fn learn_from_edits(
+    baseline: &mut String,
+    inserted: &mut String,
+    current: &str,
+    save: impl FnOnce(Vec<Correction>) -> usize,
+) -> Option<usize> {
+    let Some(region) = dictated_region(baseline, inserted, current) else {
+        return Some(0);
+    };
+    if has_composition_run(inserted, region) {
+        tracing::info!("Correction pass deferred: input method still composing");
+        return None;
+    }
+    let corrections = detect_region_edits(inserted, region);
+    if corrections.is_empty() {
+        return Some(0);
+    }
+    let count = save(corrections);
+    if count > 0 {
+        *baseline = current.to_string();
+        *inserted = region.to_string();
+    }
+    Some(count)
 }
 
 /// Normalize browser text serialization without merging words or collapsing paragraphs.
@@ -436,7 +665,7 @@ pub use platform::{keyboard_focus_pid, prepare_frontmost_app, stop_watching, wat
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use super::{detect_with_region, normalize_text, record_learned_corrections, Correction};
+    use super::{learn_from_edits, normalize_text, record_learned_corrections, Correction};
     use crate::storage::DictionaryStore;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant};
@@ -531,8 +760,10 @@ mod platform {
             let mut inserted = inserted;
             let mut last_text = baseline.clone();
             let mut evaluated_text = baseline.clone();
+            let mut last_pass_deferred = false;
             let mut last_change = Instant::now();
             let mut learned_total = 0usize;
+            let save = |corrections| save_and_announce(&app, corrections);
             let outcome = loop {
                 std::thread::sleep(POLL_INTERVAL);
                 if !active() {
@@ -555,40 +786,24 @@ mod platform {
                             && last_text != evaluated_text
                         {
                             evaluated_text = last_text.clone();
-                            learned_total +=
-                                learn_from_edits(&app, &mut baseline, &mut inserted, &last_text);
+                            let count =
+                                learn_from_edits(&mut baseline, &mut inserted, &last_text, save);
+                            last_pass_deferred = count.is_none();
+                            learned_total += count.unwrap_or_default();
                         }
                     }
                     None => break "closed",
                 }
             };
 
-            if last_text != evaluated_text {
-                learned_total += learn_from_edits(&app, &mut baseline, &mut inserted, &last_text);
+            if last_text != evaluated_text || last_pass_deferred {
+                learned_total += learn_from_edits(&mut baseline, &mut inserted, &last_text, save)
+                    .unwrap_or_default();
             }
             tracing::info!(
                 "Correction watch ended ({outcome}); {learned_total} correction(s) found"
             );
         });
-    }
-
-    /// Learns from the edits made since the last pass and moves the baseline forward.
-    /// Returns how many new rules were saved.
-    fn learn_from_edits(
-        app: &tauri::AppHandle,
-        baseline: &mut String,
-        inserted: &mut String,
-        current: &str,
-    ) -> usize {
-        let (corrections, region) = detect_with_region(baseline, inserted, current);
-        if corrections.is_empty() {
-            return 0;
-        }
-        if let Some(region) = region {
-            *baseline = current.to_string();
-            *inserted = region;
-        }
-        save_and_announce(app, corrections)
     }
 
     fn save_and_announce(app: &tauri::AppHandle, corrections: Vec<Correction>) -> usize {
@@ -1022,6 +1237,225 @@ mod tests {
     }
 
     #[test]
+    fn recognizes_pinyin_with_only_one_unfinished_syllable() {
+        for text in [
+            "ji", "jie", "zhi", "ke", "yao", "xu", "tongyi", "tong'yi", "tong yi", "zh", "tongzh",
+            "tong'zh",
+        ] {
+            assert!(looks_like_pinyin(text), "{text}");
+        }
+        for text in [
+            "hermes",
+            "codex",
+            "claude",
+            "grok",
+            "singbox",
+            "deepseek",
+            "token",
+            "tg",
+            "bug",
+            "zh'yi",
+            "zh yi",
+            "tong'zh'yi",
+        ] {
+            assert!(!looks_like_pinyin(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn composition_runs_must_be_new_and_touch_cjk_in_the_dictated_region() {
+        for (inserted, current) in [
+            ("我们用同意千问", "我们用tong'yi千问"),
+            ("结牙", "结jie牙"),
+            ("韩旭", "韩xu"),
+        ] {
+            assert!(has_composition_run(inserted, current), "{current}");
+        }
+        for (inserted, current) in [
+            ("用赫尔墨斯写", "用hermes写"),
+            ("我用代码写", "我用 codex 写"),
+            ("我用同意写", "我用 tong'yi 写"),
+            ("我用tong'yi千问", "我们用tong'yi千问"),
+        ] {
+            assert!(!has_composition_run(inserted, current), "{current}");
+        }
+    }
+
+    #[test]
+    fn composing_defers_the_whole_pass_until_the_edit_is_finished() {
+        let original_region = "结牙和绘画模块";
+        let original_field = "请检查结牙和绘画模块";
+        let mut baseline = original_field.to_string();
+        let mut inserted = original_region.to_string();
+        let save = |corrections: Vec<Correction>| {
+            assert_eq!(
+                corrections
+                    .into_iter()
+                    .map(|correction| (correction.pattern, correction.replacement))
+                    .collect::<Vec<_>>(),
+                [pair("结牙", "洁牙"), pair("绘画", "会话")]
+            );
+            2
+        };
+        assert_eq!(
+            learn_from_edits(&mut baseline, &mut inserted, "请检查jie牙和会话模块", save),
+            None
+        );
+        assert_eq!(baseline, original_field);
+        assert_eq!(inserted, original_region);
+        let committed = "请检查洁牙和会话模块";
+        assert_eq!(
+            learn_from_edits(&mut baseline, &mut inserted, committed, save),
+            Some(2)
+        );
+        assert_eq!(baseline, committed);
+        assert_eq!(inserted, "洁牙和会话模块");
+    }
+
+    #[test]
+    fn ignores_junk_edits_inside_dictation() {
+        for (pattern, replacement) in [
+            ("结牙", "jie牙"),
+            ("jie", "洁"),
+            ("tongyi", "通义"),
+            ("制齿", "zhi齿"),
+            ("zhi", "智"),
+            ("按科", "..."),
+            ("按科", "按ke"),
+            ("ke", "颗"),
+            ("中药的", "公yao"),
+            ("韩旭", "韩xu"),
+            ("能够偷看", "token状态"),
+            ("忧心惕悸", "优先tg"),
+            ("X", "x"),
+            ("A", "b"),
+            ("EC", "1C"),
+            ("2B.", "2a"),
+            ("不，", "5"),
+            ("fi。", "三"),
+            ("尖赘", "尖"),
+            ("Dghd7639", "dghd7639"),
+            ("LCHNG17661", "lchng17661"),
+            ("并或", "并这个bug，我"),
+            ("呢，键盘", "的gemini"),
+            ("关环境。", "官网，这是口误"),
+            ("石油，typeless", "使用"),
+            ("。这些 L T P C", "还有deepseek"),
+            ("A.P.F.", "api吗"),
+        ] {
+            assert!(
+                !is_learnable_rule(pattern, replacement),
+                "{pattern} -> {replacement}"
+            );
+            let baseline = format!("请把「{pattern}」记下来");
+            let edited = format!("请把「{replacement}」记下来");
+            assert_eq!(
+                learn(&baseline, &baseline, &edited),
+                [],
+                "{pattern} -> {replacement}"
+            );
+        }
+    }
+
+    #[test]
+    fn learns_word_and_version_corrections_inside_dictation() {
+        for (pattern, replacement) in [
+            ("绘画", "会话"),
+            ("起重", "启动"),
+            ("真留", "蒸馏"),
+            ("苍炎", "沧元"),
+            ("黑梅斯", "hermes"),
+            ("Connects", "codex"),
+            ("Hammers", "Hermes"),
+            ("Open CV DX", "Opencodex"),
+            ("OpenConnect", "Opencodex"),
+            ("Germany 3", "Gemini3"),
+            ("Mica", "Mac"),
+            ("Terror", "Terra"),
+            ("斗宝", "豆包"),
+            ("那你提过我不提", "Antigravity"),
+            ("千问3ASR", "Qwen3ASR"),
+            ("GPT 3.1", "GPT-3.1"),
+            ("GPT 12.10.2", "GPT-12.10.2"),
+        ] {
+            let baseline = format!("请把「{pattern}」记下来");
+            let edited = format!("请把「{replacement}」记下来");
+            assert_eq!(
+                learn(&baseline, &baseline, &edited),
+                [pair(pattern, replacement)],
+                "{pattern} -> {replacement}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn learning_respects_dictionary_terms_and_user_aliases() {
+        let store = crate::storage::DictionaryStore::new(":memory:".into()).unwrap();
+        store.add("Claude", None).await.unwrap();
+        store.add("GitHub", Some("你好。")).await.unwrap();
+        let mut corrections = Vec::new();
+        for (pattern, replacement) in [
+            ("Claude", "command"),
+            ("github", "你好"),
+            ("hello", "你好"),
+            ("Cloud", "Claude"),
+            ("你好", "GitHub"),
+        ] {
+            corrections.push(Correction {
+                pattern: pattern.into(),
+                replacement: replacement.into(),
+            });
+        }
+        let saved = record_learned_corrections(&store, corrections).await;
+        assert_eq!(saved.len(), 2);
+        assert_eq!(
+            store
+                .correction_rules()
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|rule| (rule.pattern, rule.replacement))
+                .collect::<Vec<_>>(),
+            [pair("Cloud", "Claude"), pair("你好", "GitHub")]
+        );
+    }
+
+    #[tokio::test]
+    async fn effective_rules_filter_dictionary_conflicts_without_learning_checks() {
+        let store = crate::storage::DictionaryStore::new(":memory:".into()).unwrap();
+        store.add("Claude", None).await.unwrap();
+        store.add("GitHub", Some("你好。")).await.unwrap();
+        let kept = [
+            ("Cloud", "Claude"),
+            ("你好", "GitHub"),
+            ("Claude。", "claude"),
+            ("X", "x"),
+            ("结牙", "jie"),
+            ("A.P.F.", "api吗"),
+        ];
+        for (pattern, replacement) in
+            kept.into_iter()
+                .chain([("Claude", "command"), ("github", "你好"), ("hello", "你好")])
+        {
+            store.add_correction(pattern, replacement).await.unwrap();
+        }
+        let filtered: Vec<_> = effective_rules(
+            store.enabled_correction_rules().await,
+            &store.entries().await,
+        )
+        .into_iter()
+        .map(|rule| (rule.pattern, rule.replacement))
+        .collect();
+        assert_eq!(
+            filtered,
+            kept.into_iter()
+                .rev()
+                .map(|(p, r)| pair(p, r))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn ignores_punctuation_only_changes() {
         let text = "好的，明天见";
         assert!(learn(text, text, "好的。明天见").is_empty());
@@ -1092,7 +1526,7 @@ mod tests {
             ("黑梅斯", "hermes"),
         ];
         assert_eq!(
-            effective_rules(rules),
+            effective_rules(rules, &[]),
             vec![
                 ("Cloud", "Cluade"),
                 ("Codex", "Codes"),

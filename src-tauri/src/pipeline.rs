@@ -2284,7 +2284,8 @@ impl PipelineHandle {
                 message,
             );
         };
-        let correction_rules = crate::correction_learning::effective_rules(correction_rules);
+        let correction_rules =
+            crate::correction_learning::effective_rules(correction_rules, &dictionary_words);
         // Known mishearings of the user's terms are fixed here, so they do not depend on a model
         // call: this also covers polish being off, skipped or failing.
         let terms = crate::term_matcher::TermMatcher::new(
