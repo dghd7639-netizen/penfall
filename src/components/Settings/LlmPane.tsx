@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useAppStore } from '../../stores/appStore'
 import type { LlmProvider, PolishStyle } from '../../stores/appStore'
 import { llmProviderRequiresApiKey } from '../../lib/constants'
+import { httpOrigin } from '../../lib/http-origin'
 import {
   getLatestMappingCandidate,
   listCustomAppMappings,
@@ -97,12 +98,12 @@ export function LlmPane() {
     if (hasCustomPolishConfig) setPolishAdvancedOpen(true)
   }, [hasCustomPolishConfig])
 
-  const copyBackupKey = async (provider: LlmProvider) => {
+  const copyBackupKey = async (provider: LlmProvider, origin: string) => {
     setCopyingBackupKeyFor(provider)
     try {
       const secret = await readCredential('llm', provider)
       if (secret?.trim() && !(await readCredential('llm-fallback', provider))?.trim()) {
-        await setCredential('llm-fallback', provider, secret)
+        await setCredential('llm-fallback', provider, secret, origin)
       }
     } catch {
       console.warn('[credentials] failed to copy LLM credential to backup')
@@ -117,8 +118,9 @@ export function LlmPane() {
       updateConfig({ llm_fallback_enabled: checked })
       return
     }
-    if (llmProviderRequiresApiKey(provider) && copyingBackupKeyFor !== provider) {
-      void copyBackupKey(provider)
+    const origin = httpOrigin(config.llm_base_url)
+    if (origin && llmProviderRequiresApiKey(provider) && copyingBackupKeyFor !== provider) {
+      void copyBackupKey(provider, origin)
     }
     updateConfig({
       llm_fallback_enabled: true,

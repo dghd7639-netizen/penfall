@@ -433,6 +433,7 @@
     "llmFallback": "Modèle de secours",
     "llmFallbackDesc": "Utilisé lorsque le modèle principal épuise son quota, échoue, dépasse le délai ou ne répond pas",
     "llmFallbackModelHint": "Choisissez un modèle dont le quota est distinct de celui du modèle principal. Par exemple, si le nom du modèle principal commence par agy-cli/, choisissez un modèle d’un autre canal.",
+    "llmFallbackKeyNeededForAddress": "Saisissez une clé API de secours pour cette adresse.",
     "llmFallbackSelectProvider": "Sélectionnez un fournisseur",
     "modelProbeFailed": "Échec",
     "modelProbeProgress": "Test en cours {{done}}/{{total}}…",

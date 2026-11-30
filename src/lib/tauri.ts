@@ -187,12 +187,19 @@ export async function readCredential(
   return invoke('read_credential', { namespace, provider })
 }
 
+export async function readBackupCredential(
+  provider: string,
+): Promise<{ value: string; origin: string | null } | null> {
+  return invoke('read_backup_credential', { provider })
+}
+
 export async function setCredential(
   namespace: CredentialNamespace,
   provider: string,
   value: string,
+  origin?: string,
 ): Promise<void> {
-  return invoke('set_credential', { namespace, provider, value })
+  return invoke('set_credential', { namespace, provider, value, ...(origin && { origin }) })
 }
 
 export async function clearCredential(

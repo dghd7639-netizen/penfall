@@ -431,6 +431,7 @@
     "llmFallback": "Backup model",
     "llmFallbackDesc": "Used when the main model is out of quota, fails, times out or returns nothing",
     "llmFallbackModelHint": "Choose a model with a separate quota from the main model. For example, if the main model starts with agy-cli/, choose a model from a different channel.",
+    "llmFallbackKeyNeededForAddress": "Enter a backup API key for this address.",
     "llmFallbackSelectProvider": "Select a provider",
     "modelProbeFailed": "Failed",
     "modelProbeProgress": "Testing {{done}}/{{total}}…",

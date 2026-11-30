@@ -224,28 +224,31 @@ impl TermMatcher {
             }
         }
         let mut replacements = Vec::new();
-        for term in &terms {
-            let mut add = |spelling: &str, whole_word: bool| {
-                let lower = spelling.to_ascii_lowercase();
-                if !replacements
-                    .iter()
-                    .any(|r: &Replacement| r.spelling == lower)
-                {
-                    replacements.push(Replacement {
-                        spelling: lower,
-                        term: term.word.clone(),
-                        whole_word,
-                    });
-                }
-            };
-            if is_latin_text(&term.word) && term.word.len() >= 2 {
-                // A term in the wrong case ("HERMES") is the term.
-                add(&term.word, true);
+        let mut add = |term: &Term, spelling: &str, whole_word: bool| {
+            let lower = spelling.to_ascii_lowercase();
+            if !replacements
+                .iter()
+                .any(|r: &Replacement| r.spelling == lower)
+            {
+                replacements.push(Replacement {
+                    spelling: lower,
+                    term: term.word.clone(),
+                    whole_word,
+                });
             }
+        };
+        // Claim spellings across the whole dictionary before moving to the next priority.
+        for term in &terms {
+            // A term protects its spelling from shorter or lower priority aliases.
+            add(term, &term.word, is_latin_text(&term.word));
+        }
+        for term in &terms {
             for alias in &term.aliases[..term.user_alias_count] {
                 // User-entered aliases are trusted for this term without a sounds-alike check.
-                add(alias, is_latin_text(alias));
+                add(term, alias, is_latin_text(alias));
             }
+        }
+        for term in &terms {
             if !is_latin_text(&term.word) {
                 continue;
             }
@@ -255,14 +258,14 @@ impl TermMatcher {
                 // spelling must sound like the term: a rule such as `context -> codex` is right
                 // once and wrong in most other sentences.
                 if is_chinese_text(alias) {
-                    add(alias, false);
+                    add(term, alias, false);
                 } else if is_latin_text(alias)
                     && term
                         .outline
                         .as_ref()
                         .is_some_and(|outline| sounds_alike(outline, alias))
                 {
-                    add(alias, true);
+                    add(term, alias, true);
                 }
             }
         }
@@ -401,6 +404,22 @@ mod tests {
         // Mixed Latin and Chinese patterns are too specific to one sentence to reuse.
         let mixed = TermMatcher::new(&["Cluade".to_string()], [("的 Cloud", "Cluade")]);
         assert_eq!(mixed.apply("用的 Cloud 模型"), "用的 Cloud 模型");
+    }
+
+    #[test]
+    fn a_chinese_term_keeps_itself_intact_ahead_of_a_shorter_alias() {
+        let terms = TermMatcher::new(&[("百度地图", "百度")], []);
+
+        assert_eq!(terms.apply("打开百度地图"), "打开百度地图");
+        assert_eq!(terms.apply("百度"), "百度地图");
+    }
+
+    #[test]
+    fn user_aliases_take_priority_over_another_terms_learned_alias() {
+        let dictionary = [("Hermes", ""), ("HMStudio", "HMS")];
+        let terms = TermMatcher::new(&dictionary, [("HMS", "Hermes")]);
+
+        assert_eq!(terms.apply("HMS"), "HMStudio");
     }
 
     #[test]

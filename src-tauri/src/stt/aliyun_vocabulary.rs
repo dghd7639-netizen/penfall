@@ -74,7 +74,14 @@ impl SyncOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ApiFailure {
     status: Option<u16>,
-    code: Option<String>,
+}
+
+impl ApiFailure {
+    // The API does not consistently identify a missing list by error code. Keep the ID on
+    // transport failures, timeouts, auth/rate limits and server errors so the next sync retries.
+    fn can_replace_cached_list(&self) -> bool {
+        matches!(self.status, Some(status @ 400..=499) if !matches!(status, 401 | 403 | 408 | 429))
+    }
 }
 
 /// True for Alibaba realtime models that take a pre-created `vocabulary_id` in `run-task`.
@@ -186,6 +193,20 @@ fn save_cache(cache_path: &Path, cache: &VocabularyCache) -> std::io::Result<()>
     std::fs::rename(&tmp_path, cache_path)
 }
 
+/// Removes a rejected entry only if an in-flight sync has not already replaced it.
+fn remove_rejected_cache_entries(
+    cache_path: &Path,
+    rejected: &BTreeMap<String, String>,
+) -> std::io::Result<()> {
+    let mut cache = load_cache(cache_path);
+    let original_len = cache.len();
+    cache.retain(|key, entry| rejected.get(key) != Some(&entry.vocabulary_id));
+    if cache.len() != original_len {
+        save_cache(cache_path, &cache)?;
+    }
+    Ok(())
+}
+
 /// Cheap synchronous lookup for the recording path.
 pub fn cached_vocabulary_id(
     cache_path: &Path,
@@ -217,11 +238,20 @@ pub fn cached_vocabulary_id_for_config(
         .map(String::as_str);
     let region_setting = super::provider_region_setting(config);
     let data_dir = app.path().app_data_dir().ok()?;
-    cached_vocabulary_id(
+    let model = model?;
+    let key = cache_key(region_setting.as_deref(), model).ok()?;
+    let coordinator = app.try_state::<AliyunVocabularySync>();
+    let flags = coordinator
+        .as_ref()
+        .map(|state| state.flags.lock().unwrap_or_else(|e| e.into_inner()));
+    let id = cached_vocabulary_id(
         &data_dir.join(CACHE_FILE_NAME),
         region_setting.as_deref(),
-        model,
-    )
+        Some(model),
+    )?;
+    flags
+        .is_none_or(|flags| flags.rejected.get(&key) != Some(&id))
+        .then_some(id)
 }
 
 async fn post_action(
@@ -242,13 +272,12 @@ async fn post_action(
         .await
         .map_err(|error| ApiFailure {
             status: error.status().map(|s| s.as_u16()),
-            code: None,
         })?;
     let status = response.status();
     let status_code = status.as_u16();
     let text = response.text().await.unwrap_or_default();
     let value: Option<serde_json::Value> = serde_json::from_str(&text).ok();
-    let code = value
+    let has_error_code = value
         .as_ref()
         .and_then(|v| {
             v.get("code")
@@ -258,17 +287,14 @@ async fn post_action(
                         .and_then(serde_json::Value::as_str)
                 })
         })
-        .filter(|c| !c.is_empty())
-        .map(str::to_string);
-    if !status.is_success() || code.is_some() {
+        .is_some_and(|code| !code.is_empty());
+    if !status.is_success() || has_error_code {
         return Err(ApiFailure {
             status: Some(status_code),
-            code,
         });
     }
     value.map(|parsed| (status_code, parsed)).ok_or(ApiFailure {
         status: Some(status_code),
-        code: None,
     })
 }
 
@@ -298,7 +324,6 @@ async fn create_vocabulary(
         .map(str::to_string)
         .ok_or(ApiFailure {
             status: Some(status_code),
-            code: None,
         })
 }
 
@@ -330,7 +355,6 @@ async fn update_vocabulary(
     } else {
         Err(ApiFailure {
             status: Some(status_code),
-            code: None,
         })
     }
 }
@@ -361,11 +385,9 @@ async fn list_vocabulary(
     .await?;
     let list = value.pointer("/output/vocabulary_list").ok_or(ApiFailure {
         status: Some(status_code),
-        code: None,
     })?;
     serde_json::from_value(list.clone()).map_err(|_| ApiFailure {
         status: Some(status_code),
-        code: None,
     })
 }
 
@@ -393,17 +415,14 @@ async fn query_vocabulary(
     .await?;
     let output = value.get("output").ok_or(ApiFailure {
         status: Some(status_code),
-        code: None,
     })?;
     let queried: QueriedVocabulary =
         serde_json::from_value(output.clone()).map_err(|_| ApiFailure {
             status: Some(status_code),
-            code: None,
         })?;
     if queried.status.is_empty() || queried.target_model.is_empty() {
         return Err(ApiFailure {
             status: Some(status_code),
-            code: None,
         });
     }
     Ok(queried)
@@ -455,7 +474,6 @@ fn log_failure(target_model: &str, words: usize, started: Instant, failure: &Api
         words,
         elapsed_ms = started.elapsed().as_millis() as u64,
         status = failure.status,
-        code = failure.code.as_deref(),
         "Aliyun hot word list sync failed"
     );
 }
@@ -511,15 +529,7 @@ async fn sync_with_url<T: DictionaryTerm>(
 
     if words.is_empty() {
         if cache.remove(&key).is_some() && save_cache(cache_path, &cache).is_err() {
-            log_failure(
-                target_model,
-                0,
-                started,
-                &ApiFailure {
-                    status: None,
-                    code: None,
-                },
-            );
+            log_failure(target_model, 0, started, &ApiFailure { status: None });
             return None;
         }
         log_success(target_model, SyncOutcome::Unchanged, 0, started);
@@ -539,7 +549,7 @@ async fn sync_with_url<T: DictionaryTerm>(
     let result = if let Some(ref existing_id) = cached_id {
         match update_vocabulary(client, url, api_key, existing_id, &words).await {
             Ok(()) => Ok((existing_id.clone(), SyncOutcome::Updated)),
-            Err(_) => {
+            Err(failure) if failure.can_replace_cached_list() => {
                 reuse_or_create(
                     client,
                     url,
@@ -550,6 +560,7 @@ async fn sync_with_url<T: DictionaryTerm>(
                 )
                 .await
             }
+            Err(failure) => Err(failure),
         }
     } else {
         reuse_or_create(client, url, api_key, target_model, &words, None).await
@@ -570,10 +581,7 @@ async fn sync_with_url<T: DictionaryTerm>(
                     target_model,
                     word_count,
                     started,
-                    &ApiFailure {
-                        status: None,
-                        code: None,
-                    },
+                    &ApiFailure { status: None },
                 );
                 return None;
             }
@@ -591,6 +599,7 @@ async fn sync_with_url<T: DictionaryTerm>(
 struct CoalesceFlags {
     in_flight: bool,
     pending: bool,
+    rejected: BTreeMap<String, String>,
 }
 
 /// Coalesces background vocabulary sync triggers so at most one sync runs at a time, and any
@@ -634,6 +643,22 @@ impl AliyunVocabularySync {
 }
 
 async fn sync_current_app_state(app: tauri::AppHandle) {
+    let Ok(data_dir) = app.path().app_data_dir() else {
+        return;
+    };
+    let cache_path = data_dir.join(CACHE_FILE_NAME);
+    // Process invalidations before taking the next sync snapshot, even if settings changed.
+    {
+        let coordinator = app.state::<AliyunVocabularySync>();
+        let mut flags = coordinator.flags.lock().unwrap_or_else(|e| e.into_inner());
+        if !flags.rejected.is_empty() {
+            if remove_rejected_cache_entries(&cache_path, &flags.rejected).is_err() {
+                tracing::warn!("Failed to invalidate Aliyun hot word cache");
+                return;
+            }
+            flags.rejected.clear();
+        }
+    }
     let Ok(config) = app.state::<storage::ConfigManager>().load().await else {
         return;
     };
@@ -661,10 +686,6 @@ async fn sync_current_app_state(app: tauri::AppHandle) {
     if api_key.trim().is_empty() {
         return;
     }
-    let Ok(data_dir) = app.path().app_data_dir() else {
-        return;
-    };
-    let cache_path = data_dir.join(CACHE_FILE_NAME);
     let terms = app.state::<storage::DictionaryStore>().entries().await;
     let client = app.state::<reqwest::Client>().inner().clone();
     let _ = sync(
@@ -676,6 +697,28 @@ async fn sync_current_app_state(app: tauri::AppHandle) {
         &terms,
     )
     .await;
+}
+
+/// Queues removal on the same worker that writes the cache, so an older sync cannot undo it.
+pub fn invalidate_cached_vocabulary_and_sync(
+    app: &tauri::AppHandle,
+    region_setting: Option<&str>,
+    target_model: &str,
+    rejected_id: &str,
+) {
+    let (Some(coordinator), Ok(key)) = (
+        app.try_state::<AliyunVocabularySync>(),
+        cache_key(region_setting, target_model),
+    ) else {
+        return;
+    };
+    coordinator
+        .flags
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .rejected
+        .insert(key, rejected_id.to_string());
+    trigger_sync(app);
 }
 
 /// Triggers a coalesced background vocabulary sync if `AliyunVocabularySync` is managed on `app`.
@@ -804,6 +847,46 @@ mod tests {
 
     fn test_client() -> reqwest::Client {
         reqwest::Client::builder().no_proxy().build().unwrap()
+    }
+
+    #[test]
+    fn temporary_errors_cannot_replace_a_cached_vocabulary() {
+        for status in [None, Some(401), Some(403), Some(408), Some(429), Some(503)] {
+            assert!(!ApiFailure { status }.can_replace_cached_list());
+        }
+        assert!(ApiFailure { status: Some(404) }.can_replace_cached_list());
+    }
+
+    #[test]
+    fn invalidating_a_rejected_vocabulary_keeps_newer_ids() {
+        let cache = TempCache::new("invalidated");
+        let entry = |id: &str| CachedVocabulary {
+            vocabulary_id: id.into(),
+            words_hash: String::new(),
+            synced_at: String::new(),
+        };
+        save_cache(
+            &cache.path,
+            &BTreeMap::from([
+                ("one".into(), entry("stale")),
+                ("two".into(), entry("fresh")),
+            ]),
+        )
+        .unwrap();
+
+        remove_rejected_cache_entries(
+            &cache.path,
+            &BTreeMap::from([
+                ("one".into(), "stale".into()),
+                ("two".into(), "older".into()),
+            ]),
+        )
+        .unwrap();
+
+        assert_eq!(
+            load_cache(&cache.path),
+            BTreeMap::from([("two".into(), entry("fresh"))])
+        );
     }
 
     #[test]
@@ -1112,6 +1195,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn transient_update_failure_keeps_the_cached_list_without_creating_another() {
+        const FAKE_API_KEY: &str = "fake-aliyun-key";
+        let cache = TempCache::new("transient-update");
+        let region = region_setting("china-mainland", "ws-123");
+        let original_terms = vec!["hermes".to_string()];
+        let (url, _, server) = spawn_fake_server(vec![
+            (
+                200,
+                serde_json::json!({ "output": { "vocabulary_list": [] } }),
+            ),
+            (
+                200,
+                serde_json::json!({ "output": { "vocabulary_id": "vocab-stable" } }),
+            ),
+        ])
+        .await;
+        sync_with_url(
+            &cache.path,
+            &test_client(),
+            Some(&url),
+            FAKE_API_KEY,
+            Some(&region),
+            "fun-asr-realtime",
+            &original_terms,
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+        let key = cache_key(Some(&region), "fun-asr-realtime").unwrap();
+        let original_entry = load_cache(&cache.path).remove(&key).unwrap();
+
+        let updated_terms = vec!["hermes".to_string(), "通义".to_string()];
+        for status in [429, 503] {
+            let (url, requests, server) = spawn_fake_server(vec![
+                (status, serde_json::json!({ "code": "TemporaryFailure" })),
+                (
+                    200,
+                    serde_json::json!({ "output": { "vocabulary_list": [] } }),
+                ),
+                (
+                    200,
+                    serde_json::json!({ "output": { "vocabulary_id": "vocab-duplicate" } }),
+                ),
+            ])
+            .await;
+            let id = sync_with_url(
+                &cache.path,
+                &test_client(),
+                Some(&url),
+                FAKE_API_KEY,
+                Some(&region),
+                "fun-asr-realtime",
+                &updated_terms,
+            )
+            .await;
+            // The unused replies allow the old implementation to create a duplicate.
+            server.abort();
+            let _ = server.await;
+
+            assert_eq!(id, None);
+            assert_eq!(requests.lock().unwrap().len(), 1);
+            assert_eq!(load_cache(&cache.path).get(&key), Some(&original_entry));
+        }
+    }
+
+    #[tokio::test]
     async fn reuses_existing_penfall_list_for_same_target_model() {
         let cache = TempCache::new("reuse");
         let region = region_setting("china-mainland", "ws-123");
@@ -1267,11 +1416,9 @@ mod tests {
         server.await.unwrap();
         let before = std::fs::read_to_string(&cache.path).unwrap();
 
-        let (url, _, server) = spawn_fake_server(vec![
-            (500, serde_json::json!({ "code": "InternalError" })),
-            (500, serde_json::json!({ "code": "InternalError" })),
-        ])
-        .await;
+        // A 5xx update keeps the cached list, so there is no list/create request after it.
+        let (url, _, server) =
+            spawn_fake_server(vec![(500, serde_json::json!({ "code": "InternalError" }))]).await;
         let failed = sync_with_url(
             &cache.path,
             &test_client(),

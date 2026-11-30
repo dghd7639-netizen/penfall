@@ -12,12 +12,31 @@ const STORED_CREDENTIAL_VERSION: u8 = 1;
 const CLOUD_SESSION_NAMESPACE: &str = "session";
 const CLOUD_SESSION_PROVIDER: &str = "cloud";
 
+pub(crate) fn http_origin(base_url: &str) -> Option<String> {
+    let parsed = url::Url::parse(base_url.trim()).ok()?;
+    matches!(parsed.scheme(), "http" | "https").then(|| parsed.origin().ascii_serialization())
+}
+
 pub trait CredentialVault {
     fn set_secret(&self, namespace: &str, provider: &str, secret: &str) -> Result<()>;
 }
 
 pub trait CredentialSecretReader {
     fn get_secret(&self, namespace: &str, provider: &str) -> Result<Option<String>>;
+
+    fn get_stored_credential(
+        &self,
+        namespace: &str,
+        provider: &str,
+    ) -> Result<Option<StoredCredential>> {
+        Ok(self
+            .get_secret(namespace, provider)?
+            .map(|value| StoredCredential {
+                value,
+                origin: None,
+                updated_at: None,
+            }))
+    }
 
     fn get_secret_updated_at(&self, _namespace: &str, _provider: &str) -> Result<Option<String>> {
         Ok(None)
@@ -39,9 +58,11 @@ pub struct CredentialMigrationReport {
     pub migrated: Vec<CredentialRef>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StoredCredential {
     pub value: String,
+    pub origin: Option<String>,
     pub updated_at: Option<String>,
 }
 
@@ -52,6 +73,8 @@ struct StoredCredentialPayload {
     secret_kind: String,
     value: String,
     updated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -82,28 +105,47 @@ impl SystemCredentialVault {
     pub fn remove_secret(&self, namespace: &str, provider: &str) -> Result<()> {
         delete_system_secret(&Self::account(namespace, provider))
     }
-}
 
-impl CredentialVault for SystemCredentialVault {
-    fn set_secret(&self, namespace: &str, provider: &str, secret: &str) -> Result<()> {
-        let stored = encode_stored_credential(secret, &current_credential_timestamp())
+    pub fn set_secret_with_origin(
+        &self,
+        namespace: &str,
+        provider: &str,
+        secret: &str,
+        origin: Option<String>,
+    ) -> Result<()> {
+        let stored = encode_stored_credential(secret, &current_credential_timestamp(), origin)
             .map_err(|e| anyhow!("encode credential payload for {namespace}.{provider}: {e}"))?;
         write_system_secret(&Self::account(namespace, provider), &stored)
     }
 }
 
+impl CredentialVault for SystemCredentialVault {
+    fn set_secret(&self, namespace: &str, provider: &str, secret: &str) -> Result<()> {
+        self.set_secret_with_origin(namespace, provider, secret, None)
+    }
+}
+
 impl CredentialSecretReader for SystemCredentialVault {
     fn get_secret(&self, namespace: &str, provider: &str) -> Result<Option<String>> {
+        Ok(self
+            .get_stored_credential(namespace, provider)?
+            .map(|credential| credential.value))
+    }
+
+    fn get_stored_credential(
+        &self,
+        namespace: &str,
+        provider: &str,
+    ) -> Result<Option<StoredCredential>> {
         read_system_secret(&Self::account(namespace, provider))?
-            .map(|stored| decode_stored_credential(&stored).map(|credential| credential.value))
+            .map(|stored| decode_stored_credential(&stored))
             .transpose()
     }
 
     fn get_secret_updated_at(&self, namespace: &str, provider: &str) -> Result<Option<String>> {
-        read_system_secret(&Self::account(namespace, provider))?
-            .map(|stored| decode_stored_credential(&stored).map(|credential| credential.updated_at))
-            .transpose()
-            .map(Option::flatten)
+        Ok(self
+            .get_stored_credential(namespace, provider)?
+            .and_then(|credential| credential.updated_at))
     }
 }
 
@@ -191,12 +233,17 @@ fn current_credential_timestamp() -> String {
     chrono::Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-fn encode_stored_credential(secret: &str, updated_at: &str) -> Result<String> {
+fn encode_stored_credential(
+    secret: &str,
+    updated_at: &str,
+    origin: Option<String>,
+) -> Result<String> {
     serde_json::to_string(&StoredCredentialPayload {
         version: STORED_CREDENTIAL_VERSION,
         secret_kind: "apiKey".to_string(),
         value: secret.to_string(),
         updated_at: updated_at.to_string(),
+        origin,
     })
     .context("serialize credential payload")
 }
@@ -205,10 +252,12 @@ fn decode_stored_credential(stored: &str) -> Result<StoredCredential> {
     match serde_json::from_str::<StoredCredentialPayload>(stored) {
         Ok(payload) if payload.version == STORED_CREDENTIAL_VERSION => Ok(StoredCredential {
             value: payload.value,
+            origin: payload.origin,
             updated_at: Some(payload.updated_at),
         }),
         _ => Ok(StoredCredential {
             value: stored.to_string(),
+            origin: None,
             updated_at: None,
         }),
     }
@@ -549,11 +598,15 @@ mod tests {
 
     #[test]
     fn stored_credential_payload_round_trips_secret_and_metadata() {
-        let stored = encode_stored_credential("vault-secret", "2026-07-06T00:00:00Z").unwrap();
+        let origin = "https://example.test".to_string();
+        let stored =
+            encode_stored_credential("vault-secret", "2026-07-06T00:00:00Z", Some(origin.clone()))
+                .unwrap();
 
         assert_ne!(stored, "vault-secret");
 
         let decoded = decode_stored_credential(&stored).unwrap();
+        assert_eq!(decoded.origin, Some(origin));
 
         assert_eq!(decoded.value, "vault-secret");
         assert_eq!(decoded.updated_at.as_deref(), Some("2026-07-06T00:00:00Z"));

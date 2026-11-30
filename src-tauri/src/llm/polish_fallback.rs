@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use super::{LlmConfig, PolishRequest, PolishResponse};
-use crate::credentials::{resolve_config_secret, CredentialSecretReader};
+use crate::credentials::{http_origin, CredentialSecretReader};
 use crate::error::AppError;
 use crate::storage::AppConfig;
 
@@ -11,6 +11,7 @@ const PRIMARY_QUOTA_COOLDOWN: Duration = Duration::from_secs(15 * 60);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PolishFailureKind {
     Quota,
+    RateLimited,
     Timeout,
     Server,
     Connection,
@@ -22,9 +23,7 @@ pub(crate) fn polish_failure_kind(error: &AppError) -> PolishFailureKind {
     use PolishFailureKind::*;
 
     let message = match error {
-        AppError::LlmQuota(_) | AppError::Quota(_) | AppError::Api { status: 429, .. } => {
-            return Quota;
-        }
+        AppError::LlmQuota(_) | AppError::Quota(_) => return Quota,
         AppError::Timeout(_) | AppError::Api { status: 408, .. } => return Timeout,
         AppError::Api { body, .. } => body,
         AppError::Config(message) | AppError::Network(message) => message,
@@ -35,9 +34,16 @@ pub(crate) fn polish_failure_kind(error: &AppError) -> PolishFailureKind {
     if ["quota reached", "quota exceeded", "insufficient_quota"]
         .iter()
         .any(|phrase| message.contains(phrase))
-        || (message.contains("quota") && message.contains("resets in"))
+        || (message.contains("quota") && quota_reset_time(&message).is_some())
     {
         return Quota;
+    }
+    if matches!(error, AppError::Api { status: 429, .. }) {
+        return if message.contains("quota") || quota_reset_time(&message).is_some() {
+            Quota
+        } else {
+            RateLimited
+        };
     }
     if matches!(
         error,
@@ -63,6 +69,57 @@ pub(crate) fn polish_failure_kind(error: &AppError) -> PolishFailureKind {
     Other
 }
 
+/// Extracts only a compact duration such as 3h47m35s from a gateway message.
+fn quota_reset_time(message: &str) -> Option<&str> {
+    for (index, phrase) in message.match_indices("resets in ") {
+        let mut rest = message[index + phrase.len()..].trim_start();
+        let start = rest;
+        let mut remaining_units = "dhms";
+        while !remaining_units.is_empty() {
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            if !(1..=9).contains(&digits) {
+                break;
+            }
+            let Some(unit) = rest.as_bytes().get(digits) else {
+                break;
+            };
+            let Some((_, after)) = remaining_units.split_once(char::from(*unit)) else {
+                break;
+            };
+            remaining_units = after;
+            rest = &rest[digits + 1..];
+            if rest.is_empty() || rest.starts_with([' ', '\t', '\n', '.', ',', '"', '\'', ')', '}'])
+            {
+                return Some(&start[..start.len() - rest.len()]);
+            }
+        }
+    }
+    None
+}
+
+/// Server bodies can echo private text. Only include the kind, status and validated reset time.
+pub(crate) fn polish_error_summary(error: &AppError) -> String {
+    let kind = polish_failure_kind(error);
+    let (status, message) = match error {
+        AppError::Api { status, body } => (Some(*status), body.as_str()),
+        AppError::Quota(message)
+        | AppError::LlmQuota(message)
+        | AppError::Config(message)
+        | AppError::Network(message) => (None, message.as_str()),
+        _ => (None, ""),
+    };
+    let lower = message.to_ascii_lowercase();
+    let reset = (kind == PolishFailureKind::Quota)
+        .then(|| quota_reset_time(&lower))
+        .flatten();
+    match (status, reset) {
+        (Some(status), Some(reset)) => format!("{kind:?} (HTTP {status}, resets in {reset})"),
+        (Some(status), None) => format!("{kind:?} (HTTP {status})"),
+        (None, Some(reset)) => format!("{kind:?} (resets in {reset})"),
+        (None, None) => format!("{kind:?}"),
+    }
+}
+
 pub(crate) fn resolve_backup_config(
     config: &AppConfig,
     vault: &impl CredentialSecretReader,
@@ -79,8 +136,16 @@ pub(crate) fn resolve_backup_config(
         return None;
     }
     let api_key = if super::provider_requires_api_key(provider) {
-        match resolve_config_secret("", "llm-fallback", provider, vault) {
-            Ok(secret) => secret,
+        match vault.get_stored_credential("llm-fallback", provider) {
+            Ok(Some(credential)) => {
+                if let Some(origin) = credential.origin.as_deref() {
+                    if http_origin(base_url).as_deref() != Some(origin) {
+                        return None;
+                    }
+                }
+                credential.value
+            }
+            Ok(None) => String::new(),
             Err(_) => {
                 tracing::warn!("Failed to read backup LLM credential");
                 return None;
@@ -137,8 +202,11 @@ impl QuotaCooldowns {
     }
 }
 
-pub(crate) fn require_polished_text(response: PolishResponse) -> Result<PolishResponse, AppError> {
-    if response.polished_text.trim().is_empty() {
+pub(crate) fn require_polished_text(
+    response: PolishResponse,
+    transcript: &str,
+) -> Result<PolishResponse, AppError> {
+    if super::cleanup::clean_polished_text(&response.polished_text, transcript).is_empty() {
         return Err(AppError::Config(
             "the model returned no polished text".to_string(),
         ));
@@ -153,22 +221,34 @@ pub(crate) async fn finish_primary_attempt(
     client: &reqwest::Client,
 ) -> Result<PolishResponse, AppError> {
     if let (Err(error), Some(backup)) = (&primary_result, backup) {
-        return polish_with_backup(backup, req, client, Some(error)).await;
+        return polish_with_backup(backup, req, client, BackupReason::PrimaryFailure(error)).await;
     }
     primary_result
+}
+
+pub(crate) enum BackupReason<'a> {
+    MissingPrimaryCredentials,
+    QuotaCooldown,
+    PrimaryFailure(&'a AppError),
 }
 
 pub(crate) async fn polish_with_backup(
     backup: &LlmConfig,
     req: &PolishRequest,
     client: &reqwest::Client,
-    primary_failure: Option<&AppError>,
+    reason: BackupReason<'_>,
 ) -> Result<PolishResponse, AppError> {
-    if let Some(error) = primary_failure {
-        let kind = polish_failure_kind(error);
-        tracing::info!("Polish fallback: primary failed ({kind:?}): {error}, using backup model");
-    } else {
-        tracing::info!("Polish fallback: primary cooling down after quota, using backup model");
+    match reason {
+        BackupReason::MissingPrimaryCredentials => {
+            tracing::info!("Polish fallback: primary has no usable key, using backup model")
+        }
+        BackupReason::QuotaCooldown => {
+            tracing::info!("Polish fallback: primary cooling down after quota, using backup model")
+        }
+        BackupReason::PrimaryFailure(error) => tracing::info!(
+            "Polish fallback: primary failed {}, using backup model",
+            polish_error_summary(error)
+        ),
     }
     let provider = super::create_provider(
         &backup.provider,
@@ -177,10 +257,12 @@ pub(crate) async fn polish_with_backup(
     let result = provider
         .polish(backup, req, None)
         .await
-        .and_then(require_polished_text);
+        .and_then(|response| require_polished_text(response, &req.raw_text));
     if let Err(error) = &result {
-        let kind = polish_failure_kind(error);
-        tracing::warn!("Polish fallback: backup failed ({kind:?}): {error}");
+        tracing::warn!(
+            "Polish fallback: backup failed {}",
+            polish_error_summary(error)
+        );
     }
     result
 }
@@ -188,6 +270,97 @@ pub(crate) async fn polish_with_backup(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copied_backup_key_is_only_usable_at_its_original_origin() {
+        struct Vault(Option<&'static str>);
+        const FAKE_BACKUP_TOKEN: &str = "fake-backup-token";
+        impl CredentialSecretReader for Vault {
+            fn get_secret(&self, _: &str, _: &str) -> anyhow::Result<Option<String>> {
+                Ok(Some(FAKE_BACKUP_TOKEN.into()))
+            }
+
+            fn get_stored_credential(
+                &self,
+                _: &str,
+                _: &str,
+            ) -> anyhow::Result<Option<crate::credentials::StoredCredential>> {
+                Ok(Some(crate::credentials::StoredCredential {
+                    value: FAKE_BACKUP_TOKEN.into(),
+                    origin: self.0.map(str::to_owned),
+                    updated_at: None,
+                }))
+            }
+        }
+
+        let mut config = AppConfig {
+            llm_fallback_enabled: true,
+            llm_fallback_provider: "openai".into(),
+            llm_fallback_base_url: "https://EXAMPLE.test:443/v2".into(),
+            llm_fallback_model: "backup".into(),
+            ..Default::default()
+        };
+        let copied = Vault(Some("https://example.test"));
+        assert!(resolve_backup_config(&config, &copied).is_some());
+        for other in [
+            "https://other.test/v2",
+            "https://example.test:8443",
+            "http://example.test",
+        ] {
+            config.llm_fallback_base_url = other.into();
+            assert!(resolve_backup_config(&config, &copied).is_none());
+            assert!(resolve_backup_config(&config, &Vault(None)).is_some());
+        }
+    }
+
+    #[test]
+    fn polish_failure_log_summary_excludes_the_response_body() {
+        let error = AppError::Api {
+            status: 429,
+            body: "Quota reached. Resets in 3h47m35s. Private transcript".into(),
+        };
+        assert_eq!(
+            polish_error_summary(&error),
+            "Quota (HTTP 429, resets in 3h47m35s)"
+        );
+        let error = AppError::Network("Private request URL".into());
+        assert_eq!(polish_error_summary(&error), "Connection");
+        let error = AppError::LlmQuota("Resets in private-text".into());
+        assert_eq!(polish_error_summary(&error), "Quota");
+        let error = AppError::Api {
+            status: 500,
+            body: "Private model output".into(),
+        };
+        assert_eq!(polish_error_summary(&error), "Server (HTTP 500)");
+    }
+
+    #[test]
+    fn a_generic_429_does_not_count_as_quota() {
+        let error = AppError::Api {
+            status: 429,
+            body: r#"{"error":{"type":"rate_limit_exceeded"}}"#.into(),
+        };
+        assert_eq!(polish_failure_kind(&error), PolishFailureKind::RateLimited);
+        assert_eq!(
+            polish_failure_kind(&AppError::Api {
+                status: 429,
+                body: "Resets in 1m25s".into(),
+            }),
+            PolishFailureKind::Quota
+        );
+    }
+
+    #[test]
+    fn rejects_a_response_that_cleans_up_to_empty_markup() {
+        let error = require_polished_text(
+            PolishResponse {
+                polished_text: "【】".into(),
+            },
+            "普通听写",
+        )
+        .unwrap_err();
+        assert_eq!(polish_failure_kind(&error), PolishFailureKind::NoAnswer);
+    }
 
     #[test]
     fn classifies_polish_failures() {
@@ -207,7 +380,7 @@ mod tests {
                     status: 429,
                     body: String::new(),
                 },
-                Quota,
+                RateLimited,
             ),
             (
                 AppError::Api {
@@ -242,9 +415,12 @@ mod tests {
 
     #[test]
     fn rejects_a_success_response_with_only_whitespace() {
-        let error = require_polished_text(PolishResponse {
-            polished_text: " \n".into(),
-        })
+        let error = require_polished_text(
+            PolishResponse {
+                polished_text: " \n".into(),
+            },
+            "",
+        )
         .unwrap_err();
         assert_eq!(polish_failure_kind(&error), PolishFailureKind::NoAnswer);
     }

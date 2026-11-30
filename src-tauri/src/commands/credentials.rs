@@ -1,5 +1,6 @@
 use crate::credentials::{
-    CredentialSecretReader, CredentialSecretRemover, CredentialVault, SystemCredentialVault,
+    http_origin, CredentialSecretReader, CredentialSecretRemover, StoredCredential,
+    SystemCredentialVault,
 };
 use crate::storage;
 use serde::Serialize;
@@ -56,11 +57,24 @@ pub fn read_credential(
 }
 
 #[tauri::command]
+pub fn read_backup_credential(
+    window: Window,
+    provider: String,
+) -> Result<Option<StoredCredential>, String> {
+    ensure_main_window(&window)?;
+    let (namespace, provider) = validate_credential_target("llm-fallback".into(), provider)?;
+    SystemCredentialVault
+        .get_stored_credential(&namespace, &provider)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn set_credential(
     window: Window,
     namespace: String,
     provider: String,
     value: String,
+    origin: Option<String>,
 ) -> Result<(), String> {
     ensure_main_window(&window)?;
     let (namespace, provider) = validate_credential_target(namespace, provider)?;
@@ -70,8 +84,15 @@ pub fn set_credential(
             .remove_secret(&namespace, &provider)
             .map_err(|e| e.to_string())?;
     } else {
+        let origin = origin
+            .map(|origin| {
+                http_origin(&origin)
+                    .filter(|_| namespace == "llm-fallback")
+                    .ok_or("invalid backup credential origin")
+            })
+            .transpose()?;
         vault
-            .set_secret(&namespace, &provider, &value)
+            .set_secret_with_origin(&namespace, &provider, &value, origin)
             .map_err(|e| e.to_string())?;
     }
     let _ = window.emit(CREDENTIALS_CHANGED_EVENT, ());
@@ -173,6 +194,7 @@ fn validate_credential_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::credentials::CredentialVault;
     use anyhow::Result;
     use std::collections::HashMap;
     use std::sync::Mutex;

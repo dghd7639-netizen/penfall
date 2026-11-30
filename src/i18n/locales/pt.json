@@ -433,6 +433,7 @@
     "llmFallback": "Modelo de reserva",
     "llmFallbackDesc": "Usado quando o modelo principal esgota a cota, falha, excede o tempo limite ou não responde",
     "llmFallbackModelHint": "Escolha um modelo com uma cota separada da do modelo principal. Por exemplo, se o modelo principal começar com agy-cli/, escolha um modelo de outro canal.",
+    "llmFallbackKeyNeededForAddress": "Insira uma chave de API de reserva para este endereço.",
     "llmFallbackSelectProvider": "Selecione um provedor",
     "modelProbeFailed": "Falhou",
     "modelProbeProgress": "Testando {{done}}/{{total}}…",

@@ -2,6 +2,7 @@
 
 use pinyin::{ToPinyin, ToPinyinMulti};
 use serde::Serialize;
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::OnceLock;
@@ -66,6 +67,12 @@ pub struct LearnedCorrection {
     pub id: i64,
     pub pattern: String,
     pub replacement: String,
+}
+
+#[derive(Default)]
+struct SavedCorrections {
+    learned: Vec<LearnedCorrection>,
+    settled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -339,10 +346,8 @@ fn is_learnable_rule(pattern: &str, replacement: &str) -> bool {
     valid_side(pattern)
         && valid_side(replacement)
         && rule_key(pattern) != rule_key(replacement)
-        && !matches!(
-            (ascii_len(pattern), ascii_len(replacement)),
-            (Some(0..=2), Some(_)) | (Some(_), Some(0..=2))
-        )
+        && !matches!(ascii_len(pattern), Some(0..=2))
+        && !matches!(ascii_len(replacement), Some(0..=2))
         && !looks_like_ime_composition(pattern, replacement)
         && chinese_rule_sounds_alike(pattern, replacement)
 }
@@ -382,13 +387,79 @@ fn normalize_pinyin_syllable(syllable: &str) -> String {
     s
 }
 
+fn pinyin_initial_and_final(syllable: &str) -> (&str, Cow<'_, str>) {
+    // Pinyin writes vowel-only syllables with y/w and abbreviates some finals after consonants.
+    if let Some(vowels) = syllable.strip_prefix('y') {
+        let final_ = if vowels.starts_with('i') {
+            Cow::Borrowed(vowels)
+        } else if let Some(rest) = vowels.strip_prefix('u') {
+            Cow::Owned(format!("ü{rest}"))
+        } else {
+            Cow::Owned(format!("i{vowels}"))
+        };
+        return ("", final_);
+    }
+    if let Some(vowels) = syllable.strip_prefix('w') {
+        let final_ = if vowels.starts_with('u') {
+            Cow::Borrowed(vowels)
+        } else {
+            Cow::Owned(format!("u{vowels}"))
+        };
+        return ("", final_);
+    }
+    let first_vowel = syllable
+        .find(['a', 'e', 'i', 'o', 'u', 'ü', 'ê'])
+        .unwrap_or(0);
+    let (initial, vowels) = syllable.split_at(first_vowel);
+    let final_ = match (initial, vowels) {
+        ("j" | "q" | "x", vowels) if vowels.starts_with('u') => {
+            Cow::Owned(format!("ü{}", &vowels[1..]))
+        }
+        (_, "iu") => Cow::Borrowed("iou"),
+        (_, "ui") => Cow::Borrowed("uei"),
+        (_, "un") => Cow::Borrowed("uen"),
+        _ => Cow::Borrowed(vowels),
+    };
+    (initial, final_)
+}
+
+/// ASR can swap a single character for another with a close sound.
+fn single_syllables_sound_alike(left: &str, right: &str) -> bool {
+    if left == right {
+        return true;
+    }
+    let (left_initial, left_final) = pinyin_initial_and_final(left);
+    let (right_initial, right_final) = pinyin_initial_and_final(right);
+    (!left_initial.is_empty() && left_initial == right_initial) || left_final == right_final
+}
+
 /// A Chinese-to-Chinese rule is only a real misrecognition when the two sides sound alike;
 /// anything else is the user rewriting their wording. Rules with Latin text are not filtered.
 pub fn chinese_rule_sounds_alike(pattern: &str, replacement: &str) -> bool {
-    let pattern = trim_rule_side(pattern);
-    let replacement = trim_rule_side(replacement);
+    let mut pattern = trim_rule_side(pattern);
+    let mut replacement = trim_rule_side(replacement);
     if !is_only_cjk(pattern) || !is_only_cjk(replacement) {
         return true;
+    }
+    // The unchanged characters can provide context in a stored rule. Compare only the edit.
+    while let Some(c) = pattern
+        .chars()
+        .next()
+        .filter(|c| replacement.starts_with(*c))
+    {
+        pattern = &pattern[c.len_utf8()..];
+        replacement = &replacement[c.len_utf8()..];
+    }
+    while let Some(c) = pattern
+        .chars()
+        .next_back()
+        .filter(|c| replacement.ends_with(*c))
+    {
+        pattern = &pattern[..pattern.len() - c.len_utf8()];
+        replacement = &replacement[..replacement.len() - c.len_utf8()];
+    }
+    if pattern.is_empty() || replacement.is_empty() {
+        return false;
     }
     let left: Vec<String> = pattern
         .to_pinyin()
@@ -400,6 +471,12 @@ pub fn chinese_rule_sounds_alike(pattern: &str, replacement: &str) -> bool {
         .flatten()
         .map(|p| normalize_pinyin_syllable(p.plain()))
         .collect();
+    if pattern.chars().count() == 1 && replacement.chars().count() == 1 {
+        return match (left.as_slice(), right.as_slice()) {
+            ([left], [right]) => single_syllables_sound_alike(left, right),
+            _ => false,
+        };
+    }
     let longer = left.len().max(right.len());
     if longer == 0 || left.len().abs_diff(right.len()) > 1 {
         return false;
@@ -498,9 +575,9 @@ pub fn effective_rules<R: RulePair>(
 async fn record_learned_corrections(
     store: &crate::storage::DictionaryStore,
     corrections: Vec<Correction>,
-) -> Vec<LearnedCorrection> {
+) -> SavedCorrections {
     let dictionary = DictionaryRuleFilter::new(&store.entries().await);
-    let mut learned = Vec::new();
+    let mut saved = SavedCorrections::default();
     for correction in corrections {
         let pat_key = rule_key(&correction.pattern);
         let rep_key = rule_key(&correction.replacement);
@@ -524,17 +601,18 @@ async fn record_learned_corrections(
                         }
                     }
                 }
-                learned.push(LearnedCorrection {
+                saved.settled = true;
+                saved.learned.push(LearnedCorrection {
                     id,
                     pattern: correction.pattern,
                     replacement: correction.replacement,
                 });
             }
-            Err(error) if error.to_string() == "correction_duplicate" => {}
+            Err(error) if error.to_string() == "correction_duplicate" => saved.settled = true,
             Err(_) => tracing::warn!("Failed to save learned correction"),
         }
     }
-    learned
+    saved
 }
 
 fn looks_like_ime_composition(pattern: &str, replacement: &str) -> bool {
@@ -631,7 +709,7 @@ fn learn_from_edits(
     baseline: &mut String,
     inserted: &mut String,
     current: &str,
-    save: impl FnOnce(Vec<Correction>) -> usize,
+    save: impl FnOnce(Vec<Correction>) -> SavedCorrections,
 ) -> Option<usize> {
     let Some(region) = dictated_region(baseline, inserted, current) else {
         return Some(0);
@@ -644,12 +722,12 @@ fn learn_from_edits(
     if corrections.is_empty() {
         return Some(0);
     }
-    let count = save(corrections);
-    if count > 0 {
+    let saved = save(corrections);
+    if saved.settled {
         *baseline = current.to_string();
         *inserted = region.to_string();
     }
-    Some(count)
+    Some(saved.learned.len())
 }
 
 /// Normalize browser text serialization without merging words or collapsing paragraphs.
@@ -665,7 +743,9 @@ pub use platform::{keyboard_focus_pid, prepare_frontmost_app, stop_watching, wat
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use super::{learn_from_edits, normalize_text, record_learned_corrections, Correction};
+    use super::{
+        learn_from_edits, normalize_text, record_learned_corrections, Correction, SavedCorrections,
+    };
     use crate::storage::DictionaryStore;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant};
@@ -806,16 +886,15 @@ mod platform {
         });
     }
 
-    fn save_and_announce(app: &tauri::AppHandle, corrections: Vec<Correction>) -> usize {
+    fn save_and_announce(app: &tauri::AppHandle, corrections: Vec<Correction>) -> SavedCorrections {
         let store = app.state::<DictionaryStore>();
-        let learned =
-            tauri::async_runtime::block_on(record_learned_corrections(&store, corrections));
-        let count = learned.len();
-        if !learned.is_empty() {
+        let saved = tauri::async_runtime::block_on(record_learned_corrections(&store, corrections));
+        let count = saved.learned.len();
+        if count > 0 {
             tracing::info!("Learned {count} correction rule(s) from user edits");
-            let _ = app.emit("dictionary:learned", learned);
+            let _ = app.emit("dictionary:learned", &saved.learned);
         }
-        count
+        saved
     }
 
     mod ax {
@@ -1290,12 +1369,22 @@ mod tests {
         let save = |corrections: Vec<Correction>| {
             assert_eq!(
                 corrections
-                    .into_iter()
-                    .map(|correction| (correction.pattern, correction.replacement))
+                    .iter()
+                    .map(|correction| (correction.pattern.clone(), correction.replacement.clone()))
                     .collect::<Vec<_>>(),
                 [pair("结牙", "洁牙"), pair("绘画", "会话")]
             );
-            2
+            SavedCorrections {
+                settled: true,
+                learned: corrections
+                    .into_iter()
+                    .map(|correction| LearnedCorrection {
+                        id: 0,
+                        pattern: correction.pattern,
+                        replacement: correction.replacement,
+                    })
+                    .collect(),
+            }
         };
         assert_eq!(
             learn_from_edits(&mut baseline, &mut inserted, "请检查jie牙和会话模块", save),
@@ -1313,7 +1402,43 @@ mod tests {
     }
 
     #[test]
+    fn a_known_correction_advances_the_baseline_before_the_next_edit() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let store = crate::storage::DictionaryStore::new(":memory:".into()).unwrap();
+        runtime
+            .block_on(store.add_correction("同意", "通义"))
+            .unwrap();
+        let original = "同意千问";
+        let mut baseline = original.to_string();
+        let mut inserted = original.to_string();
+        let save = |corrections| runtime.block_on(record_learned_corrections(&store, corrections));
+
+        assert_eq!(
+            learn_from_edits(&mut baseline, &mut inserted, "通义千问", save),
+            Some(0)
+        );
+        assert_eq!(baseline, "通义千问");
+        assert_eq!(inserted, "通义千问");
+
+        assert_eq!(
+            learn_from_edits(&mut baseline, &mut inserted, "统一千问", save),
+            Some(1)
+        );
+        assert_eq!(baseline, "统一千问");
+        let rules = runtime.block_on(store.correction_rules()).unwrap();
+        let pairs = rules
+            .into_iter()
+            .map(|rule| (rule.pattern, rule.replacement))
+            .collect::<Vec<_>>();
+        assert_eq!(pairs, [pair("同意", "通义"), pair("通义", "统一")]);
+    }
+
+    #[test]
     fn ignores_junk_edits_inside_dictation() {
+        assert!(!is_learnable_rule("EC", "中文"));
         for (pattern, replacement) in [
             ("结牙", "jie牙"),
             ("jie", "洁"),
@@ -1406,7 +1531,9 @@ mod tests {
                 replacement: replacement.into(),
             });
         }
-        let saved = record_learned_corrections(&store, corrections).await;
+        let saved = record_learned_corrections(&store, corrections)
+            .await
+            .learned;
         assert_eq!(saved.len(), 2);
         assert_eq!(
             store
@@ -1464,10 +1591,21 @@ mod tests {
     #[test]
     fn chinese_rules_count_only_when_they_sound_alike() {
         for (pattern, replacement) in [
+            ("苏哈", "梭哈"),
+            ("再发", "待发"),
+            ("近警", "近简"),
+            ("听哪", "填哪"),
+            ("法超", "把超"),
+            ("部读", "部补"),
+            ("想一", "想几"),
+            ("娃娃", "娃花"),
             ("绘画", "会话"),
             ("起重", "启动"),
             ("真留", "蒸馏"),
             ("苍炎", "沧元"),
+            ("斗宝", "豆包"),
+            ("跟肩", "根尖"),
+            ("雅水", "牙髓"),
             ("黑梅斯", "hermes"),
             ("Connects", "codex"),
         ] {
@@ -1477,6 +1615,14 @@ mod tests {
             );
         }
         for (pattern, replacement) in [
+            ("论时", "论后"),
+            ("花蓄", "花接"),
+            ("候活", "候额"),
+            ("尖赘", "尖"),
+            ("有五", "有四"),
+            // Sharing an initial at each position is not enough for a multi-character edit.
+            ("苏听", "梭填"),
+            ("调高", "调低"),
             ("大家", "他"),
             ("一个", "上"),
             ("所有", "推送推文"),
@@ -1494,6 +1640,17 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_neighbour_does_not_make_an_opposite_rewrite_a_homophone() {
+        let baseline = "请把调高记下来";
+        let edited = "请把调低记下来";
+        assert!(!chinese_rule_sounds_alike("调高", "调低"));
+        assert!(learn(baseline, baseline, edited).is_empty());
+
+        let rules = [("调高", "调低")];
+        assert!(effective_rules(rules, &[]).is_empty());
+    }
+
+    #[test]
     fn effective_rules_keeps_newest_and_drops_cycles_and_rewrites() {
         let rules = [
             // Same pattern with several replacements (including trailing punctuation & case):
@@ -1502,12 +1659,13 @@ mod tests {
             ("Cloud", "Claud"),
             ("Cloud", "Claude"),
             ("cloud。", "claude"),
-            // Cycles: only the newest of each pair counts (and non-homophone Chinese pairs drop).
+            // Cycles keep only the newest valid rule. Changed parts without a similar sound drop.
             ("Codex", "Codes"),
             ("Codes", "Codex"),
             ("有四", "有五"),
             ("有五", "有四"),
             ("下载", "最新"),
+            ("调高", "调低"),
             ("最新", "下载"),
             ("国外", "世界顶尖"),
             ("世界顶尖", "国外"),
@@ -1523,6 +1681,9 @@ mod tests {
             ("起重", "启动"),
             ("真留", "蒸馏"),
             ("苍炎", "沧元"),
+            ("斗宝", "豆包"),
+            ("跟肩", "根尖"),
+            ("雅水", "牙髓"),
             ("黑梅斯", "hermes"),
         ];
         assert_eq!(
@@ -1530,11 +1691,13 @@ mod tests {
             vec![
                 ("Cloud", "Cluade"),
                 ("Codex", "Codes"),
-                ("有四", "有五"),
                 ("绘画", "会话"),
                 ("起重", "启动"),
                 ("真留", "蒸馏"),
                 ("苍炎", "沧元"),
+                ("斗宝", "豆包"),
+                ("跟肩", "根尖"),
+                ("雅水", "牙髓"),
                 ("黑梅斯", "hermes"),
             ]
         );
@@ -1574,7 +1737,8 @@ mod tests {
                 },
             ],
         )
-        .await;
+        .await
+        .learned;
 
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].pattern, "codes。");

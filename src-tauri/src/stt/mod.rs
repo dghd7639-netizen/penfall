@@ -69,6 +69,9 @@ pub enum TranscriptEvent {
 #[async_trait]
 pub trait SttProvider: Send + Sync {
     async fn connect(&mut self, config: &SttConfig) -> Result<(), AppError>;
+    fn rejected_vocabulary(&self) -> bool {
+        false
+    }
     async fn send_audio(&mut self, chunk: &[u8]) -> Result<(), AppError>;
     async fn recv_transcript(&mut self) -> Result<Option<TranscriptEvent>, AppError>;
     /// Disconnect and optionally return a final transcript (for file-based providers).

@@ -433,6 +433,7 @@
     "llmFallback": "Ersatzmodell",
     "llmFallbackDesc": "Wird verwendet, wenn das Hauptmodell sein Kontingent aufbraucht, fehlschlägt, das Zeitlimit überschreitet oder keine Antwort liefert",
     "llmFallbackModelHint": "Wähle ein Modell mit einem eigenen Kontingent. Wenn das Hauptmodell etwa mit agy-cli/ beginnt, verwende ein Modell aus einem anderen Kanal.",
+    "llmFallbackKeyNeededForAddress": "Gib einen Backup-API-Schlüssel für diese Adresse ein.",
     "llmFallbackSelectProvider": "Anbieter auswählen",
     "modelProbeFailed": "Fehlgeschlagen",
     "modelProbeProgress": "Teste {{done}}/{{total}}…",

@@ -3,6 +3,10 @@ import { act, render, screen, fireEvent, waitFor, cleanup, within } from '@testi
 import { LlmPane } from '../LlmPane'
 import * as tauri from '../../../lib/tauri'
 
+const FAKE_COPIED_TOKEN = 'fake-copied-token'
+const FAKE_BACKUP_TOKEN = 'fake-backup-token'
+const FAKE_MAIN_TOKEN = 'fake-main-token'
+
 // Mock Tauri
 vi.mock('../../../lib/tauri')
 
@@ -194,6 +198,11 @@ describe('LlmPane', () => {
 
     vi.clearAllMocks()
     vi.mocked(tauri.readCredential).mockResolvedValue(null)
+    vi.mocked(tauri.readBackupCredential).mockImplementation(async (provider) => {
+      const value = await tauri.readCredential('llm-fallback', provider)
+      return value ? { value, origin: null } : null
+    })
+    mockAppStore.setLlmModels.mockReset()
     vi.mocked(tauri.setCredential).mockResolvedValue(undefined)
     vi.mocked(tauri.getLlmModelCapability).mockResolvedValue('unknown')
     vi.mocked(tauri.getLatestMappingCandidate).mockResolvedValue(null)
@@ -278,6 +287,7 @@ describe('LlmPane', () => {
             'llm-fallback',
             'openai',
             mainKey,
+            'https://api.openai.com',
           )
         } else {
           expect(tauri.setCredential).not.toHaveBeenCalled()
@@ -290,6 +300,101 @@ describe('LlmPane', () => {
         })
       },
     )
+
+    it('does not search a different backup host with a key copied from the main service', async () => {
+      Object.assign(mockAppStore.config, {
+        llm_fallback_enabled: true,
+        llm_fallback_provider: 'openai',
+        llm_fallback_base_url: 'https://api.openai.com/v1',
+      })
+      vi.mocked(tauri.readCredential).mockResolvedValue(FAKE_COPIED_TOKEN)
+      vi.mocked(tauri.readBackupCredential).mockResolvedValue({
+        value: FAKE_COPIED_TOKEN,
+        origin: 'https://api.openai.com',
+      })
+      const { rerender } = render(<LlmPane />)
+
+      const backup = within(screen.getByRole('group', { name: 'Backup model' }))
+      const keyInput = backup.getByLabelText('API Key')
+      await waitFor(() => expect(keyInput).toHaveValue(FAKE_COPIED_TOKEN))
+      fireEvent.change(backup.getByLabelText('Base URL'), {
+        target: { value: 'https://backup.example/v1' },
+      })
+      Object.assign(mockAppStore.config, mockAppStore.updateConfig.mock.lastCall?.[0])
+      rerender(<LlmPane />)
+      await waitFor(() => expect(keyInput).toHaveValue(''))
+      expect(backup.getByText('settings.llmFallbackKeyNeededForAddress')).toBeInTheDocument()
+      expect(backup.getByTitle('Fetch models')).toBeDisabled()
+      fireEvent.click(backup.getByTitle('Fetch models'))
+      expect(tauri.fetchLlmModels).not.toHaveBeenCalled()
+
+      vi.mocked(tauri.fetchLlmModels).mockResolvedValue(['backup-model'])
+      fireEvent.change(keyInput, { target: { value: FAKE_BACKUP_TOKEN } })
+      fireEvent.blur(keyInput)
+      await waitFor(() => expect(tauri.setCredential).toHaveBeenCalled())
+      rerender(<LlmPane />)
+      fireEvent.click(backup.getByTitle('Fetch models'))
+      await waitFor(() =>
+        expect(tauri.fetchLlmModels).toHaveBeenCalledWith(
+          FAKE_BACKUP_TOKEN,
+          'openai',
+          'https://backup.example/v1',
+        ),
+      )
+    })
+
+    it('clears the backup model list and probe results when its service changes', async () => {
+      Object.assign(mockAppStore.config, {
+        llm_fallback_enabled: true,
+        llm_fallback_provider: 'deepseek',
+        llm_fallback_base_url: 'https://backup.example/v1',
+      })
+      vi.mocked(tauri.readCredential).mockResolvedValue(FAKE_BACKUP_TOKEN)
+      vi.mocked(tauri.fetchLlmModels).mockResolvedValue(['stale-backup-model'])
+      vi.mocked(tauri.benchLlmConnection).mockResolvedValue(42)
+      const { rerender } = render(<LlmPane />)
+      const backup = within(screen.getByRole('group', { name: 'Backup model' }))
+
+      await waitFor(() => expect(backup.getByTitle('Fetch models')).toBeEnabled())
+      fireEvent.click(backup.getByTitle('Fetch models'))
+      expect(await backup.findByText('42 ms')).toBeInTheDocument()
+      expect(backup.getByRole('listbox')).toBeInTheDocument()
+
+      mockAppStore.config.llm_fallback_base_url = 'https://new-backup.example/v1'
+      rerender(<LlmPane />)
+      await waitFor(() => {
+        expect(backup.queryByRole('listbox')).not.toBeInTheDocument()
+        expect(backup.queryByRole('button', { name: /models available/i })).not.toBeInTheDocument()
+      })
+    })
+
+    it('clears the main model list and probe results when its service changes', async () => {
+      mockAppStore.llmModels = ['stale-main-model']
+      mockAppStore.config.llm_model = 'stale-main-model'
+      mockAppStore.setLlmModels.mockImplementation((models) => {
+        mockAppStore.llmModels = models
+      })
+      vi.mocked(tauri.readCredential).mockResolvedValue(FAKE_MAIN_TOKEN)
+      vi.mocked(tauri.benchLlmConnection).mockResolvedValue(42)
+      vi.mocked(tauri.fetchLlmModels).mockResolvedValue(['stale-main-model'])
+      const { rerender } = render(<LlmPane />)
+      const main = within(document.body)
+
+      await waitFor(() => expect(main.getByTitle('Fetch models')).toBeEnabled())
+      fireEvent.click(main.getByRole('button', { name: /models available/i }))
+      fireEvent.click(main.getByTitle('Fetch models'))
+      expect(await main.findByText('42 ms')).toBeInTheDocument()
+      mockAppStore.llmModels = ['stale-main-model']
+      rerender(<LlmPane />)
+      expect(main.getByRole('listbox')).toBeInTheDocument()
+
+      mockAppStore.config.llm_base_url = 'https://new-main.example/v1'
+      rerender(<LlmPane />)
+      await waitFor(() => {
+        expect(main.queryByRole('listbox')).not.toBeInTheDocument()
+        expect(main.queryByRole('button', { name: /models available/i })).not.toBeInTheDocument()
+      })
+    })
 
     it('reads and writes the backup key separately even with the same provider', async () => {
       Object.assign(mockAppStore.config, {

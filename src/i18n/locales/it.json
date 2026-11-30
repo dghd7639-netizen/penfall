@@ -433,6 +433,7 @@
     "llmFallback": "Modello di riserva",
     "llmFallbackDesc": "Usato quando il modello principale esaurisce la quota, dà un errore, supera il tempo limite o non risponde",
     "llmFallbackModelHint": "Scegli un modello con una quota separata da quella del modello principale. Ad esempio, se il modello principale inizia con agy-cli/, scegli un modello di un altro canale.",
+    "llmFallbackKeyNeededForAddress": "Inserisci una chiave API di riserva per questo indirizzo.",
     "llmFallbackSelectProvider": "Seleziona un fornitore",
     "modelProbeFailed": "Non riuscito",
     "modelProbeProgress": "Test in corso {{done}}/{{total}}…",

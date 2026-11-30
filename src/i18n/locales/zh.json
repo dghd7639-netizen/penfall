@@ -431,6 +431,7 @@
     "llmFallback": "备用模型",
     "llmFallbackDesc": "主模型额度用完、出错、超时或没给出结果时，改用这个模型润色",
     "llmFallbackModelHint": "建议选不和主模型共用额度的模型（不同通道，比如主模型是 agy-cli/ 开头时不要选 agy-cli/ 开头的）",
+    "llmFallbackKeyNeededForAddress": "请为这个地址填写备用 API 密钥。",
     "llmFallbackSelectProvider": "选择服务商",
     "modelProbeFailed": "不通",
     "modelProbeProgress": "正在测试 {{done}}/{{total}}…",

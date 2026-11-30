@@ -1320,6 +1320,7 @@ pub fn run() {
             commands::config::update_config,
             commands::credentials::get_credential_status,
             commands::credentials::read_credential,
+            commands::credentials::read_backup_credential,
             commands::credentials::set_credential,
             commands::credentials::clear_credential,
             commands::credentials::migrate_legacy_credentials,

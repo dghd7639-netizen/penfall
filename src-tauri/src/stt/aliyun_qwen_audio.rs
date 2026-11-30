@@ -162,6 +162,7 @@ pub struct AliyunQwenAudioProvider {
     pending_audio: Vec<u8>,
     sent_audio_bytes: usize,
     finished_sentence_ids: HashSet<i64>,
+    rejected_vocabulary: bool,
     #[cfg(test)]
     url_override: Option<String>,
 }
@@ -180,6 +181,7 @@ impl AliyunQwenAudioProvider {
             pending_audio: Vec::with_capacity(AUDIO_CHUNK_BYTES),
             sent_audio_bytes: 0,
             finished_sentence_ids: HashSet::new(),
+            rejected_vocabulary: false,
             #[cfg(test)]
             url_override: None,
         }
@@ -276,6 +278,51 @@ impl AliyunQwenAudioProvider {
             .map_err(|error| AppError::Network(error.to_string()))
     }
 
+    /// A rejected task may close the socket, so every attempt starts with a fresh connection.
+    async fn start_task(
+        &mut self,
+        url: &str,
+        api_key: &str,
+        config: &SttConfig,
+        vocabulary_id: Option<&str>,
+    ) -> Result<Option<String>, AppError> {
+        let request = Self::build_request(url, api_key)?;
+        let (mut ws, _) = connect_async(request).await.map_err(map_connect_error)?;
+        self.task_id = Uuid::new_v4().simple().to_string();
+        let run_task = self.run_task_message(
+            config.sample_rate,
+            config.model.as_deref(),
+            &config.hotwords,
+            vocabulary_id,
+        );
+        Self::send_text(&mut ws, run_task).await?;
+
+        loop {
+            let next = tokio::time::timeout(TASK_START_TIMEOUT, ws.next())
+                .await
+                .map_err(|_| {
+                    AppError::Network("Qwen-Audio streaming task start timed out".to_string())
+                })?;
+            match next {
+                Some(Ok(Message::Text(text))) => match parse_server_message(&text)? {
+                    ServerEvent::TaskStarted => {
+                        self.ws = Some(ws);
+                        return Ok(None);
+                    }
+                    ServerEvent::Failed(message) => return Ok(Some(message)),
+                    _ => {}
+                },
+                Some(Ok(Message::Close(_))) | None => {
+                    return Err(AppError::Network(
+                        "Qwen-Audio streaming closed before the task started".to_string(),
+                    ));
+                }
+                Some(Err(error)) => return Err(AppError::Network(error.to_string())),
+                _ => {}
+            }
+        }
+    }
+
     async fn send_audio_frame(&mut self, audio: Vec<u8>) -> Result<(), AppError> {
         self.sent_audio_bytes += audio.len();
         let ws = self.ws.as_mut().ok_or_else(|| {
@@ -309,47 +356,35 @@ impl SttProvider for AliyunQwenAudioProvider {
         let url = endpoint_url(config.provider_region.as_deref())?;
         #[cfg(test)]
         let url = self.url_override.clone().unwrap_or(url);
-        let request = Self::build_request(&url, api_key)?;
-        let (ws, _) = connect_async(request).await.map_err(map_connect_error)?;
-
-        self.ws = Some(ws);
-        self.task_id = Uuid::new_v4().simple().to_string();
+        self.ws = None;
         self.pending_audio.clear();
         self.sent_audio_bytes = 0;
         self.finished_sentence_ids.clear();
+        self.rejected_vocabulary = false;
 
-        let run_task = self.run_task_message(
-            config.sample_rate,
-            config.model.as_deref(),
-            &config.hotwords,
-            config.vocabulary_id.as_deref(),
-        );
-        let ws = self.ws.as_mut().expect("just connected");
-        Self::send_text(ws, run_task).await?;
-
-        loop {
-            let next = tokio::time::timeout(TASK_START_TIMEOUT, ws.next())
-                .await
-                .map_err(|_| {
-                    AppError::Network("Qwen-Audio streaming task start timed out".to_string())
-                })?;
-            match next {
-                Some(Ok(Message::Text(text))) => match parse_server_message(&text)? {
-                    ServerEvent::TaskStarted => break,
-                    ServerEvent::Failed(message) => return Err(AppError::Config(message)),
-                    _ => {}
-                },
-                Some(Ok(Message::Close(_))) | None => {
-                    return Err(AppError::Network(
-                        "Qwen-Audio streaming closed before the task started".to_string(),
-                    ));
-                }
-                Some(Err(error)) => return Err(AppError::Network(error.to_string())),
-                _ => {}
+        let vocabulary_id = config.vocabulary_id.as_deref().filter(|id| {
+            !id.is_empty()
+                && super::aliyun_vocabulary::uses_vocabulary_list(config.model.as_deref())
+        });
+        if let Some(message) = self
+            .start_task(&url, api_key, config, vocabulary_id)
+            .await?
+        {
+            if vocabulary_id.is_none() {
+                return Err(AppError::Config(message));
+            }
+            self.rejected_vocabulary = true;
+            tracing::info!("Aliyun hot word list rejected during startup; retrying without it");
+            if let Some(message) = self.start_task(&url, api_key, config, None).await? {
+                return Err(AppError::Config(message));
             }
         }
         tracing::info!("Aliyun Qwen-Audio streaming task started");
         Ok(())
+    }
+
+    fn rejected_vocabulary(&self) -> bool {
+        self.rejected_vocabulary
     }
 
     async fn send_audio(&mut self, chunk: &[u8]) -> Result<(), AppError> {
@@ -705,6 +740,62 @@ mod tests {
             ..Default::default()
         };
         provider.connect(&config).await.unwrap();
+        provider.close_probe().await;
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn rejected_vocabulary_id_retries_run_task_without_the_id() {
+        const FAKE_API_KEY: &str = "fake-aliyun-key";
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+            let first = ws.next().await.unwrap().unwrap().into_text().unwrap();
+            let first: serde_json::Value = serde_json::from_str(&first).unwrap();
+            assert_eq!(first["header"]["action"], "run-task");
+            assert_eq!(
+                first["payload"]["parameters"]["vocabulary_id"],
+                "stale-vocabulary"
+            );
+
+            ws.send(Message::Text(
+                r#"{"header":{"event":"task-failed","error_code":"InvalidVocabularyId","error_message":"not found"}}"#.into(),
+            ))
+            .await
+            .unwrap();
+
+            drop(ws);
+            let (stream, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+                .await
+                .expect("the rejected vocabulary task should be retried")
+                .unwrap();
+            let mut ws = accept_async(stream).await.unwrap();
+            let retry = ws.next().await.unwrap().unwrap().into_text().unwrap();
+            let retry: serde_json::Value = serde_json::from_str(&retry).unwrap();
+            assert_eq!(retry["header"]["action"], "run-task");
+            assert_ne!(retry["header"]["task_id"], first["header"]["task_id"]);
+            assert!(retry["payload"]["parameters"]["vocabulary_id"].is_null());
+            ws.send(Message::Text(
+                r#"{"header":{"event":"task-started"},"payload":{}}"#.into(),
+            ))
+            .await
+            .unwrap();
+            assert!(matches!(ws.next().await, Some(Ok(Message::Close(_)))));
+        });
+
+        let mut provider = AliyunQwenAudioProvider::new();
+        provider.url_override = Some(format!("ws://{addr}"));
+        let config = SttConfig {
+            api_key: FAKE_API_KEY.into(),
+            provider_region: Some(region_setting("china-mainland", "ws-test")),
+            model: Some("fun-asr-realtime".into()),
+            vocabulary_id: Some("stale-vocabulary".into()),
+            ..Default::default()
+        };
+        provider.connect(&config).await.unwrap();
+        assert!(provider.rejected_vocabulary());
         provider.close_probe().await;
         server.await.unwrap();
     }

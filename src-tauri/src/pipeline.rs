@@ -12,8 +12,9 @@ use crate::credentials::{
     resolve_llm_config_secret, resolve_stt_config_secret, SystemCredentialVault,
 };
 use crate::llm::polish_fallback::{
-    finish_primary_attempt, polish_failure_kind, polish_with_backup, require_polished_text,
-    resolve_backup_config, usable_backup, PolishFailureKind, QuotaCooldowns,
+    finish_primary_attempt, polish_error_summary, polish_failure_kind, polish_with_backup,
+    require_polished_text, resolve_backup_config, usable_backup, BackupReason, PolishFailureKind,
+    QuotaCooldowns,
 };
 use crate::llm::{self, LlmConfig, PolishRequest};
 use crate::output;
@@ -256,6 +257,10 @@ fn clean_dictation_may_skip_polish(
         && !(config.context_adaptation_enabled
             && family == crate::app_detector::types::ContextFamily::Email)
         && !has_vocabulary
+}
+
+fn has_polish_route(polish_enabled: bool, primary_usable: bool, backup_usable: bool) -> bool {
+    polish_enabled && (primary_usable || backup_usable)
 }
 
 /// The text to offer for copying: the result when there is one, otherwise the
@@ -1506,6 +1511,19 @@ impl PipelineHandle {
             provider.connect(&stt_config),
         )
         .await;
+        if provider.rejected_vocabulary() {
+            if let (Some(model), Some(id)) = (
+                stt_config.model.as_deref(),
+                stt_config.vocabulary_id.as_deref(),
+            ) {
+                stt::aliyun_vocabulary::invalidate_cached_vocabulary_and_sync(
+                    &self.app_handle,
+                    stt_config.provider_region.as_deref(),
+                    model,
+                    id,
+                );
+            }
+        }
         let capture_ready_at = match startup_result {
             Ok(capture_ready_at) => capture_ready_at,
             Err(error) => {
@@ -1521,7 +1539,7 @@ impl PipelineHandle {
                             .to_string()
                     }
                 };
-                tracing::error!("Recording startup failed: {}", message);
+                tracing::error!("Recording startup failed");
                 handle.stop();
                 let _ = self.app_handle.emit("pipeline:error", message);
                 *self
@@ -2339,10 +2357,29 @@ impl PipelineHandle {
         };
 
         // Check if polish is enabled and API key / token is available
-        if !config.polish_enabled
-            || (config.llm_provider != "cloud"
-                && !llm::has_usable_provider_credentials(&config.llm_provider, &llm_api_key))
+        let primary_usable =
+            llm::has_usable_provider_credentials(&config.llm_provider, &llm_api_key);
+        // Ask also calls polish_text for drafts. Keep those requests on its configured model.
+        let fallback_allowed = voice_mode != crate::voice_intent::VoiceMode::Ask;
+        let load_backup = || resolve_backup_config(config, &SystemCredentialVault);
+        let backup_without_primary = if config.polish_enabled && fallback_allowed && !primary_usable
         {
+            load_backup()
+        } else {
+            None
+        };
+        let missing_key_backup = usable_backup(
+            backup_without_primary.as_ref(),
+            self.abort_flag.load(Ordering::SeqCst),
+            false,
+        );
+        // With no backup, Cloud still reports the existing sign-in error itself.
+        let can_try_primary = primary_usable || config.llm_provider == "cloud";
+        if !has_polish_route(
+            config.polish_enabled,
+            can_try_primary,
+            missing_key_backup.is_some(),
+        ) {
             if selected_text_command_requires_llm(selected_text.as_deref())
                 || voice_intent_requires_generated_output(voice_intent.kind)
             {
@@ -2436,10 +2473,8 @@ impl PipelineHandle {
             max_tokens: 4096,
             temperature: 0.3,
         };
-        // Ask also calls polish_text for drafts. Keep those requests on its configured model.
-        let fallback_allowed = voice_mode != crate::voice_intent::VoiceMode::Ask;
-        let load_backup = || resolve_backup_config(config, &SystemCredentialVault);
-        let cooling_down = fallback_allowed
+        let cooling_down = primary_usable
+            && fallback_allowed
             && config.llm_fallback_enabled
             && self
                 .polish_quota_cooldowns
@@ -2480,9 +2515,12 @@ impl PipelineHandle {
             voice_intent: voice_intent.clone(),
         };
 
-        let (polish_result, streaming_report) = if let Some(backup) = cooldown_backup {
+        let direct_backup = missing_key_backup
+            .map(|backup| (backup, BackupReason::MissingPrimaryCredentials))
+            .or_else(|| cooldown_backup.map(|backup| (backup, BackupReason::QuotaCooldown)));
+        let (polish_result, streaming_report) = if let Some((backup, reason)) = direct_backup {
             (
-                polish_with_backup(backup, &req, &self.shared_client, None).await,
+                polish_with_backup(backup, &req, &self.shared_client, reason).await,
                 None,
             )
         } else {
@@ -2533,8 +2571,9 @@ impl PipelineHandle {
                 Some(worker) => worker.finish().await,
                 None => None,
             };
-            let primary_result = if fallback_allowed {
-                primary_result.and_then(require_polished_text)
+            let typed_while_streaming = report.as_ref().is_some_and(|r| r.has_inserted_text());
+            let primary_result = if fallback_allowed && !typed_while_streaming {
+                primary_result.and_then(|response| require_polished_text(response, provider_text))
             } else {
                 primary_result
             };
@@ -2551,7 +2590,7 @@ impl PipelineHandle {
                 let backup = usable_backup(
                     backup_after_failure.as_ref(),
                     self.abort_flag.load(Ordering::SeqCst),
-                    report.as_ref().is_some_and(|r| r.has_inserted_text()),
+                    typed_while_streaming,
                 );
                 if backup.is_some() {
                     crate::error::emit_cloud_session_invalid(&self.app_handle, error);
@@ -2842,7 +2881,10 @@ impl PipelineHandle {
                 crate::error::emit_cloud_session_invalid(&self.app_handle, &e);
                 if let Some(report) = streaming_report.as_ref() {
                     if report.has_inserted_text() {
-                        tracing::error!("LLM polish failed after partial streaming insert: {}", e);
+                        tracing::error!(
+                            "LLM polish failed after partial streaming insert: {}",
+                            polish_error_summary(&e)
+                        );
                         let _ = self
                             .app_handle
                             .emit("pipeline:error", llm_polish_user_error(&e));
@@ -2878,7 +2920,7 @@ impl PipelineHandle {
                     tracing::info!("Pipeline aborted after LLM error, skipping output");
                     return PolishTextOutcome::normal(String::new(), elapsed);
                 }
-                tracing::error!("LLM polish failed: {}", e);
+                tracing::error!("LLM polish failed: {}", polish_error_summary(&e));
                 let _ = self
                     .app_handle
                     .emit("pipeline:error", llm_polish_user_error(&e));
@@ -3377,6 +3419,14 @@ impl PipelineHandle {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicU64};
+
+    #[test]
+    fn polish_can_proceed_with_only_backup_credentials() {
+        assert!(has_polish_route(true, false, true));
+        assert!(!has_polish_route(true, false, false));
+        assert!(!has_polish_route(false, false, true));
+        assert!(has_polish_route(true, true, false));
+    }
 
     #[test]
     fn preparing_state_serializes_for_frontend() {

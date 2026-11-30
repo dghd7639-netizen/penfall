@@ -175,13 +175,13 @@ fn load_clips(dir: &Path) -> Vec<Clip> {
     clips
 }
 
-/// Streams one clip to one model at `speed` times real time, the way Penfall does.
+/// Streams one clip to one model at the requested pace, the way Penfall does.
 async fn transcribe(
     model: &str,
     clip: &Clip,
     settings: &Settings,
     hotwords: &[String],
-    speed: f64,
+    chunk_interval: Duration,
 ) -> Outcome {
     let fail = |error: String| Outcome {
         text: String::new(),
@@ -215,7 +215,7 @@ async fn transcribe(
 
     let mut text = String::new();
     let mut chunks = clip.pcm.chunks(CHUNK_BYTES);
-    let mut ticker = tokio::time::interval(Duration::from_secs_f64(0.1 / speed));
+    let mut ticker = tokio::time::interval(chunk_interval);
     loop {
         tokio::select! {
             _ = ticker.tick() => match chunks.next() {
@@ -298,14 +298,26 @@ fn main() {
                     .collect();
             }
             "--speed" => {
-                speed = args
+                let Some(value) = args
                     .next()
-                    .and_then(|s| s.parse().ok())
-                    .expect("--speed needs a number");
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .filter(|speed| speed.is_finite() && *speed > 0.0)
+                else {
+                    eprintln!("--speed must be a finite number greater than zero");
+                    std::process::exit(2);
+                };
+                speed = value;
             }
             other => dir = Some(PathBuf::from(other)),
         }
     }
+    let Some(chunk_interval) = Duration::try_from_secs_f64(0.1 / speed)
+        .ok()
+        .filter(|interval| !interval.is_zero())
+    else {
+        eprintln!("--speed is outside the supported range for streaming audio");
+        std::process::exit(2);
+    };
     let dir = dir.expect("usage: asr_compare <folder> [--models a,b,c] [--speed 1]");
     let settings = load_settings();
     let hotwords: Vec<String> = std::fs::read_to_string(dir.join("hotwords.txt"))
@@ -342,7 +354,7 @@ fn main() {
         let outcomes = runtime.block_on(futures_util::future::join_all(
             models
                 .iter()
-                .map(|m| transcribe(m, clip, &settings, &hotwords, speed)),
+                .map(|m| transcribe(m, clip, &settings, &hotwords, chunk_interval)),
         ));
         results.push(outcomes);
     }

@@ -433,6 +433,7 @@
     "llmFallback": "予備モデル",
     "llmFallbackDesc": "メインモデルの利用枠が尽きた場合、エラーやタイムアウトが発生した場合、または結果が返らない場合に使います",
     "llmFallbackModelHint": "メインモデルと利用枠を共有しないモデルを選んでください。たとえば、メインモデル名が agy-cli/ で始まる場合は、別のチャネルのモデルを選びます。",
+    "llmFallbackKeyNeededForAddress": "このアドレス用の予備 API キーを入力してください。",
     "llmFallbackSelectProvider": "プロバイダーを選択",
     "modelProbeFailed": "失敗",
     "modelProbeProgress": "テスト中 {{done}}/{{total}}…",

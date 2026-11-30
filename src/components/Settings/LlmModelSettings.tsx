@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CheckCircle2, XCircle, Loader2, Search, Crown, ChevronDown } from 'lucide-react'
 import { useAppStore } from '../../stores/appStore'
@@ -9,7 +9,14 @@ import {
   ONBOARDING_LLM_PROVIDERS,
   llmProviderRequiresApiKey,
 } from '../../lib/constants'
-import { benchLlmConnection, fetchLlmModels, readCredential, setCredential } from '../../lib/tauri'
+import { httpOrigin } from '../../lib/http-origin'
+import {
+  benchLlmConnection,
+  fetchLlmModels,
+  readBackupCredential,
+  readCredential,
+  setCredential,
+} from '../../lib/tauri'
 import { FormField } from './shared/FormField'
 
 /** How many models are tested at once after a search. */
@@ -65,31 +72,51 @@ export function LlmModelSettings({
   const [credentialErrorMessage, setCredentialErrorMessage] = useState<string | null>(null)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const credentialSaveRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [llmApiKey, setLlmApiKey] = useState(legacyApiKey)
+  const [credential, setCredentialState] = useState<{
+    provider: string
+    value: string
+    origin: string | null
+  } | null>(null)
   const credentialEdited = useRef(false)
   const searchRunRef = useRef(0)
+  const activeConnectionTest = useRef<symbol | null>(null)
+  const currentCredential = preparingKey || credential?.provider !== provider ? null : credential
+  const copiedKeyMismatch =
+    currentCredential?.origin != null && currentCredential.origin !== httpOrigin(baseUrl)
+  const llmApiKey = copiedKeyMismatch ? '' : (currentCredential?.value ?? legacyApiKey)
+  const serviceKey = currentCredential || legacyApiKey ? llmApiKey : undefined
+  const previousService = useRef({ provider, baseUrl, key: serviceKey })
 
   useEffect(() => {
     credentialEdited.current = false
     if (preparingKey || isCloud || !requiresApiKey) {
-      setLlmApiKey('')
+      setCredentialState(null)
       setCredentialErrorMessage(null)
       return
     }
 
     let cancelled = false
-    setLlmApiKey(legacyApiKey)
+    setCredentialState(null)
     setCredentialErrorMessage(null)
-    readCredential(namespace, provider)
-      .then((secret) => {
-        if (!cancelled && !credentialEdited.current) setLlmApiKey(legacyApiKey || secret || '')
+    const read = backup
+      ? readBackupCredential(provider)
+      : readCredential(namespace, provider).then((value) => ({ value, origin: null }))
+    read
+      .then((stored) => {
+        if (!cancelled && !credentialEdited.current) {
+          setCredentialState({
+            provider,
+            value: legacyApiKey || stored?.value || '',
+            origin: stored?.origin ?? null,
+          })
+        }
       })
-      .catch((error) => console.error('[credentials] failed to read LLM credential', error))
+      .catch(() => console.error('[credentials] failed to read LLM credential'))
 
     return () => {
       cancelled = true
     }
-  }, [legacyApiKey, namespace, provider, isCloud, requiresApiKey, preparingKey])
+  }, [backup, legacyApiKey, namespace, provider, isCloud, requiresApiKey, preparingKey])
 
   const persistLlmCredential = useCallback(
     (value: string, delayMs = 350) => {
@@ -102,7 +129,7 @@ export function LlmModelSettings({
           .catch((error) => {
             const message = error instanceof Error ? error.message : String(error)
             setCredentialErrorMessage(message)
-            console.error('[credentials] failed to save LLM credential', error)
+            console.error('[credentials] failed to save LLM credential')
           })
       }, delayMs)
     },
@@ -181,6 +208,7 @@ export function LlmModelSettings({
   )
 
   const handleSearchModels = async () => {
+    if (requiresApiKey && !llmApiKey.trim()) return
     cancelModelProbes()
     const list = await doFetchModels(llmApiKey, provider, baseUrl, true)
     if (list && list.length > 0) {
@@ -189,14 +217,29 @@ export function LlmModelSettings({
   }
 
   // Discard in-flight results when this service changes or the pane closes.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const previous = previousService.current
+    previousService.current = { provider, baseUrl, key: serviceKey }
+    if (
+      previous.provider !== provider ||
+      previous.baseUrl !== baseUrl ||
+      (previous.key !== serviceKey && (previous.key !== undefined || credentialEdited.current))
+    ) {
+      setModels([])
+      setModelMenuOpen(false)
+      setModelsError(null)
+    }
     cancelModelProbes()
     setFetchingModels(false)
     return () => {
+      if (activeConnectionTest.current) {
+        activeConnectionTest.current = null
+        setLlmTestStatus('idle')
+      }
       searchRunRef.current += 1
       probeRunRef.current += 1
     }
-  }, [cancelModelProbes, provider, baseUrl, llmApiKey])
+  }, [cancelModelProbes, provider, baseUrl, serviceKey, setLlmTestStatus, setModels])
 
   // Preserve automatic discovery for the main service when its list is empty.
   useEffect(() => {
@@ -216,12 +259,14 @@ export function LlmModelSettings({
   }, [backup, baseUrl, provider, doFetchModels, isCloud, llmApiKey, models.length, requiresApiKey])
 
   const handleTest = async () => {
+    const run = Symbol()
+    activeConnectionTest.current = run
     setLlmTestStatus('testing')
     setLlmLatencyMs(null)
     setTestErrorMessage(null)
     try {
       const ms = await benchLlmConnection(llmApiKey, provider, baseUrl, model)
-      console.log('[LLM Test] Received latency:', ms, 'type:', typeof ms)
+      if (activeConnectionTest.current !== run) return
       setLlmLatencyMs(ms)
       setLlmTestStatus('success')
       // A working connection is the moment to offer the provider's models.
@@ -229,9 +274,11 @@ export function LlmModelSettings({
         void doFetchModels(llmApiKey, provider, baseUrl, true)
       }
     } catch (err) {
-      console.error('[LLM Test] Error:', err)
+      if (activeConnectionTest.current !== run) return
       setTestErrorMessage(err instanceof Error ? err.message : typeof err === 'string' ? err : null)
       setLlmTestStatus('error')
+    } finally {
+      if (activeConnectionTest.current === run) activeConnectionTest.current = null
     }
   }
 
@@ -355,7 +402,7 @@ export function LlmModelSettings({
                   value={llmApiKey}
                   onChange={(e) => {
                     credentialEdited.current = true
-                    setLlmApiKey(e.target.value)
+                    setCredentialState({ provider, value: e.target.value, origin: null })
                     persistLlmCredential(e.target.value)
                     resetConnectionTest()
                     setCredentialErrorMessage(null)
@@ -370,6 +417,10 @@ export function LlmModelSettings({
               {credentialErrorMessage ? (
                 <p className="text-[11px] text-error mt-1.5">
                   {t('settings.credentialSaveFailed', { details: credentialErrorMessage })}
+                </p>
+              ) : copiedKeyMismatch ? (
+                <p className="text-[11px] text-text-secondary mt-1.5">
+                  {t('settings.llmFallbackKeyNeededForAddress')}
                 </p>
               ) : (
                 <p className="text-[11px] text-text-tertiary mt-1.5">
@@ -412,7 +463,7 @@ export function LlmModelSettings({
                   probingModels ||
                   !provider ||
                   !baseUrl ||
-                  (requiresApiKey && !llmApiKey)
+                  (requiresApiKey && !llmApiKey.trim())
                 }
                 className="px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-secondary cursor-pointer hover:border-border-focus disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5 whitespace-nowrap"
                 title={t('settings.fetchModels')}
