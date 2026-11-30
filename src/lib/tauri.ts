@@ -171,29 +171,34 @@ export interface CredentialStatus {
   storage: 'unavailable' | 'os-vault' | 'session-only' | 'legacy-warning'
 }
 
+type CredentialNamespace = 'stt' | 'llm' | 'llm-fallback'
+
 export async function getCredentialStatus(
-  namespace: 'stt' | 'llm',
+  namespace: CredentialNamespace,
   provider: string,
 ): Promise<CredentialStatus> {
   return invoke('get_credential_status', { namespace, provider })
 }
 
 export async function readCredential(
-  namespace: 'stt' | 'llm',
+  namespace: CredentialNamespace,
   provider: string,
 ): Promise<string | null> {
   return invoke('read_credential', { namespace, provider })
 }
 
 export async function setCredential(
-  namespace: 'stt' | 'llm',
+  namespace: CredentialNamespace,
   provider: string,
   value: string,
 ): Promise<void> {
   return invoke('set_credential', { namespace, provider, value })
 }
 
-export async function clearCredential(namespace: 'stt' | 'llm', provider: string): Promise<void> {
+export async function clearCredential(
+  namespace: CredentialNamespace,
+  provider: string,
+): Promise<void> {
   return invoke('clear_credential', { namespace, provider })
 }
 

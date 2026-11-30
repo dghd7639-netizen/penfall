@@ -1,12 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAppStore } from '../../stores/appStore'
-import type { PolishStyle } from '../../stores/appStore'
-import { hasManagedCloudAccess, useAuthStore } from '../../stores/authStore'
-import { LLM_PROVIDERS, LLM_DEFAULT_CONFIG, llmProviderRequiresApiKey } from '../../lib/constants'
+import type { LlmProvider, PolishStyle } from '../../stores/appStore'
+import { llmProviderRequiresApiKey } from '../../lib/constants'
 import {
-  benchLlmConnection,
-  fetchLlmModels,
   getLatestMappingCandidate,
   listCustomAppMappings,
   readCredential,
@@ -15,66 +12,25 @@ import {
 import type { CustomAppMappingView, MappingCandidateView } from '../../lib/tauri'
 import { FormField } from './shared/FormField'
 import { Toggle } from './shared/Toggle'
-import {
-  CheckCircle2,
-  XCircle,
-  Loader2,
-  Search,
-  Crown,
-  ChevronDown,
-  MoreHorizontal,
-} from 'lucide-react'
+import { ChevronDown, MoreHorizontal } from 'lucide-react'
 import { AppLogo } from '../AppLogo'
 import { ContextAdaptationApps } from './ContextAdaptationApps'
 import { TranslationTargets } from './TranslationTargets'
 import { AppStyleMappingDialog } from './AppStyleMappingDialog'
 import { ManageAppMappingsDialog } from './ManageAppMappingsDialog'
 import { SkipPolishSetting } from './SkipPolishSetting'
-
-/** How many models are tested at once after a search. */
-const MODEL_PROBE_CONCURRENCY = 4
-
-type ModelProbe =
-  | { status: 'queued' }
-  | { status: 'testing' }
-  | { status: 'ok'; ms: number }
-  | { status: 'error'; message: string }
+import { LlmModelSettings } from './LlmModelSettings'
 
 export function LlmPane() {
   const config = useAppStore((s) => s.config)
   const updateConfig = useAppStore((s) => s.updateConfig)
-  const llmTestStatus = useAppStore((s) => s.llmTestStatus)
-  const setLlmTestStatus = useAppStore((s) => s.setLlmTestStatus)
-  const llmLatencyMs = useAppStore((s) => s.llmLatencyMs)
-  const setLlmLatencyMs = useAppStore((s) => s.setLlmLatencyMs)
   const lastContext = useAppStore((s) => s.lastContext)
-  const { user } = useAuthStore()
-  const hasCloudAccess = useAuthStore(hasManagedCloudAccess)
   const { t } = useTranslation()
 
-  const isCloud = config.llm_provider === 'cloud'
-  const requiresApiKey = llmProviderRequiresApiKey(config.llm_provider)
   const polishPromptLength = config.polish_custom_prompt.length
   const hasCustomPolishConfig = config.polish_custom_prompt.trim().length > 0
-  const goUpgrade = () => {
-    window.location.hash = '#/upgrade'
-  }
-
-  const models = useAppStore((s) => s.llmModels)
-  const setModels = useAppStore((s) => s.setLlmModels)
-  const [fetchingModels, setFetchingModels] = useState(false)
-  const [modelsError, setModelsError] = useState<string | null>(null)
-  const [modelMenuOpen, setModelMenuOpen] = useState(false)
-  const [modelProbes, setModelProbes] = useState<Record<string, ModelProbe>>({})
-  const [probingModels, setProbingModels] = useState(false)
-  // Bumped to abandon a running batch of model tests (a new search, or new credentials).
-  const probeRunRef = useRef(0)
-  const [testErrorMessage, setTestErrorMessage] = useState<string | null>(null)
-  const [credentialErrorMessage, setCredentialErrorMessage] = useState<string | null>(null)
   const [polishAdvancedOpen, setPolishAdvancedOpen] = useState(hasCustomPolishConfig)
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const credentialSaveRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [llmApiKey, setLlmApiKey] = useState(config.llm_api_key)
+  const [copyingBackupKeyFor, setCopyingBackupKeyFor] = useState<LlmProvider | null>(null)
   const [mappingCandidate, setMappingCandidate] = useState<MappingCandidateView | null>(null)
   const [appMappings, setAppMappings] = useState<CustomAppMappingView[]>([])
   const [appStyleMenuOpen, setAppStyleMenuOpen] = useState(false)
@@ -141,452 +97,59 @@ export function LlmPane() {
     if (hasCustomPolishConfig) setPolishAdvancedOpen(true)
   }, [hasCustomPolishConfig])
 
-  useEffect(() => {
-    if (isCloud || !requiresApiKey) {
-      setLlmApiKey('')
-      setCredentialErrorMessage(null)
+  const copyBackupKey = async (provider: LlmProvider) => {
+    setCopyingBackupKeyFor(provider)
+    try {
+      const secret = await readCredential('llm', provider)
+      if (secret?.trim() && !(await readCredential('llm-fallback', provider))?.trim()) {
+        await setCredential('llm-fallback', provider, secret)
+      }
+    } catch {
+      console.warn('[credentials] failed to copy LLM credential to backup')
+    } finally {
+      setCopyingBackupKeyFor((current) => (current === provider ? null : current))
+    }
+  }
+
+  const handleBackupToggle = (checked: boolean) => {
+    const provider = config.llm_provider
+    if (!checked || config.llm_fallback_provider || provider === 'cloud') {
+      updateConfig({ llm_fallback_enabled: checked })
       return
     }
-
-    let cancelled = false
-    const legacyApiKey = config.llm_api_key
-    setLlmApiKey(legacyApiKey)
-    setCredentialErrorMessage(null)
-    readCredential('llm', config.llm_provider)
-      .then((secret) => {
-        if (!cancelled) setLlmApiKey(legacyApiKey || secret || '')
-      })
-      .catch((error) => console.error('[credentials] failed to read LLM credential', error))
-
-    return () => {
-      cancelled = true
+    if (llmProviderRequiresApiKey(provider) && copyingBackupKeyFor !== provider) {
+      void copyBackupKey(provider)
     }
-  }, [config.llm_api_key, config.llm_provider, isCloud, requiresApiKey])
-
-  const persistLlmCredential = useCallback(
-    (value: string, delayMs = 350) => {
-      if (isCloud || !requiresApiKey) return
-      if (credentialSaveRef.current) clearTimeout(credentialSaveRef.current)
-      credentialSaveRef.current = setTimeout(() => {
-        credentialSaveRef.current = null
-        setCredential('llm', config.llm_provider, value)
-          .then(() => setCredentialErrorMessage(null))
-          .catch((error) => {
-            const message = error instanceof Error ? error.message : String(error)
-            setCredentialErrorMessage(message)
-            console.error('[credentials] failed to save LLM credential', error)
-          })
-      }, delayMs)
-    },
-    [config.llm_provider, isCloud, requiresApiKey],
-  )
-
-  const doFetchModels = useCallback(
-    async (apiKey: string, provider: string, baseUrl: string, manual = false) => {
-      if (!baseUrl) return null
-      setFetchingModels(true)
-      if (manual) setModelsError(null)
-      try {
-        const list = await fetchLlmModels(apiKey, provider, baseUrl)
-        setModels(list)
-        setModelsError(null)
-        if (manual) setModelMenuOpen(true)
-        return list
-      } catch (error) {
-        // Keep any cached list: clearing it would re-trigger the auto-fetch effect below.
-        if (manual) {
-          setModelsError(
-            error instanceof Error ? error.message : typeof error === 'string' ? error : '',
-          )
-        }
-        return null
-      } finally {
-        setFetchingModels(false)
-      }
-    },
-    [setModels],
-  )
-
-  const cancelModelProbes = useCallback(() => {
-    probeRunRef.current += 1
-    setModelProbes({})
-    setProbingModels(false)
-  }, [])
-
-  // Sends the one-token connection test to every listed model, a few at a time.
-  const probeModels = useCallback(
-    async (list: string[], apiKey: string, provider: string, baseUrl: string) => {
-      const run = ++probeRunRef.current
-      const isCurrent = () => probeRunRef.current === run
-      setModelProbes(Object.fromEntries(list.map((m) => [m, { status: 'queued' } as ModelProbe])))
-      setProbingModels(list.length > 0)
-
-      let next = 0
-      const worker = async () => {
-        while (isCurrent() && next < list.length) {
-          const model = list[next++]
-          setModelProbes((probes) => ({ ...probes, [model]: { status: 'testing' } }))
-          let result: ModelProbe
-          try {
-            result = {
-              status: 'ok',
-              ms: await benchLlmConnection(apiKey, provider, baseUrl, model),
-            }
-          } catch (error) {
-            result = {
-              status: 'error',
-              message: error instanceof Error ? error.message : String(error ?? ''),
-            }
-          }
-          if (!isCurrent()) return
-          setModelProbes((probes) => ({ ...probes, [model]: result }))
-        }
-      }
-      await Promise.all(
-        Array.from({ length: Math.min(MODEL_PROBE_CONCURRENCY, list.length) }, worker),
-      )
-      if (isCurrent()) setProbingModels(false)
-    },
-    [],
-  )
-
-  const handleSearchModels = async () => {
-    cancelModelProbes()
-    const list = await doFetchModels(llmApiKey, config.llm_provider, config.llm_base_url, true)
-    if (list && list.length > 0) {
-      await probeModels(list, llmApiKey, config.llm_provider, config.llm_base_url)
-    }
+    updateConfig({
+      llm_fallback_enabled: true,
+      llm_fallback_provider: provider,
+      llm_fallback_base_url: config.llm_base_url,
+      llm_fallback_model: '',
+    })
   }
-
-  // Test results belong to the credentials they were gathered with.
-  useEffect(() => {
-    cancelModelProbes()
-  }, [cancelModelProbes, config.llm_provider, config.llm_base_url, llmApiKey])
-
-  // Auto-fetch when API key or base URL changes (debounced); skips if models already cached
-  useEffect(() => {
-    if (isCloud) return
-    if ((requiresApiKey && !llmApiKey) || !config.llm_base_url) return
-    if (models.length > 0) return
-    if (debounceRef.current) clearTimeout(debounceRef.current)
-    debounceRef.current = setTimeout(() => {
-      doFetchModels(llmApiKey, config.llm_provider, config.llm_base_url)
-    }, 500)
-    return () => {
-      if (debounceRef.current) {
-        clearTimeout(debounceRef.current)
-        debounceRef.current = null
-      }
-    }
-  }, [
-    config.llm_base_url,
-    config.llm_provider,
-    doFetchModels,
-    isCloud,
-    llmApiKey,
-    models.length,
-    requiresApiKey,
-  ])
-
-  const handleTest = async () => {
-    setLlmTestStatus('testing')
-    setLlmLatencyMs(null)
-    setTestErrorMessage(null)
-    try {
-      const ms = await benchLlmConnection(
-        llmApiKey,
-        config.llm_provider,
-        config.llm_base_url,
-        config.llm_model,
-      )
-      console.log('[LLM Test] Received latency:', ms, 'type:', typeof ms)
-      setLlmLatencyMs(ms)
-      setLlmTestStatus('success')
-      // A working connection is the moment to offer the provider's models.
-      if (models.length === 0) {
-        void doFetchModels(llmApiKey, config.llm_provider, config.llm_base_url, true)
-      }
-    } catch (err) {
-      console.error('[LLM Test] Error:', err)
-      setTestErrorMessage(err instanceof Error ? err.message : typeof err === 'string' ? err : null)
-      setLlmTestStatus('error')
-    }
-  }
-
-  // The test sends a one-token request to the chosen model, so it needs all three.
-  const canTestConnection =
-    config.llm_base_url.trim() !== '' &&
-    config.llm_model.trim() !== '' &&
-    (!requiresApiKey || llmApiKey.trim() !== '')
-
-  const modelProbeCount = Object.keys(modelProbes).length
-  const modelProbeResults = Object.values(modelProbes)
-  const modelProbeOk = modelProbeResults.filter((p) => p.status === 'ok').length
-  const modelProbeDone = modelProbeOk + modelProbeResults.filter((p) => p.status === 'error').length
-
-  const connectionFeedback = (
-    <>
-      {llmTestStatus === 'success' && (
-        <p className="flex items-center gap-1 text-[12px] text-success mt-2">
-          <CheckCircle2 size={13} />{' '}
-          {llmLatencyMs !== null
-            ? t('settings.connectionTestSuccess', { ms: llmLatencyMs })
-            : t('settings.connectionSuccess')}
-        </p>
-      )}
-      {(llmTestStatus === 'error' || testErrorMessage) && (
-        <div className="flex items-start gap-1 text-[12px] text-error mt-2">
-          <XCircle size={13} className="mt-[1px] flex-shrink-0" />
-          <span>{testErrorMessage || t('settings.connectionFailed')}</span>
-        </div>
-      )}
-    </>
-  )
 
   return (
     <div className="space-y-4">
-      <FormField label={t('settings.provider')}>
-        <select
-          value={config.llm_provider}
-          onChange={(e) => {
-            const provider = e.target.value as typeof config.llm_provider
-            const defaults = LLM_DEFAULT_CONFIG[provider]
-            updateConfig({
-              llm_provider: provider,
-              llm_base_url: defaults?.baseUrl ?? config.llm_base_url,
-              llm_model: defaults?.model ?? config.llm_model,
-            })
-            setLlmTestStatus('idle')
-            setLlmLatencyMs(null)
-            setModels([])
-            setTestErrorMessage(null)
-          }}
-          className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
-        >
-          {LLM_PROVIDERS.filter((p) => p.value !== 'cloud').map((p) => (
-            <option key={p.value} value={p.value}>
-              {t(p.labelKey)}
-            </option>
-          ))}
-        </select>
-      </FormField>
+      <LlmModelSettings />
 
-      {isCloud && (
-        <div className="border border-border rounded-[10px] px-3 py-3 space-y-2">
-          <div className="flex items-center gap-2 text-[13px]">
-            <Crown size={14} className="text-accent" />
-            <span className="text-text-primary font-medium">{t('settings.cloudLlmPro')}</span>
+      <div>
+        <Toggle
+          checked={config.llm_fallback_enabled}
+          onChange={handleBackupToggle}
+          label={t('settings.llmFallback')}
+        />
+        <p className="mt-1 ml-[52px] text-[11px] leading-relaxed text-text-tertiary">
+          {t('settings.llmFallbackDesc')}
+        </p>
+        {config.llm_fallback_enabled && (
+          <div role="group" aria-label={t('settings.llmFallback')} className="mt-3 space-y-4">
+            <LlmModelSettings
+              backup
+              preparingKey={copyingBackupKeyFor === config.llm_fallback_provider}
+            />
           </div>
-          {!user ? (
-            <p className="text-[12px] text-text-secondary">{t('settings.llmSignInHint')}</p>
-          ) : !hasCloudAccess ? (
-            <div className="space-y-2">
-              <p className="text-[12px] text-text-secondary">{t('settings.llmUpgradeHint')}</p>
-              <button
-                type="button"
-                onClick={goUpgrade}
-                className="rounded-[8px] border border-accent bg-accent px-3 py-1.5 text-[12px] font-medium text-on-accent hover:bg-accent-hover"
-              >
-                {t('nav.upgrade')}
-              </button>
-            </div>
-          ) : (
-            <p className="text-[12px] text-text-primary">{t('settings.llmProActive')}</p>
-          )}
-        </div>
-      )}
-
-      {!isCloud && (
-        <>
-          {requiresApiKey && (
-            <FormField label={t('settings.apiKey')}>
-              <div className="flex gap-2">
-                <input
-                  type="password"
-                  value={llmApiKey}
-                  onChange={(e) => {
-                    setLlmApiKey(e.target.value)
-                    persistLlmCredential(e.target.value)
-                    setLlmTestStatus('idle')
-                    setLlmLatencyMs(null)
-                    setTestErrorMessage(null)
-                    setCredentialErrorMessage(null)
-                  }}
-                  onBlur={() => persistLlmCredential(llmApiKey, 0)}
-                  placeholder={t('settings.enterApiKey')}
-                  className="flex-1 px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
-                />
-              </div>
-              {credentialErrorMessage ? (
-                <p className="text-[11px] text-error mt-1.5">
-                  {t('settings.credentialSaveFailed', { details: credentialErrorMessage })}
-                </p>
-              ) : (
-                <p className="text-[11px] text-text-tertiary mt-1.5">
-                  {t('settings.storedLocally')}
-                </p>
-              )}
-            </FormField>
-          )}
-
-          <FormField label={t('settings.model')}>
-            <div className="flex gap-2">
-              <div className="relative flex-1">
-                <input
-                  value={config.llm_model}
-                  onChange={(e) => {
-                    updateConfig({ llm_model: e.target.value })
-                    setLlmTestStatus('idle')
-                    setLlmLatencyMs(null)
-                    setTestErrorMessage(null)
-                  }}
-                  placeholder={t('settings.llmModelPlaceholder')}
-                  className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
-                />
-              </div>
-              {models.length > 0 && (
-                <button
-                  type="button"
-                  aria-expanded={modelMenuOpen}
-                  onClick={() => setModelMenuOpen((open) => !open)}
-                  className="px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-secondary cursor-pointer hover:border-border-focus transition-colors flex items-center gap-1.5"
-                >
-                  {t('settings.modelsAvailable', { count: models.length })}
-                  <ChevronDown
-                    size={14}
-                    className={`transition-transform ${modelMenuOpen ? 'rotate-180' : ''}`}
-                  />
-                </button>
-              )}
-              <button
-                onClick={() => void handleSearchModels()}
-                disabled={
-                  fetchingModels ||
-                  probingModels ||
-                  !config.llm_base_url ||
-                  (requiresApiKey && !llmApiKey)
-                }
-                className="px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-secondary cursor-pointer hover:border-border-focus disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5 whitespace-nowrap"
-                title={t('settings.fetchModels')}
-              >
-                {fetchingModels || probingModels ? (
-                  <Loader2 size={14} className="animate-spin" />
-                ) : (
-                  <Search size={14} />
-                )}
-                {t('settings.searchModels')}
-              </button>
-            </div>
-            {modelMenuOpen && models.length > 0 && (
-              <ul
-                role="listbox"
-                className="mt-2 max-h-60 overflow-y-auto rounded-[10px] border border-border bg-bg-secondary py-1"
-              >
-                {models.map((m) => {
-                  const probe = modelProbes[m]
-                  return (
-                    <li key={m} role="option" aria-selected={m === config.llm_model}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          updateConfig({ llm_model: m })
-                          setLlmTestStatus('idle')
-                          setLlmLatencyMs(null)
-                          setTestErrorMessage(null)
-                          setModelMenuOpen(false)
-                        }}
-                        className={`flex w-full items-center justify-between gap-3 text-left px-3 py-1.5 text-[13px] cursor-pointer border-none bg-transparent hover:bg-bg-tertiary ${
-                          m === config.llm_model
-                            ? 'text-text-primary font-medium'
-                            : 'text-text-secondary'
-                        }`}
-                      >
-                        <span className="min-w-0 truncate">{m}</span>
-                        {probe?.status === 'testing' && (
-                          <Loader2 size={12} className="flex-shrink-0 animate-spin" />
-                        )}
-                        {probe?.status === 'ok' && (
-                          <span className="flex flex-shrink-0 items-center gap-1 text-[11px] text-success">
-                            <CheckCircle2 size={12} />
-                            {probe.ms} ms
-                          </span>
-                        )}
-                        {probe?.status === 'error' && (
-                          <span
-                            title={probe.message}
-                            className="flex flex-shrink-0 items-center gap-1 text-[11px] text-error"
-                          >
-                            <XCircle size={12} />
-                            {t('settings.modelProbeFailed')}
-                          </span>
-                        )}
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-            {modelProbeCount > 0 && (
-              <p className="mt-1.5 text-[11px] text-text-tertiary">
-                {probingModels
-                  ? t('settings.modelProbeProgress', {
-                      done: modelProbeDone,
-                      total: modelProbeCount,
-                    })
-                  : t('settings.modelProbeSummary', {
-                      ok: modelProbeOk,
-                      total: modelProbeCount,
-                    })}
-              </p>
-            )}
-            <p className="mt-1.5 text-[11px] text-text-tertiary">
-              {t('settings.searchModelsHint')}
-            </p>
-            {modelsError !== null && (
-              <div className="flex items-start gap-1 text-[12px] text-error mt-2">
-                <XCircle size={13} className="mt-[1px] flex-shrink-0" />
-                <span>{modelsError || t('settings.connectionFailed')}</span>
-              </div>
-            )}
-          </FormField>
-
-          <FormField label={t('settings.baseUrl')}>
-            <div className="flex gap-2">
-              <input
-                value={config.llm_base_url}
-                onChange={(e) => {
-                  updateConfig({ llm_base_url: e.target.value })
-                  setLlmTestStatus('idle')
-                  setLlmLatencyMs(null)
-                  setTestErrorMessage(null)
-                }}
-                placeholder={
-                  LLM_DEFAULT_CONFIG[config.llm_provider]?.baseUrl ?? 'https://api.openai.com/v1'
-                }
-                className="min-w-0 flex-1 px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
-              />
-            </div>
-          </FormField>
-
-          <div>
-            <button
-              type="button"
-              onClick={handleTest}
-              disabled={!canTestConnection || llmTestStatus === 'testing'}
-              className="px-4 py-2.5 bg-accent text-on-accent rounded-[10px] text-[13px] border-none cursor-pointer hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5"
-            >
-              {llmTestStatus === 'testing' && <Loader2 size={14} className="animate-spin" />}
-              {t('settings.connectionTest')}
-            </button>
-            {!canTestConnection && (
-              <p className="text-[11px] text-text-tertiary mt-1.5">
-                {t('settings.connectionTestNeedsSetup')}
-              </p>
-            )}
-            {connectionFeedback}
-          </div>
-        </>
-      )}
+        )}
+      </div>
 
       <div className="space-y-3 pt-1">
         <div>

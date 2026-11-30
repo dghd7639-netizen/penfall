@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
 import { LlmPane } from '../LlmPane'
 import * as tauri from '../../../lib/tauri'
 
@@ -29,6 +29,7 @@ vi.mock('react-i18next', () => ({
         'settings.modelCertified': 'Optimized context and thought-aware support',
         'settings.modelBestEffort': 'Context and thought-aware support is best effort',
         'settings.llmModelPlaceholder': 'e.g. gpt-4o-mini',
+        'settings.llmFallback': 'Backup model',
         'settings.enableAiPolish': 'AI cleanup for dictation',
         'settings.enableAiPolishDesc': 'Cleans up dictation before output',
         'settings.contextAdaptation': 'Adapt writing to the current app',
@@ -93,6 +94,10 @@ const mockAppStore = {
     llm_api_key: '',
     llm_base_url: 'https://api.openai.com/v1',
     llm_model: 'gpt-4o-mini',
+    llm_fallback_enabled: false,
+    llm_fallback_provider: '',
+    llm_fallback_base_url: '',
+    llm_fallback_model: '',
     polish_enabled: true,
     context_adaptation_enabled: true,
     polish_style: 'clean',
@@ -160,6 +165,10 @@ describe('LlmPane', () => {
       llm_api_key: '',
       llm_base_url: 'https://api.openai.com/v1',
       llm_model: 'gpt-4o-mini',
+      llm_fallback_enabled: false,
+      llm_fallback_provider: '',
+      llm_fallback_base_url: '',
+      llm_fallback_model: '',
       polish_enabled: true,
       context_adaptation_enabled: true,
       polish_style: 'clean',
@@ -194,6 +203,151 @@ describe('LlmPane', () => {
   afterEach(() => {
     cleanup()
     vi.clearAllMocks()
+  })
+
+  describe('Backup model', () => {
+    it('opens with the main service and an empty model, then hides without clearing setup', async () => {
+      mockAppStore.config.llm_base_url = 'https://main.example/v1'
+      const { rerender } = render(<LlmPane />)
+      const toggle = screen.getByRole('switch', { name: 'Backup model' })
+
+      expect(screen.queryByRole('group', { name: 'Backup model' })).not.toBeInTheDocument()
+      await act(async () => {
+        fireEvent.click(toggle)
+      })
+      const initialBackup = {
+        llm_fallback_enabled: true,
+        llm_fallback_provider: 'openai',
+        llm_fallback_base_url: 'https://main.example/v1',
+        llm_fallback_model: '',
+      }
+      expect(mockAppStore.updateConfig).toHaveBeenLastCalledWith(initialBackup)
+      Object.assign(mockAppStore.config, initialBackup)
+      rerender(<LlmPane />)
+
+      const backup = within(screen.getByRole('group', { name: 'Backup model' }))
+      expect(backup.getByRole('combobox', { name: 'Provider' })).toHaveValue('openai')
+      expect(backup.queryByRole('option', { name: 'providers.llm.cloud' })).not.toBeInTheDocument()
+      expect(backup.getByRole('textbox', { name: 'Base URL' })).toHaveValue(
+        'https://main.example/v1',
+      )
+      expect(backup.getByRole('textbox', { name: 'Model' })).toHaveValue('')
+
+      fireEvent.click(toggle)
+      expect(mockAppStore.updateConfig).toHaveBeenLastCalledWith({ llm_fallback_enabled: false })
+      mockAppStore.config.llm_fallback_enabled = false
+      rerender(<LlmPane />)
+      expect(screen.queryByRole('group', { name: 'Backup model' })).not.toBeInTheDocument()
+
+      fireEvent.click(toggle)
+      expect(mockAppStore.updateConfig).toHaveBeenLastCalledWith({ llm_fallback_enabled: true })
+    })
+
+    it.each([
+      { mainKey: 'test-main-key', existingKey: null, expectedKey: 'test-main-key', copies: true },
+      {
+        mainKey: 'test-main-key',
+        existingKey: 'test-backup-key',
+        expectedKey: 'test-backup-key',
+        copies: false,
+      },
+      { mainKey: null, existingKey: null, expectedKey: '', copies: false },
+    ])(
+      'prefills the key only if the main key exists and the backup has none ($mainKey, $existingKey)',
+      async ({ mainKey, existingKey, expectedKey, copies }) => {
+        let backupKey = existingKey
+        vi.mocked(tauri.readCredential).mockImplementation(async (namespace) =>
+          namespace === 'llm-fallback' ? backupKey : mainKey,
+        )
+        vi.mocked(tauri.setCredential).mockImplementation(async (_, __, value) => {
+          backupKey = value
+        })
+        const { rerender } = render(<LlmPane />)
+        await act(async () => {
+          fireEvent.click(screen.getByRole('switch', { name: 'Backup model' }))
+          Object.assign(mockAppStore.config, mockAppStore.updateConfig.mock.lastCall?.[0])
+          rerender(<LlmPane />)
+        })
+
+        const backup = within(screen.getByRole('group', { name: 'Backup model' }))
+        expect(backup.getByLabelText('API Key')).toHaveValue(expectedKey)
+        expect(tauri.readCredential).toHaveBeenCalledWith('llm', 'openai')
+        expect(tauri.readCredential).toHaveBeenCalledWith('llm-fallback', 'openai')
+        if (copies) {
+          expect(tauri.setCredential).toHaveBeenCalledExactlyOnceWith(
+            'llm-fallback',
+            'openai',
+            mainKey,
+          )
+        } else {
+          expect(tauri.setCredential).not.toHaveBeenCalled()
+        }
+        expect(mockAppStore.updateConfig).toHaveBeenCalledExactlyOnceWith({
+          llm_fallback_enabled: true,
+          llm_fallback_provider: 'openai',
+          llm_fallback_base_url: 'https://api.openai.com/v1',
+          llm_fallback_model: '',
+        })
+      },
+    )
+
+    it('reads and writes the backup key separately even with the same provider', async () => {
+      Object.assign(mockAppStore.config, {
+        llm_fallback_enabled: true,
+        llm_fallback_provider: 'openai',
+        llm_fallback_base_url: 'https://backup.example/v1',
+      })
+      vi.mocked(tauri.readCredential).mockImplementation(async (namespace) =>
+        namespace === 'llm-fallback' ? 'saved-backup-key' : 'saved-main-key',
+      )
+      render(<LlmPane />)
+
+      const backup = within(screen.getByRole('group', { name: 'Backup model' }))
+      const input = backup.getByLabelText('API Key')
+      await waitFor(() => expect(input).toHaveValue('saved-backup-key'))
+      expect(tauri.readCredential).toHaveBeenCalledWith('llm', 'openai')
+      expect(tauri.readCredential).toHaveBeenCalledWith('llm-fallback', 'openai')
+
+      fireEvent.change(input, { target: { value: 'new-backup-key' } })
+      fireEvent.blur(input)
+      await waitFor(() =>
+        expect(tauri.setCredential).toHaveBeenCalledWith(
+          'llm-fallback',
+          'openai',
+          'new-backup-key',
+        ),
+      )
+      expect(tauri.setCredential).toHaveBeenCalledTimes(1)
+      expect(mockAppStore.updateConfig).not.toHaveBeenCalled()
+    })
+
+    it('searches and probes with the backup service and applies the selected backup model', async () => {
+      Object.assign(mockAppStore.config, {
+        llm_fallback_enabled: true,
+        llm_fallback_provider: 'deepseek',
+        llm_fallback_base_url: 'https://backup.example/v1',
+      })
+      vi.mocked(tauri.readCredential).mockImplementation(async (namespace) =>
+        namespace === 'llm-fallback' ? 'test-backup-key' : null,
+      )
+      vi.mocked(tauri.fetchLlmModels).mockResolvedValue(['backup-model'])
+      vi.mocked(tauri.benchLlmConnection).mockResolvedValue(42)
+      render(<LlmPane />)
+
+      const backup = within(screen.getByRole('group', { name: 'Backup model' }))
+      await waitFor(() => expect(backup.getByTitle('Fetch models')).toBeEnabled())
+      fireEvent.click(backup.getByTitle('Fetch models'))
+
+      expect(await backup.findByText('42 ms')).toBeInTheDocument()
+      const service = ['test-backup-key', 'deepseek', 'https://backup.example/v1'] as const
+      expect(tauri.fetchLlmModels).toHaveBeenCalledWith(...service)
+      expect(tauri.benchLlmConnection).toHaveBeenCalledWith(...service, 'backup-model')
+      expect(mockAppStore.setLlmModels).not.toHaveBeenCalled()
+      fireEvent.click(backup.getByText('backup-model'))
+      expect(mockAppStore.updateConfig).toHaveBeenLastCalledWith({
+        llm_fallback_model: 'backup-model',
+      })
+    })
   })
 
   describe('Provider selection', () => {

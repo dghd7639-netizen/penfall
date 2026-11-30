@@ -234,6 +234,10 @@ export interface AppConfig {
   llm_api_key: string
   llm_model: string
   llm_base_url: string
+  llm_fallback_enabled: boolean
+  llm_fallback_provider: Exclude<LlmProvider, 'cloud'> | ''
+  llm_fallback_base_url: string
+  llm_fallback_model: string
   polish_enabled: boolean
   /** Type short dictations with no filler, stutter or correction as recognized. */
   skip_polish_when_clean: boolean
@@ -789,6 +793,10 @@ const defaultConfig: AppConfig = {
   llm_api_key: '',
   llm_model: 'qwen-turbo',
   llm_base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+  llm_fallback_enabled: false,
+  llm_fallback_provider: '',
+  llm_fallback_base_url: '',
+  llm_fallback_model: '',
   polish_enabled: true,
   skip_polish_when_clean: true,
   skip_polish_max_chars: 30,

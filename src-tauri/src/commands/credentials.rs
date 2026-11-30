@@ -153,7 +153,7 @@ fn validate_credential_target(
     let namespace = namespace.trim().to_string();
     let provider = provider.trim().to_string();
 
-    if namespace != "stt" && namespace != "llm" {
+    if !matches!(namespace.as_str(), "stt" | "llm" | "llm-fallback") {
         return Err(format!("unknown credential namespace: {namespace}"));
     }
     if provider.is_empty() {
@@ -236,6 +236,14 @@ mod tests {
         assert_eq!(
             validate_credential_target(" stt ".to_string(), "custom-whisper".to_string()).unwrap(),
             ("stt".to_string(), "custom-whisper".to_string())
+        );
+    }
+
+    #[test]
+    fn validates_fallback_credential_target() {
+        assert_eq!(
+            validate_credential_target("llm-fallback".to_string(), "qwen".to_string()).unwrap(),
+            ("llm-fallback".to_string(), "qwen".to_string())
         );
     }
 

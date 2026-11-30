@@ -291,7 +291,7 @@ mod tests {
     use tokio::net::{TcpListener, TcpStream};
 
     /// Reads the headers and the JSON body (sent with Content-Length).
-    async fn read_request(socket: &mut TcpStream) {
+    async fn read_request(socket: &mut TcpStream) -> String {
         let mut request = Vec::new();
         let mut buf = [0u8; 4096];
         loop {
@@ -315,6 +315,7 @@ mod tests {
                 break;
             }
         }
+        String::from_utf8(request).unwrap()
     }
 
     /// Serves one OpenAI-compatible streaming reply made of the given SSE events.
@@ -325,20 +326,30 @@ mod tests {
         }
         body.push_str("data: [DONE]\n\n");
 
+        let (url, _) = serve_response("200 OK", "text/event-stream", body).await;
+        url
+    }
+
+    async fn serve_response(
+        status: &'static str,
+        content_type: &'static str,
+        body: String,
+    ) -> (String, tokio::task::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
+        let request = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
-            read_request(&mut socket).await;
+            let request = read_request(&mut socket).await;
             let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 body.len(),
                 body
             );
             socket.write_all(response.as_bytes()).await.unwrap();
             socket.shutdown().await.ok();
+            request
         });
-        format!("http://{addr}/v1/chat/completions")
+        (format!("http://{addr}/v1/chat/completions"), request)
     }
 
     fn config(base_url: String) -> LlmConfig {
@@ -376,6 +387,90 @@ mod tests {
                 fallback_reason: None,
             },
         }
+    }
+
+    const FAKE_BACKUP_TOKEN: &str = "fake-backup-token";
+    async fn polish_against_two_servers(
+        backup_status: &'static str,
+        backup_body: &str,
+    ) -> Result<PolishResponse, AppError> {
+        use crate::llm::polish_fallback::{finish_primary_attempt, usable_backup};
+        use crate::llm::{client_for, create_provider};
+
+        let (primary_url, primary_request) = serve_response(
+            "429 Too Many Requests",
+            "application/json",
+            r#"{"error":{"message":"Antigravity quota reached"}}"#.to_string(),
+        )
+        .await;
+        let (backup_url, backup_request) =
+            serve_response(backup_status, "application/json", backup_body.to_string()).await;
+        let primary = config(primary_url);
+        let backup = LlmConfig {
+            provider: "openai".into(),
+            model: "backup-model".into(),
+            base_url: backup_url,
+            api_key: FAKE_BACKUP_TOKEN.into(),
+            ..primary.clone()
+        };
+        let req = request();
+        let client = Client::new();
+        let provider = create_provider(
+            &primary.provider,
+            Some(client_for(&primary.base_url, &client)),
+        );
+        let on_chunk: ChunkCallback = Box::new(|_| panic!("a 429 has no chunks"));
+        let primary_result = provider.polish(&primary, &req, Some(&on_chunk)).await;
+        assert!(matches!(
+            primary_result,
+            Err(AppError::Api { status: 429, .. })
+        ));
+        let result = finish_primary_attempt(
+            primary_result,
+            usable_backup(Some(&backup), false, false),
+            &req,
+            &client,
+        )
+        .await;
+
+        let primary_http = primary_request.await.unwrap();
+        let backup_http = tokio::time::timeout(Duration::from_secs(2), backup_request)
+            .await
+            .expect("backup server must receive the request")
+            .unwrap();
+        let (_, primary_body) = primary_http.split_once("\r\n\r\n").unwrap();
+        let (headers, backup_body) = backup_http.split_once("\r\n\r\n").unwrap();
+        let primary_json: serde_json::Value = serde_json::from_str(primary_body).unwrap();
+        let backup_json: serde_json::Value = serde_json::from_str(backup_body).unwrap();
+        assert!(headers
+            .to_ascii_lowercase()
+            .contains(&format!("authorization: bearer {FAKE_BACKUP_TOKEN}")));
+        assert_eq!(backup_json["model"], "backup-model");
+        assert_eq!(backup_json["stream"], false);
+        assert_eq!(backup_json["messages"], primary_json["messages"]);
+        result
+    }
+
+    #[tokio::test]
+    async fn polish_uses_backup_answer_after_primary_quota() {
+        let result = polish_against_two_servers(
+            "200 OK",
+            r#"{"choices":[{"message":{"content":"备用模型的润色结果"}}]}"#,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.polished_text, "备用模型的润色结果");
+    }
+
+    #[tokio::test]
+    async fn polish_returns_backup_error_when_both_servers_fail() {
+        let error =
+            polish_against_two_servers("401 Unauthorized", r#"{"error":"invalid backup key"}"#)
+                .await
+                .unwrap_err();
+        assert!(
+            matches!(error, AppError::Api { status: 401, body } if body.contains("invalid backup key"))
+        );
     }
 
     async fn polish_streaming(events: &[serde_json::Value]) -> (Result<String, AppError>, String) {

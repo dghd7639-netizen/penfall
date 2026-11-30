@@ -350,6 +350,10 @@ pub struct AppConfig {
     pub llm_api_key: String,
     pub llm_model: String,
     pub llm_base_url: String,
+    pub llm_fallback_enabled: bool,
+    pub llm_fallback_provider: String,
+    pub llm_fallback_base_url: String,
+    pub llm_fallback_model: String,
     pub polish_enabled: bool,
     /// Type short dictations with no filler, stutter or correction as recognized.
     pub skip_polish_when_clean: bool,
@@ -418,6 +422,10 @@ impl Default for AppConfig {
             llm_api_key: String::new(),
             llm_model: "google/gemini-2.5-flash".to_string(),
             llm_base_url: "https://openrouter.ai/api/v1".to_string(),
+            llm_fallback_enabled: false,
+            llm_fallback_provider: String::new(),
+            llm_fallback_base_url: String::new(),
+            llm_fallback_model: String::new(),
             polish_enabled: true,
             skip_polish_when_clean: true,
             skip_polish_max_chars: DEFAULT_SKIP_POLISH_MAX_CHARS,
@@ -2199,6 +2207,22 @@ fn correction_identity_exists(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn old_settings_load_with_polish_backup_off() {
+        let config = AppConfig::from_stored_value(serde_json::json!({
+            "llm_provider": "openai",
+            "llm_base_url": "https://example.test/v1",
+            "llm_model": "main-model"
+        }))
+        .unwrap();
+
+        assert_eq!(config.llm_model, "main-model");
+        assert!(!config.llm_fallback_enabled);
+        assert!(config.llm_fallback_provider.is_empty());
+        assert!(config.llm_fallback_base_url.is_empty());
+        assert!(config.llm_fallback_model.is_empty());
+    }
+
     #[test]
     fn clean_short_dictations_skip_polish_by_default_within_a_bounded_length() {
         let config = AppConfig::default();

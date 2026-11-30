@@ -11,6 +11,10 @@ use crate::audio::{AudioCaptureHandle, AudioConfig};
 use crate::credentials::{
     resolve_llm_config_secret, resolve_stt_config_secret, SystemCredentialVault,
 };
+use crate::llm::polish_fallback::{
+    finish_primary_attempt, polish_failure_kind, polish_with_backup, require_polished_text,
+    resolve_backup_config, usable_backup, PolishFailureKind, QuotaCooldowns,
+};
 use crate::llm::{self, LlmConfig, PolishRequest};
 use crate::output;
 use crate::storage;
@@ -804,6 +808,7 @@ pub struct PipelineHandle {
     /// Set when output during the current stop() did not land in the target app.
     output_trouble: Arc<AtomicBool>,
     shared_client: reqwest::Client,
+    polish_quota_cooldowns: Arc<Mutex<QuotaCooldowns>>,
     /// Serializes start()/stop() so that stop() waits for start() to finish
     /// its setup before reading shared state (preloaded_config, audio_handle, etc.).
     /// Without this, a quick press-release in hold mode causes stop() to run
@@ -1032,6 +1037,7 @@ impl PipelineHandle {
             active_translation_operation: Arc::new(Mutex::new(None)),
             output_trouble: Arc::new(AtomicBool::new(false)),
             shared_client,
+            polish_quota_cooldowns: Arc::new(Mutex::new(QuotaCooldowns::default())),
             pipeline_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
@@ -2430,44 +2436,22 @@ impl PipelineHandle {
             max_tokens: 4096,
             temperature: 0.3,
         };
-        let provider = llm::create_provider(
-            &config.llm_provider,
-            Some(llm::client_for(&config.llm_base_url, &self.shared_client)),
+        // Ask also calls polish_text for drafts. Keep those requests on its configured model.
+        let fallback_allowed = voice_mode != crate::voice_intent::VoiceMode::Ask;
+        let load_backup = || resolve_backup_config(config, &SystemCredentialVault);
+        let cooling_down = fallback_allowed
+            && config.llm_fallback_enabled
+            && self
+                .polish_quota_cooldowns
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .contains(&llm_config, llm_start);
+        let backup_during_cooldown = cooling_down.then(load_backup).flatten();
+        let cooldown_backup = usable_backup(
+            backup_during_cooldown.as_ref(),
+            self.abort_flag.load(Ordering::SeqCst),
+            false,
         );
-
-        let streaming_strategy = provider_plan
-            .allow_streaming
-            .then(|| streaming_insert_strategy_for_runtime(config, selected_text.as_deref()))
-            .flatten();
-        let mut streaming_worker = streaming_strategy.map(|strategy| {
-            spawn_streaming_insert_worker(
-                self.app_handle.clone(),
-                self.abort_flag.clone(),
-                self.context_detector.clone(),
-                strategy,
-                output::windows_sendinput::WindowsSendInputOptions {
-                    newline_mode:
-                        output::windows_sendinput::WindowsSendInputNewlineMode::from_config_value(
-                            &config.windows_sendinput_newline_mode,
-                        ),
-                },
-                app_ctx.target_guard.clone(),
-                app_ctx.profile.app_label.clone(),
-            )
-        });
-        let streaming_sender = streaming_worker
-            .as_ref()
-            .map(|worker| worker.sender.clone());
-
-        // The callback remains synchronous for the LLM stream. UI updates happen
-        // immediately; optional target-app insertion is drained by a worker.
-        let app_handle = self.app_handle.clone();
-        let on_chunk: llm::ChunkCallback = Box::new(move |chunk: &str| {
-            let _ = app_handle.emit("llm:chunk", chunk);
-            if let Some(sender) = streaming_sender.as_ref() {
-                let _ = sender.send(chunk.to_string());
-            }
-        });
 
         let selected_text_for_execution = selected_text.clone();
         let mapped_scene_prompt = storage::automatic_scene_prompt(
@@ -2496,11 +2480,90 @@ impl PipelineHandle {
             voice_intent: voice_intent.clone(),
         };
 
-        let polish_result = provider.polish(&llm_config, &req, Some(&on_chunk)).await;
-        drop(on_chunk);
-        let streaming_report = match streaming_worker.take() {
-            Some(worker) => worker.finish().await,
-            None => None,
+        let (polish_result, streaming_report) = if let Some(backup) = cooldown_backup {
+            (
+                polish_with_backup(backup, &req, &self.shared_client, None).await,
+                None,
+            )
+        } else {
+            let provider = llm::create_provider(
+                &config.llm_provider,
+                Some(llm::client_for(&config.llm_base_url, &self.shared_client)),
+            );
+
+            let streaming_strategy = provider_plan
+                .allow_streaming
+                .then(|| {
+                    streaming_insert_strategy_for_runtime(config, req.selected_text.as_deref())
+                })
+                .flatten();
+            let streaming_worker = streaming_strategy.map(|strategy| {
+                spawn_streaming_insert_worker(
+                    self.app_handle.clone(),
+                    self.abort_flag.clone(),
+                    self.context_detector.clone(),
+                    strategy,
+                    output::windows_sendinput::WindowsSendInputOptions {
+                        newline_mode:
+                            output::windows_sendinput::WindowsSendInputNewlineMode::from_config_value(
+                                &config.windows_sendinput_newline_mode,
+                            ),
+                    },
+                    app_ctx.target_guard.clone(),
+                    app_ctx.profile.app_label.clone(),
+                )
+            });
+            let streaming_sender = streaming_worker
+                .as_ref()
+                .map(|worker| worker.sender.clone());
+
+            // The callback remains synchronous for the LLM stream. UI updates happen
+            // immediately; optional target-app insertion is drained by a worker.
+            let app_handle = self.app_handle.clone();
+            let on_chunk: llm::ChunkCallback = Box::new(move |chunk: &str| {
+                let _ = app_handle.emit("llm:chunk", chunk);
+                if let Some(sender) = streaming_sender.as_ref() {
+                    let _ = sender.send(chunk.to_string());
+                }
+            });
+
+            let primary_result = provider.polish(&llm_config, &req, Some(&on_chunk)).await;
+            drop(on_chunk);
+            let report = match streaming_worker {
+                Some(worker) => worker.finish().await,
+                None => None,
+            };
+            let primary_result = if fallback_allowed {
+                primary_result.and_then(require_polished_text)
+            } else {
+                primary_result
+            };
+            let backup_after_failure;
+            let backup = if let Err(error) = &primary_result {
+                let kind = polish_failure_kind(error);
+                if fallback_allowed && kind == PolishFailureKind::Quota {
+                    self.polish_quota_cooldowns
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .record_quota(&llm_config, std::time::Instant::now());
+                }
+                backup_after_failure = fallback_allowed.then(load_backup).flatten();
+                let backup = usable_backup(
+                    backup_after_failure.as_ref(),
+                    self.abort_flag.load(Ordering::SeqCst),
+                    report.as_ref().is_some_and(|r| r.has_inserted_text()),
+                );
+                if backup.is_some() {
+                    crate::error::emit_cloud_session_invalid(&self.app_handle, error);
+                }
+                backup
+            } else {
+                None
+            };
+            (
+                finish_primary_attempt(primary_result, backup, &req, &self.shared_client).await,
+                report,
+            )
         };
         // Text already typed by streaming insert has to match the result, so
         // only a result that is still to be typed is tidied.
@@ -2536,9 +2599,11 @@ impl PipelineHandle {
             response
         });
 
-        let polish_outcome = match polish_result {
+        let elapsed = llm_start.elapsed();
+        tracing::info!("[Pipeline Timing] LLM polish: {}ms", elapsed.as_millis());
+
+        match polish_result {
             Ok(response) => {
-                let elapsed = llm_start.elapsed();
                 if let Some(report) = streaming_report.as_ref() {
                     if report.has_inserted_text() {
                         let mut streaming_history_status: Option<(&'static str, String)> = None;
@@ -2775,7 +2840,6 @@ impl PipelineHandle {
             }
             Err(e) => {
                 crate::error::emit_cloud_session_invalid(&self.app_handle, &e);
-                let elapsed = llm_start.elapsed();
                 if let Some(report) = streaming_report.as_ref() {
                     if report.has_inserted_text() {
                         tracing::error!("LLM polish failed after partial streaming insert: {}", e);
@@ -2815,7 +2879,6 @@ impl PipelineHandle {
                     return PolishTextOutcome::normal(String::new(), elapsed);
                 }
                 tracing::error!("LLM polish failed: {}", e);
-
                 let _ = self
                     .app_handle
                     .emit("pipeline:error", llm_polish_user_error(&e));
@@ -2850,14 +2913,7 @@ impl PipelineHandle {
                     format!("LLM polish failed; output raw text: {e}"),
                 )
             }
-        };
-
-        tracing::info!(
-            "[Pipeline Timing] LLM polish: {}ms",
-            polish_outcome.llm_elapsed.as_millis()
-        );
-
-        polish_outcome
+        }
     }
 
     pub(crate) async fn run_ask_draft(
