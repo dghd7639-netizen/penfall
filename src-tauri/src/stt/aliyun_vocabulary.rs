@@ -82,6 +82,14 @@ impl ApiFailure {
     fn can_replace_cached_list(&self) -> bool {
         matches!(self.status, Some(status @ 400..=499) if !matches!(status, 401 | 403 | 408 | 429))
     }
+
+    /// Failures that say nothing about the list itself; the sync stops and retries later.
+    fn is_temporary(&self) -> bool {
+        match self.status {
+            None => true,
+            Some(status) => matches!(status, 401 | 403 | 408 | 429) || status >= 500,
+        }
+    }
 }
 
 /// True for Alibaba realtime models that take a pre-created `vocabulary_id` in `run-task`.
@@ -444,9 +452,12 @@ async fn reuse_or_create(
         {
             continue;
         }
-        // A list that cannot be read is skipped; it must not stop us from creating our own.
-        let Ok(queried) = query_vocabulary(client, url, api_key, &item.vocabulary_id).await else {
-            continue;
+        // A list that cannot be read is skipped, but a temporary failure stops the sync:
+        // creating our own list then would leave a duplicate once the service recovers.
+        let queried = match query_vocabulary(client, url, api_key, &item.vocabulary_id).await {
+            Ok(queried) => queried,
+            Err(failure) if failure.is_temporary() => return Err(failure),
+            Err(_) => continue,
         };
         if queried.status == "OK" && queried.target_model == target_model {
             update_vocabulary(client, url, api_key, &item.vocabulary_id, words).await?;
@@ -487,6 +498,7 @@ pub async fn sync<T: DictionaryTerm>(
     region_setting: Option<&str>,
     target_model: &str,
     terms: &[T],
+    rejected_id: Option<&str>,
 ) -> Option<String> {
     sync_with_url(
         cache_path,
@@ -496,10 +508,12 @@ pub async fn sync<T: DictionaryTerm>(
         region_setting,
         target_model,
         terms,
+        rejected_id,
     )
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn sync_with_url<T: DictionaryTerm>(
     cache_path: &Path,
     client: &reqwest::Client,
@@ -508,6 +522,8 @@ async fn sync_with_url<T: DictionaryTerm>(
     region_setting: Option<&str>,
     target_model: &str,
     terms: &[T],
+    // The ID the recognizer just refused; the service may still list it as usable.
+    rejected_id: Option<&str>,
 ) -> Option<String> {
     let target_model = target_model.trim();
     if !uses_vocabulary_list(Some(target_model)) || api_key.trim().is_empty() {
@@ -563,7 +579,7 @@ async fn sync_with_url<T: DictionaryTerm>(
             Err(failure) => Err(failure),
         }
     } else {
-        reuse_or_create(client, url, api_key, target_model, &words, None).await
+        reuse_or_create(client, url, api_key, target_model, &words, rejected_id).await
     };
 
     match result {
@@ -648,7 +664,7 @@ async fn sync_current_app_state(app: tauri::AppHandle) {
     };
     let cache_path = data_dir.join(CACHE_FILE_NAME);
     // Process invalidations before taking the next sync snapshot, even if settings changed.
-    {
+    let rejected = {
         let coordinator = app.state::<AliyunVocabularySync>();
         let mut flags = coordinator.flags.lock().unwrap_or_else(|e| e.into_inner());
         if !flags.rejected.is_empty() {
@@ -656,9 +672,11 @@ async fn sync_current_app_state(app: tauri::AppHandle) {
                 tracing::warn!("Failed to invalidate Aliyun hot word cache");
                 return;
             }
-            flags.rejected.clear();
+            std::mem::take(&mut flags.rejected)
+        } else {
+            BTreeMap::new()
         }
-    }
+    };
     let Ok(config) = app.state::<storage::ConfigManager>().load().await else {
         return;
     };
@@ -686,6 +704,9 @@ async fn sync_current_app_state(app: tauri::AppHandle) {
     if api_key.trim().is_empty() {
         return;
     }
+    let rejected_id = cache_key(region_setting.as_deref(), &target_model)
+        .ok()
+        .and_then(|key| rejected.get(&key).cloned());
     let terms = app.state::<storage::DictionaryStore>().entries().await;
     let client = app.state::<reqwest::Client>().inner().clone();
     let _ = sync(
@@ -695,8 +716,37 @@ async fn sync_current_app_state(app: tauri::AppHandle) {
         region_setting.as_deref(),
         &target_model,
         &terms,
+        rejected_id.as_deref(),
     )
     .await;
+}
+
+/// The cache entry to drop after a recording connect, if the recognizer refused the list.
+fn rejected_vocabulary_target(
+    config: &super::SttConfig,
+    provider_rejected: bool,
+) -> Option<(Option<&str>, &str, &str)> {
+    if !provider_rejected {
+        return None;
+    }
+    Some((
+        config.provider_region.as_deref(),
+        config.model.as_deref()?,
+        config.vocabulary_id.as_deref()?,
+    ))
+}
+
+/// Shared by dictation and Ask after every connect, whether the retry without the list
+/// started or not, so a refused ID is not sent again.
+pub fn forget_rejected_vocabulary(
+    app: &tauri::AppHandle,
+    config: &super::SttConfig,
+    provider_rejected: bool,
+) {
+    if let Some((region_setting, model, id)) = rejected_vocabulary_target(config, provider_rejected)
+    {
+        invalidate_cached_vocabulary_and_sync(app, region_setting, model, id);
+    }
 }
 
 /// Queues removal on the same worker that writes the cache, so an older sync cannot undo it.
@@ -986,6 +1036,7 @@ mod tests {
             Some(&region),
             "fun-asr-realtime",
             &terms,
+            None,
         )
         .await;
         server.await.unwrap();
@@ -1034,6 +1085,7 @@ mod tests {
             Some(&region),
             "fun-asr-realtime",
             &terms,
+            None,
         )
         .await;
         assert_eq!(second_id.as_deref(), Some("vocab-penfall-001"));
@@ -1065,6 +1117,7 @@ mod tests {
             Some(&region),
             "fun-asr-realtime",
             &initial_terms,
+            None,
         )
         .await
         .unwrap();
@@ -1081,6 +1134,7 @@ mod tests {
             Some(&region),
             "fun-asr-realtime",
             &updated_terms,
+            None,
         )
         .await;
         server.await.unwrap();
@@ -1111,6 +1165,7 @@ mod tests {
             Some(&region),
             "fun-asr-realtime",
             &empty_terms,
+            None,
         )
         .await;
         assert_eq!(cleared, None);
@@ -1145,6 +1200,7 @@ mod tests {
             Some(&region),
             "fun-asr-realtime",
             &["hermes".to_string()],
+            None,
         )
         .await
         .unwrap();
@@ -1173,6 +1229,7 @@ mod tests {
             Some(&region),
             "fun-asr-realtime",
             &["hermes".to_string(), "通义".to_string()],
+            None,
         )
         .await;
         server.await.unwrap();
@@ -1219,6 +1276,7 @@ mod tests {
             Some(&region),
             "fun-asr-realtime",
             &original_terms,
+            None,
         )
         .await
         .unwrap();
@@ -1248,6 +1306,7 @@ mod tests {
                 Some(&region),
                 "fun-asr-realtime",
                 &updated_terms,
+                None,
             )
             .await;
             // The unused replies allow the old implementation to create a duplicate.
@@ -1333,6 +1392,7 @@ mod tests {
             Some(&region),
             "fun-asr-realtime",
             &["hermes".to_string()],
+            None,
         )
         .await;
         server.await.unwrap();
@@ -1360,6 +1420,143 @@ mod tests {
         assert_eq!(recorded[4].1["input"]["vocabulary_id"], "vocab-fun");
     }
 
+    fn listed(ids: &[&str]) -> serde_json::Value {
+        let list: Vec<_> = ids
+            .iter()
+            .map(|id| serde_json::json!({ "vocabulary_id": id, "status": "OK" }))
+            .collect();
+        serde_json::json!({ "output": { "vocabulary_list": list } })
+    }
+
+    fn queried(target_model: &str) -> serde_json::Value {
+        serde_json::json!({
+            "output": { "status": "OK", "target_model": target_model, "vocabulary": [] }
+        })
+    }
+
+    fn actions(requests: &Mutex<Vec<(String, serde_json::Value)>>) -> Vec<String> {
+        requests
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, body)| body["input"]["action"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_rejected_list_is_not_reused_even_if_the_service_still_lists_it() {
+        let cache = TempCache::new("rejected-reuse");
+        let region = region_setting("china-mainland", "ws-123");
+        let (url, requests, server) = spawn_fake_server(vec![
+            (200, listed(&["vocab-rejected", "vocab-other"])),
+            (200, queried("fun-asr-realtime")),
+            (200, serde_json::json!({ "output": {} })),
+        ])
+        .await;
+        let id = sync_with_url(
+            &cache.path,
+            &test_client(),
+            Some(&url),
+            "secret-key",
+            Some(&region),
+            "fun-asr-realtime",
+            &["hermes".to_string()],
+            Some("vocab-rejected"),
+        )
+        .await;
+        server.await.unwrap();
+
+        assert_eq!(id.as_deref(), Some("vocab-other"));
+        assert_eq!(
+            actions(&requests),
+            ["list_vocabulary", "query_vocabulary", "update_vocabulary"]
+        );
+        assert_eq!(
+            requests.lock().unwrap()[1].1["input"]["vocabulary_id"],
+            "vocab-other"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_temporary_query_failure_does_not_create_a_duplicate_list() {
+        let cache = TempCache::new("query-temporary");
+        let region = region_setting("china-mainland", "ws-123");
+        let (url, requests, server) = spawn_fake_server(vec![
+            (200, listed(&["vocab-existing"])),
+            (503, serde_json::json!({ "code": "ServiceUnavailable" })),
+        ])
+        .await;
+        let id = sync_with_url(
+            &cache.path,
+            &test_client(),
+            Some(&url),
+            "secret-key",
+            Some(&region),
+            "fun-asr-realtime",
+            &["hermes".to_string()],
+            None,
+        )
+        .await;
+        server.await.unwrap();
+
+        assert_eq!(id, None);
+        assert!(!cache.path.exists());
+        assert_eq!(actions(&requests), ["list_vocabulary", "query_vocabulary"]);
+    }
+
+    #[tokio::test]
+    async fn a_list_that_is_gone_is_skipped_before_creating_one() {
+        let cache = TempCache::new("query-gone");
+        let region = region_setting("china-mainland", "ws-123");
+        let (url, requests, server) = spawn_fake_server(vec![
+            (200, listed(&["vocab-gone"])),
+            (404, serde_json::json!({ "code": "InvalidVocabularyId" })),
+            (
+                200,
+                serde_json::json!({ "output": { "vocabulary_id": "vocab-new" } }),
+            ),
+        ])
+        .await;
+        let id = sync_with_url(
+            &cache.path,
+            &test_client(),
+            Some(&url),
+            "secret-key",
+            Some(&region),
+            "fun-asr-realtime",
+            &["hermes".to_string()],
+            None,
+        )
+        .await;
+        server.await.unwrap();
+
+        assert_eq!(id.as_deref(), Some("vocab-new"));
+        assert_eq!(
+            actions(&requests),
+            ["list_vocabulary", "query_vocabulary", "create_vocabulary"]
+        );
+    }
+
+    #[test]
+    fn only_a_refused_list_is_forgotten_after_connect() {
+        let config = crate::stt::SttConfig {
+            provider_region: Some("china-mainland".into()),
+            model: Some("fun-asr-realtime".into()),
+            vocabulary_id: Some("vocab-a".into()),
+            ..Default::default()
+        };
+        assert_eq!(rejected_vocabulary_target(&config, false), None);
+        assert_eq!(
+            rejected_vocabulary_target(&config, true),
+            Some((Some("china-mainland"), "fun-asr-realtime", "vocab-a"))
+        );
+        let without_id = crate::stt::SttConfig {
+            vocabulary_id: None,
+            ..config
+        };
+        assert_eq!(rejected_vocabulary_target(&without_id, true), None);
+    }
+
     #[tokio::test]
     async fn failure_leaves_cache_unchanged_and_returns_no_id() {
         let cache = TempCache::new("failure");
@@ -1379,6 +1576,7 @@ mod tests {
             Some(&region),
             "fun-asr-realtime",
             &["hermes".to_string()],
+            None,
         )
         .await;
         server.await.unwrap();
@@ -1410,6 +1608,7 @@ mod tests {
             Some(&cn_region),
             "paraformer-realtime-v2",
             &["hermes".to_string()],
+            None,
         )
         .await
         .unwrap();
@@ -1427,6 +1626,7 @@ mod tests {
             Some(&cn_region),
             "paraformer-realtime-v2",
             &["hermes".to_string(), "百炼".to_string()],
+            None,
         )
         .await;
         server.await.unwrap();

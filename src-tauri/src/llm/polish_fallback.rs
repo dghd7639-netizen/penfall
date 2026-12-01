@@ -31,9 +31,7 @@ pub(crate) fn polish_failure_kind(error: &AppError) -> PolishFailureKind {
     }
     .to_ascii_lowercase();
 
-    if ["quota reached", "quota exceeded", "insufficient_quota"]
-        .iter()
-        .any(|phrase| message.contains(phrase))
+    if QUOTA_PHRASES.iter().any(|phrase| message.contains(phrase))
         || (message.contains("quota") && quota_reset_time(&message).is_some())
     {
         return Quota;
@@ -67,6 +65,25 @@ pub(crate) fn polish_failure_kind(error: &AppError) -> PolishFailureKind {
         return Connection;
     }
     Other
+}
+
+const QUOTA_PHRASES: [&str; 3] = ["quota reached", "quota exceeded", "insufficient_quota"];
+
+/// The quota wording and reset time found in part of an error body, so a body that is cut
+/// short can keep them: e.g. `insufficient_quota, resets in 2h5m`. Nothing else is copied.
+pub(crate) fn quota_markers(body: &str) -> Option<String> {
+    let lower = body.to_ascii_lowercase();
+    let phrase = QUOTA_PHRASES
+        .iter()
+        .copied()
+        .find(|phrase| lower.contains(phrase))
+        .or_else(|| lower.contains("quota").then_some("quota"));
+    match (phrase, quota_reset_time(&lower)) {
+        (Some(phrase), Some(reset)) => Some(format!("{phrase}, resets in {reset}")),
+        (Some(phrase), None) => Some(phrase.to_string()),
+        (None, Some(reset)) => Some(format!("resets in {reset}")),
+        (None, None) => None,
+    }
 }
 
 /// Extracts only a compact duration such as 3h47m35s from a gateway message.

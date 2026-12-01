@@ -259,6 +259,28 @@ fn clean_dictation_may_skip_polish(
         && !has_vocabulary
 }
 
+/// Error texts can carry server bodies, so the log keeps only where startup failed.
+fn recording_startup_failure_category<A>(
+    error: &crate::audio::RecordingStartupError<A, crate::error::AppError>,
+) -> String {
+    use crate::error::AppError;
+    let stt_kind = |error: &AppError| match error {
+        AppError::Network(_) => "network".to_string(),
+        AppError::Timeout(_) => "timeout".to_string(),
+        AppError::Api { status, .. } => format!("HTTP {status}"),
+        AppError::Auth(_) => "auth".to_string(),
+        AppError::Quota(_) | AppError::LlmQuota(_) => "quota".to_string(),
+        AppError::Output(_) => "output".to_string(),
+        AppError::Config(_) => "config".to_string(),
+        AppError::CloudSessionInvalid => "cloud session".to_string(),
+    };
+    match error {
+        crate::audio::RecordingStartupError::Audio(_) => "audio".to_string(),
+        crate::audio::RecordingStartupError::Stt(error) => format!("stt ({})", stt_kind(error)),
+        crate::audio::RecordingStartupError::Timeout => "timeout".to_string(),
+    }
+}
+
 fn has_polish_route(polish_enabled: bool, primary_usable: bool, backup_usable: bool) -> bool {
     polish_enabled && (primary_usable || backup_usable)
 }
@@ -1511,22 +1533,18 @@ impl PipelineHandle {
             provider.connect(&stt_config),
         )
         .await;
-        if provider.rejected_vocabulary() {
-            if let (Some(model), Some(id)) = (
-                stt_config.model.as_deref(),
-                stt_config.vocabulary_id.as_deref(),
-            ) {
-                stt::aliyun_vocabulary::invalidate_cached_vocabulary_and_sync(
-                    &self.app_handle,
-                    stt_config.provider_region.as_deref(),
-                    model,
-                    id,
-                );
-            }
-        }
+        stt::aliyun_vocabulary::forget_rejected_vocabulary(
+            &self.app_handle,
+            &stt_config,
+            provider.rejected_vocabulary(),
+        );
         let capture_ready_at = match startup_result {
             Ok(capture_ready_at) => capture_ready_at,
             Err(error) => {
+                tracing::error!(
+                    "Recording startup failed: {}",
+                    recording_startup_failure_category(&error)
+                );
                 let message = match error {
                     crate::audio::RecordingStartupError::Audio(error) => {
                         format!("Audio capture failed: {error}")
@@ -1539,7 +1557,6 @@ impl PipelineHandle {
                             .to_string()
                     }
                 };
-                tracing::error!("Recording startup failed");
                 handle.stop();
                 let _ = self.app_handle.emit("pipeline:error", message);
                 *self
@@ -2409,6 +2426,11 @@ impl PipelineHandle {
                 );
             }
 
+            // A cancel while the backup key was read must not type the raw text.
+            if self.abort_flag.load(Ordering::SeqCst) {
+                tracing::info!("Pipeline aborted before raw output, skipping output");
+                return PolishTextOutcome::normal(String::new(), std::time::Duration::ZERO);
+            }
             // No polishing — output raw text directly
             self.output_unpolished(provider_text, app_ctx, config).await;
             return PolishTextOutcome::normal(provider_text.to_string(), std::time::Duration::ZERO);

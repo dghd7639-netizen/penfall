@@ -35,17 +35,47 @@ fn is_direct_host(base_url: &str) -> bool {
         })
 }
 
-/// The HTTP client to use for `base_url`: a proxy-free one for Alibaba Cloud and local hosts, the shared
-/// (system-proxy aware) one for everything else.
+/// Follows a redirect only while it stays at the origin the request was sent to. reqwest drops
+/// `Authorization` on a cross-host redirect but not `x-api-key`, and 307/308 resend the body,
+/// which holds the dictated text.
+fn same_origin_redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() > 10 {
+            return attempt.error("too many redirects");
+        }
+        let same_origin = attempt
+            .previous()
+            .first()
+            .is_some_and(|first| first.origin() == attempt.url().origin());
+        if same_origin {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    })
+}
+
+/// The HTTP client to use for API requests to `base_url`: a proxy-free one for Alibaba Cloud
+/// and local hosts, a system-proxy aware one like the shared client for everything else. Both
+/// refuse cross-origin redirects; the shared client keeps following them for downloads.
 pub fn client_for(base_url: &str, shared: &reqwest::Client) -> reqwest::Client {
     static DIRECT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    static PROXIED: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     if !is_direct_host(base_url) {
-        return shared.clone();
+        return PROXIED
+            .get_or_init(|| {
+                crate::shared_http_client_builder()
+                    .redirect(same_origin_redirects())
+                    .build()
+                    .unwrap_or_else(|_| shared.clone())
+            })
+            .clone();
     }
     DIRECT
         .get_or_init(|| {
             reqwest::Client::builder()
                 .no_proxy()
+                .redirect(same_origin_redirects())
                 .pool_max_idle_per_host(2)
                 .tcp_keepalive(std::time::Duration::from_secs(30))
                 .connect_timeout(CONNECT_TIMEOUT)
@@ -164,6 +194,91 @@ pub fn create_provider(
         ("cloud", None) => Box::new(cloud::CloudLlmProvider::new()),
         (_, Some(c)) => Box::new(openai::OpenAiProvider::with_client(c)),
         (_, None) => Box::new(openai::OpenAiProvider::new()),
+    }
+}
+
+#[cfg(test)]
+mod redirect_tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    /// Answers each connection in turn with the given status and `Location`, counting requests.
+    async fn serve(
+        listener: TcpListener,
+        replies: Vec<(u16, Option<String>)>,
+    ) -> tokio::task::JoinHandle<usize> {
+        tokio::spawn(async move {
+            let mut served = 0;
+            for (status, location) in replies {
+                let Ok(Ok((mut socket, _))) =
+                    tokio::time::timeout(std::time::Duration::from_millis(500), listener.accept())
+                        .await
+                else {
+                    break;
+                };
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await;
+                served += 1;
+                let location = location
+                    .map(|url| format!("Location: {url}\r\n"))
+                    .unwrap_or_default();
+                let response = format!(
+                    "HTTP/1.1 {status} X\r\n{location}Content-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+            served
+        })
+    }
+
+    fn client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .no_proxy()
+            .redirect(super::same_origin_redirects())
+            .build()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_redirect_to_another_origin_is_not_followed() {
+        let a = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let b = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (a_addr, b_addr) = (a.local_addr().unwrap(), b.local_addr().unwrap());
+        let a_server = serve(a, vec![(307, Some(format!("http://{b_addr}/v1")))]).await;
+        let b_server = serve(b, vec![(200, None)]).await;
+
+        let response = client()
+            .post(format!("http://{a_addr}/v1"))
+            .header("x-api-key", "fake")
+            .body("dictated text")
+            .send()
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), 307);
+        assert_eq!(a_server.await.unwrap(), 1);
+        assert_eq!(b_server.await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_redirect_within_the_same_origin_is_followed() {
+        let a = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a_addr = a.local_addr().unwrap();
+        let a_server = serve(
+            a,
+            vec![(307, Some(format!("http://{a_addr}/v2"))), (200, None)],
+        )
+        .await;
+
+        let response = client()
+            .post(format!("http://{a_addr}/v1"))
+            .body("dictated text")
+            .send()
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), 200);
+        assert_eq!(a_server.await.unwrap(), 2);
     }
 }
 

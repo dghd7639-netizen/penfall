@@ -6,6 +6,8 @@ import * as tauri from '../../../lib/tauri'
 const FAKE_COPIED_TOKEN = 'fake-copied-token'
 const FAKE_BACKUP_TOKEN = 'fake-backup-token'
 const FAKE_MAIN_TOKEN = 'fake-main-token'
+const FAKE_OLD_TOKEN = 'fake-old-token'
+const FAKE_LEGACY_TOKEN = 'fake-legacy-token'
 
 // Mock Tauri
 vi.mock('../../../lib/tauri')
@@ -1122,6 +1124,106 @@ describe('LlmPane', () => {
       render(<LlmPane />)
       expect(screen.getByText('Translate to')).toBeInTheDocument()
       expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('Review follow-ups', () => {
+    it('copies the main key the user just typed, not the one saved before it', async () => {
+      const saved: Record<string, string | null> = { llm: FAKE_OLD_TOKEN, 'llm-fallback': null }
+      vi.mocked(tauri.readCredential).mockImplementation(
+        async (namespace) => saved[namespace] ?? null,
+      )
+      vi.mocked(tauri.setCredential).mockImplementation(async (namespace, _provider, value) => {
+        saved[namespace] = value
+      })
+      render(<LlmPane />)
+      const mainKey = screen.getByLabelText('API Key')
+      await waitFor(() => expect(mainKey).toHaveValue(FAKE_OLD_TOKEN))
+
+      fireEvent.change(mainKey, { target: { value: FAKE_MAIN_TOKEN } })
+      await act(async () => {
+        fireEvent.click(screen.getByRole('switch', { name: 'Backup model' }))
+      })
+
+      await waitFor(() =>
+        expect(tauri.setCredential).toHaveBeenCalledWith(
+          'llm-fallback',
+          'openai',
+          FAKE_MAIN_TOKEN,
+          'https://api.openai.com',
+        ),
+      )
+      expect(saved.llm).toBe(FAKE_MAIN_TOKEN)
+    })
+
+    it('does not send a legacy key to a keyless service', async () => {
+      vi.useFakeTimers()
+      try {
+        mockAppStore.config.llm_provider = 'ollama'
+        mockAppStore.config.llm_api_key = FAKE_LEGACY_TOKEN
+        mockAppStore.config.llm_base_url = 'http://ollama.example:11434/v1'
+
+        render(<LlmPane />)
+        await vi.advanceTimersByTimeAsync(500)
+
+        expect(tauri.fetchLlmModels).toHaveBeenCalledWith(
+          '',
+          'ollama',
+          'http://ollama.example:11434/v1',
+        )
+        expect(tauri.fetchLlmModels).not.toHaveBeenCalledWith(
+          FAKE_LEGACY_TOKEN,
+          expect.anything(),
+          expect.anything(),
+        )
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('ignores a connection test that finishes after the model changed', async () => {
+      mockAppStore.config.llm_api_key = 'sk-test'
+      let finishTest: (ms: number) => void = () => {}
+      vi.mocked(tauri.benchLlmConnection).mockImplementation(
+        () => new Promise((resolve) => (finishTest = resolve)),
+      )
+      render(<LlmPane />)
+
+      fireEvent.click(screen.getByRole('button', { name: /test/i }))
+      fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gpt-other' } })
+      await act(async () => finishTest(37))
+
+      expect(mockAppStore.setLlmTestStatus).not.toHaveBeenCalledWith('success')
+      expect(mockAppStore.setLlmLatencyMs).not.toHaveBeenCalledWith(37)
+    })
+
+    it('keeps a manual search when the automatic search was about to start', async () => {
+      vi.useFakeTimers()
+      try {
+        mockAppStore.config.llm_api_key = 'sk-test'
+        let finishSearch: (models: string[]) => void = () => {}
+        vi.mocked(tauri.fetchLlmModels).mockImplementation(
+          () => new Promise((resolve) => (finishSearch = resolve)),
+        )
+        vi.mocked(tauri.benchLlmConnection).mockResolvedValue(50)
+        render(<LlmPane />)
+
+        fireEvent.click(screen.getByTitle('Fetch models'))
+        await vi.advanceTimersByTimeAsync(600)
+        await act(async () => finishSearch(['gpt-4o-mini']))
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(tauri.fetchLlmModels).toHaveBeenCalledTimes(1)
+        expect(mockAppStore.setLlmModels).toHaveBeenCalledWith(['gpt-4o-mini'])
+        expect(tauri.benchLlmConnection).toHaveBeenCalledWith(
+          'sk-test',
+          'openai',
+          'https://api.openai.com/v1',
+          'gpt-4o-mini',
+        )
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 })

@@ -73,6 +73,8 @@ pub struct LearnedCorrection {
 struct SavedCorrections {
     learned: Vec<LearnedCorrection>,
     settled: bool,
+    /// A save error leaves the edit unsettled so the next pass can retry it.
+    failed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -423,7 +425,24 @@ fn pinyin_initial_and_final(syllable: &str) -> (&str, Cow<'_, str>) {
     (initial, final_)
 }
 
-/// ASR can swap a single character for another with a close sound.
+/// ASR can swap a single character for another with a close sound. The default readings
+/// may be close; other readings must match exactly, because the default reading of a
+/// polyphone (行 xíng) may not be the spoken one (háng) while rare readings add noise.
+fn single_chars_sound_alike(left: char, right: char) -> bool {
+    let readings = |c: char| -> Vec<String> {
+        c.to_pinyin_multi()
+            .into_iter()
+            .flatten()
+            .map(|p| normalize_pinyin_syllable(p.plain()))
+            .collect()
+    };
+    let (left, right) = (readings(left), readings(right));
+    match (left.first(), right.first()) {
+        (Some(l), Some(r)) if single_syllables_sound_alike(l, r) => true,
+        _ => left.iter().any(|l| right.contains(l)),
+    }
+}
+
 fn single_syllables_sound_alike(left: &str, right: &str) -> bool {
     if left == right {
         return true;
@@ -461,6 +480,15 @@ pub fn chinese_rule_sounds_alike(pattern: &str, replacement: &str) -> bool {
     if pattern.is_empty() || replacement.is_empty() {
         return false;
     }
+    let (mut left_chars, mut right_chars) = (pattern.chars(), replacement.chars());
+    if let (Some(left), None, Some(right), None) = (
+        left_chars.next(),
+        left_chars.next(),
+        right_chars.next(),
+        right_chars.next(),
+    ) {
+        return single_chars_sound_alike(left, right);
+    }
     let left: Vec<String> = pattern
         .to_pinyin()
         .flatten()
@@ -471,12 +499,6 @@ pub fn chinese_rule_sounds_alike(pattern: &str, replacement: &str) -> bool {
         .flatten()
         .map(|p| normalize_pinyin_syllable(p.plain()))
         .collect();
-    if pattern.chars().count() == 1 && replacement.chars().count() == 1 {
-        return match (left.as_slice(), right.as_slice()) {
-            ([left], [right]) => single_syllables_sound_alike(left, right),
-            _ => false,
-        };
-    }
     let longer = left.len().max(right.len());
     if longer == 0 || left.len().abs_diff(right.len()) > 1 {
         return false;
@@ -609,7 +631,10 @@ async fn record_learned_corrections(
                 });
             }
             Err(error) if error.to_string() == "correction_duplicate" => saved.settled = true,
-            Err(_) => tracing::warn!("Failed to save learned correction"),
+            Err(_) => {
+                saved.failed = true;
+                tracing::warn!("Failed to save learned correction");
+            }
         }
     }
     saved
@@ -723,7 +748,7 @@ fn learn_from_edits(
         return Some(0);
     }
     let saved = save(corrections);
-    if saved.settled {
+    if saved.settled && !saved.failed {
         *baseline = current.to_string();
         *inserted = region.to_string();
     }
@@ -1376,6 +1401,7 @@ mod tests {
             );
             SavedCorrections {
                 settled: true,
+                failed: false,
                 learned: corrections
                     .into_iter()
                     .map(|correction| LearnedCorrection {
@@ -1399,6 +1425,25 @@ mod tests {
         );
         assert_eq!(baseline, committed);
         assert_eq!(inserted, "洁牙和会话模块");
+    }
+
+    #[test]
+    fn a_failed_save_keeps_the_baseline_for_a_retry() {
+        let original = "请检查结牙和绘画模块";
+        let mut baseline = original.to_string();
+        let mut inserted = "结牙和绘画模块".to_string();
+        // One correction was already known, the other hit a database error.
+        let save = |_: Vec<Correction>| SavedCorrections {
+            settled: true,
+            failed: true,
+            learned: Vec::new(),
+        };
+        assert_eq!(
+            learn_from_edits(&mut baseline, &mut inserted, "请检查洁牙和会话模块", save),
+            Some(0)
+        );
+        assert_eq!(baseline, original);
+        assert_eq!(inserted, "结牙和绘画模块");
     }
 
     #[test]
@@ -1591,6 +1636,8 @@ mod tests {
     #[test]
     fn chinese_rules_count_only_when_they_sound_alike() {
         for (pattern, replacement) in [
+            // 行 is read xíng by default; the spoken reading here is háng.
+            ("银航", "银行"),
             ("苏哈", "梭哈"),
             ("再发", "待发"),
             ("近警", "近简"),

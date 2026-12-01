@@ -1099,7 +1099,7 @@ pub(crate) async fn start_reserved_ask_dictation(
         .map_err(|e| e.to_string())?;
         let (mut handle, mut audio_rx) = AudioCaptureHandle::start(AudioConfig::default())
             .map_err(|e| map_audio_capture_error(&e.to_string()))?;
-        let capture_ready_at = match crate::audio::await_recording_startup(
+        let startup_result = crate::audio::await_recording_startup(
             async {
                 let ready = handle.wait_until_ready().await;
                 if ready.is_ok() {
@@ -1109,8 +1109,13 @@ pub(crate) async fn start_reserved_ask_dictation(
             },
             provider.connect(&stt_config),
         )
-        .await
-        {
+        .await;
+        stt::aliyun_vocabulary::forget_rejected_vocabulary(
+            &app,
+            &stt_config,
+            provider.rejected_vocabulary(),
+        );
+        let capture_ready_at = match startup_result {
             Ok(capture_ready_at) => capture_ready_at,
             Err(error) => {
                 handle.stop();

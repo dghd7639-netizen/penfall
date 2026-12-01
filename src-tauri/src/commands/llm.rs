@@ -299,7 +299,11 @@ mod tests {
         );
         assert_eq!(
             failed,
-            "LLM connection test failed after 30004ms (provider=openai base_url=http://localhost:10100/v1 model=gemini-flash): HTTP 502 Bad Gateway: upstream closed"
+            "LLM connection test failed after 30004ms (provider=openai base_url=http://localhost:10100/v1 model=gemini-flash): HTTP 502 Bad Gateway"
+        );
+        assert_eq!(
+            super::loggable_test_error("error sending request for url (http://x/?key=private)"),
+            "request failed"
         );
     }
 
@@ -501,9 +505,24 @@ fn connection_test_log_line(
             format!("LLM connection test passed: HTTP {status} in {elapsed_ms}ms ({target})")
         }
         Err(error) => format!(
-            "LLM connection test failed after {}ms ({target}): {error}",
-            elapsed.as_millis()
+            "LLM connection test failed after {}ms ({target}): {}",
+            elapsed.as_millis(),
+            loggable_test_error(error)
         ),
+    }
+}
+
+/// The button shows the full error, but its text can carry the gateway's response body,
+/// so the log keeps only the HTTP status or a coarse kind.
+fn loggable_test_error(error: &str) -> &str {
+    if error.starts_with("HTTP ") {
+        error.split_once(": ").map_or(error, |(status, _)| status)
+    } else if error.contains("timed out") {
+        "timeout"
+    } else if error.starts_with("Invalid base URL") || error.starts_with("Base URL") {
+        "invalid base URL"
+    } else {
+        "request failed"
     }
 }
 

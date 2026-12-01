@@ -45,13 +45,18 @@ const HTTP_TCP_KEEPALIVE_SECS: u64 = 60;
 // Longer than llm::CONNECT_TIMEOUT: this client may connect through a proxy.
 const HTTP_CONNECT_TIMEOUT_SECS: u64 = 10;
 
-fn build_shared_http_client() -> reqwest::Client {
+/// Settings of the shared client, also used for API clients that need their own redirect policy.
+pub(crate) fn shared_http_client_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .pool_max_idle_per_host(2)
         .pool_idle_timeout(std::time::Duration::from_secs(HTTP_POOL_IDLE_TIMEOUT_SECS))
         .tcp_keepalive(std::time::Duration::from_secs(HTTP_TCP_KEEPALIVE_SECS))
         .connect_timeout(std::time::Duration::from_secs(HTTP_CONNECT_TIMEOUT_SECS))
         .timeout(std::time::Duration::from_secs(30))
+}
+
+fn build_shared_http_client() -> reqwest::Client {
+    shared_http_client_builder()
         .build()
         .expect("Failed to create HTTP client")
 }

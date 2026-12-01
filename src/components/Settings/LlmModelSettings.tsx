@@ -9,6 +9,7 @@ import {
   ONBOARDING_LLM_PROVIDERS,
   llmProviderRequiresApiKey,
 } from '../../lib/constants'
+import { scheduleCredentialSave } from '../../lib/credential-saves'
 import { httpOrigin } from '../../lib/http-origin'
 import {
   benchLlmConnection,
@@ -71,7 +72,7 @@ export function LlmModelSettings({
   const [testErrorMessage, setTestErrorMessage] = useState<string | null>(null)
   const [credentialErrorMessage, setCredentialErrorMessage] = useState<string | null>(null)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const credentialSaveRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const cancelCredentialSave = useRef<(() => void) | null>(null)
   const [credential, setCredentialState] = useState<{
     provider: string
     value: string
@@ -79,12 +80,15 @@ export function LlmModelSettings({
   } | null>(null)
   const credentialEdited = useRef(false)
   const searchRunRef = useRef(0)
+  const manualSearchRunning = useRef(false)
   const activeConnectionTest = useRef<symbol | null>(null)
-  const currentCredential = preparingKey || credential?.provider !== provider ? null : credential
+  // No key is sent to a keyless or Cloud service, not even a legacy key from the config.
+  const keyless = preparingKey || isCloud || !requiresApiKey
+  const currentCredential = keyless || credential?.provider !== provider ? null : credential
   const copiedKeyMismatch =
     currentCredential?.origin != null && currentCredential.origin !== httpOrigin(baseUrl)
-  const llmApiKey = copiedKeyMismatch ? '' : (currentCredential?.value ?? legacyApiKey)
-  const serviceKey = currentCredential || legacyApiKey ? llmApiKey : undefined
+  const llmApiKey = keyless || copiedKeyMismatch ? '' : (currentCredential?.value ?? legacyApiKey)
+  const serviceKey = !keyless && (currentCredential || legacyApiKey) ? llmApiKey : undefined
   const previousService = useRef({ provider, baseUrl, key: serviceKey })
 
   useEffect(() => {
@@ -121,17 +125,16 @@ export function LlmModelSettings({
   const persistLlmCredential = useCallback(
     (value: string, delayMs = 350) => {
       if (isCloud || !requiresApiKey) return
-      if (credentialSaveRef.current) clearTimeout(credentialSaveRef.current)
-      credentialSaveRef.current = setTimeout(() => {
-        credentialSaveRef.current = null
+      cancelCredentialSave.current?.()
+      cancelCredentialSave.current = scheduleCredentialSave(namespace, provider, delayMs, () =>
         setCredential(namespace, provider, value)
           .then(() => setCredentialErrorMessage(null))
           .catch((error) => {
             const message = error instanceof Error ? error.message : String(error)
             setCredentialErrorMessage(message)
             console.error('[credentials] failed to save LLM credential')
-          })
-      }, delayMs)
+          }),
+      )
     },
     [namespace, provider, isCloud, requiresApiKey],
   )
@@ -209,8 +212,19 @@ export function LlmModelSettings({
 
   const handleSearchModels = async () => {
     if (requiresApiKey && !llmApiKey.trim()) return
+    // A pending automatic search would start later and discard this one's result.
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current)
+      debounceRef.current = null
+    }
     cancelModelProbes()
-    const list = await doFetchModels(llmApiKey, provider, baseUrl, true)
+    manualSearchRunning.current = true
+    let list: string[] | null
+    try {
+      list = await doFetchModels(llmApiKey, provider, baseUrl, true)
+    } finally {
+      manualSearchRunning.current = false
+    }
     if (list && list.length > 0) {
       await probeModels(list, llmApiKey, provider, baseUrl)
     }
@@ -248,7 +262,8 @@ export function LlmModelSettings({
     if (models.length > 0) return
     if (debounceRef.current) clearTimeout(debounceRef.current)
     debounceRef.current = setTimeout(() => {
-      doFetchModels(llmApiKey, provider, baseUrl)
+      debounceRef.current = null
+      if (!manualSearchRunning.current) void doFetchModels(llmApiKey, provider, baseUrl)
     }, 500)
     return () => {
       if (debounceRef.current) {
@@ -319,6 +334,8 @@ export function LlmModelSettings({
 
   const updateModel = (value: string) => {
     updateConfig(backup ? { llm_fallback_model: value } : { llm_model: value })
+    // A test still running belongs to the previous model.
+    activeConnectionTest.current = null
     resetConnectionTest()
   }
 

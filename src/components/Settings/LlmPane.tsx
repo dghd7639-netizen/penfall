@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useAppStore } from '../../stores/appStore'
 import type { LlmProvider, PolishStyle } from '../../stores/appStore'
 import { llmProviderRequiresApiKey } from '../../lib/constants'
+import { flushCredentialSave } from '../../lib/credential-saves'
 import { httpOrigin } from '../../lib/http-origin'
 import {
   getLatestMappingCandidate,
@@ -101,6 +102,8 @@ export function LlmPane() {
   const copyBackupKey = async (provider: LlmProvider, origin: string) => {
     setCopyingBackupKeyFor(provider)
     try {
+      // The key the user just typed may still be waiting to be saved.
+      await flushCredentialSave('llm', provider)
       const secret = await readCredential('llm', provider)
       if (secret?.trim() && !(await readCredential('llm-fallback', provider))?.trim()) {
         await setCredential('llm-fallback', provider, secret, origin)

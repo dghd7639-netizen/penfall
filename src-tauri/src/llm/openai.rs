@@ -258,6 +258,15 @@ async fn send_with_retry(
 async fn api_error(resp: Response) -> AppError {
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
+    AppError::Api {
+        status: status.as_u16(),
+        body: shortened_error_body(&text),
+    }
+}
+
+/// Keeps about 200 bytes of the body, plus any quota wording or reset time from the part
+/// that was cut, so a long body still counts as a quota error with its reset time.
+fn shortened_error_body(text: &str) -> String {
     // Truncate at a valid UTF-8 char boundary to avoid panic on multi-byte chars
     let truncate_at = text
         .char_indices()
@@ -265,10 +274,12 @@ async fn api_error(resp: Response) -> AppError {
         .last()
         .map(|(i, c)| i + c.len_utf8())
         .unwrap_or(text.len());
-    AppError::Api {
-        status: status.as_u16(),
-        body: text[..truncate_at].to_string(),
+    let mut body = text[..truncate_at].to_string();
+    if let Some(markers) = super::polish_fallback::quota_markers(&text[truncate_at..]) {
+        body.push_str(" … ");
+        body.push_str(&markers);
     }
+    body
 }
 
 fn empty_answer_error(reasoning_chars: usize) -> AppError {
@@ -289,6 +300,28 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
+
+    #[test]
+    fn quota_wording_after_the_cut_still_counts_as_quota() {
+        use crate::llm::polish_fallback::{
+            polish_error_summary, polish_failure_kind, PolishFailureKind,
+        };
+        let text = format!(
+            r#"{{"request_id":"{}","error":{{"type":"insufficient_quota","message":"Resets in 2h5m."}}}}"#,
+            "x".repeat(300)
+        );
+        let error = AppError::Api {
+            status: 429,
+            body: shortened_error_body(&text),
+        };
+        assert_eq!(polish_failure_kind(&error), PolishFailureKind::Quota);
+        assert_eq!(
+            polish_error_summary(&error),
+            "Quota (HTTP 429, resets in 2h5m)"
+        );
+        // A short body is kept as it is.
+        assert_eq!(shortened_error_body("rate limited"), "rate limited");
+    }
 
     /// Reads the headers and the JSON body (sent with Content-Length).
     async fn read_request(socket: &mut TcpStream) -> String {

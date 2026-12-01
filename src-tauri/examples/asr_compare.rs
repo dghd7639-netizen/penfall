@@ -314,6 +314,13 @@ fn main() {
     let Some(chunk_interval) = Duration::try_from_secs_f64(0.1 / speed)
         .ok()
         .filter(|interval| !interval.is_zero())
+        // Tokio's interval adds the period to an Instant, which panics on overflow.
+        .filter(|interval| {
+            interval
+                .checked_mul(2)
+                .and_then(|twice| Instant::now().checked_add(twice))
+                .is_some()
+        })
     else {
         eprintln!("--speed is outside the supported range for streaming audio");
         std::process::exit(2);
