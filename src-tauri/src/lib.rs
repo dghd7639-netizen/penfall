@@ -1364,6 +1364,7 @@ pub fn run() {
             commands::misc::refresh_tray_labels,
             commands::misc::capture_mouse_button,
             commands::misc::preview_cue_sound,
+            commands::misc::open_recordings_dir,
             commands::misc::get_platform_capabilities,
             commands::misc::get_hotkey_registration_error,
             commands::misc::get_hotkey_status,

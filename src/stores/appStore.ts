@@ -277,6 +277,7 @@ export interface AppConfig {
   history_enabled: boolean
   history_retention_days: number
   history_max_entries: number
+  save_raw_audio: boolean
   ui_language: string
   capsule_auto_hide: boolean
   /** Extra mouse button (2 middle, 3 back, 4 forward, ...) that starts/stops dictation; 0 = off. */
@@ -849,6 +850,7 @@ const defaultConfig: AppConfig = {
   history_enabled: true,
   history_retention_days: 30,
   history_max_entries: 5000,
+  save_raw_audio: false,
   ui_language: 'zh',
   capsule_auto_hide: true,
   dictation_mouse_button: 0,

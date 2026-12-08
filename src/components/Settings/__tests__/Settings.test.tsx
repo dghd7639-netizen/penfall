@@ -115,6 +115,7 @@ vi.mock('../../../lib/tauri', () => ({
   abortAskDictation: vi.fn().mockResolvedValue(undefined),
   pauseHotkey: vi.fn().mockResolvedValue(undefined),
   resumeHotkey: vi.fn().mockResolvedValue(undefined),
+  openRecordingsDir: vi.fn().mockResolvedValue('/tmp/recordings'),
   checkAccessibilityPermission: vi.fn().mockResolvedValue(true),
   requestAccessibilityPermission: vi.fn().mockResolvedValue(true),
   waitForAccessibilityPermission: vi.fn().mockResolvedValue(true),
@@ -464,6 +465,14 @@ describe('Settings tab 切换', () => {
     fireEvent.click(historyLabel.closest('label') ?? historyLabel)
     expect(useAppStore.getState().config.history_enabled).toBe(false)
     expect(screen.getByText('历史页可清空已有记录', { exact: false })).toBeDefined()
+  })
+
+  it('allows toggling raw audio recording storage', () => {
+    renderSettings()
+    const rawAudioLabel = screen.getByText('在本机保存原始录音')
+    fireEvent.click(rawAudioLabel.closest('label') ?? rawAudioLabel)
+    expect(useAppStore.getState().config.save_raw_audio).toBe(true)
+    expect(screen.getByText('打开录音文件夹')).toBeDefined()
   })
 
   it('General pane shows compact hotkey conflict status', async () => {

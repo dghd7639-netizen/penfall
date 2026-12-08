@@ -6,6 +6,7 @@ import type { HotkeyMode, OutputMode, ShortcutBinding } from '../../stores/appSt
 import {
   captureMouseButton,
   previewCueSound,
+  openRecordingsDir,
   getPlatformCapabilities,
   getHotkeyStatus,
   resumeHotkey,
@@ -231,6 +232,25 @@ export function GeneralPane() {
         <p className="text-[12px] text-text-tertiary mt-2">
           关闭后不再保存新记录。历史页可清空已有记录；到期记录在读取或新增历史时清理。
         </p>
+        <div className="mt-4 pt-3 border-t border-border/60">
+          <Toggle
+            checked={config.save_raw_audio}
+            onChange={(checked) => updateConfig({ save_raw_audio: checked })}
+            label="在本机保存原始录音"
+          />
+          <div className="mt-2 flex items-center justify-between gap-3">
+            <p className="text-[12px] text-text-tertiary">
+              开启后每次听写保存原始 WAV 音频（最多保留最近 50 条），方便排查识别效果。
+            </p>
+            <button
+              type="button"
+              onClick={() => void openRecordingsDir().catch(() => {})}
+              className="shrink-0 rounded-[8px] border border-border bg-bg-secondary px-2.5 py-1 text-[12px] text-text-secondary transition-colors hover:border-border-focus hover:text-text-primary"
+            >
+              打开录音文件夹
+            </button>
+          </div>
+        </div>
       </Section>
       <div>
         <button

@@ -18,6 +18,7 @@ devtools = ["tauri/devtools"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+earshot = "0.1.0"
 tauri = { version = "=2.11.2", features = ["tray-icon", "macos-private-api", "image-png"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-store = "2"

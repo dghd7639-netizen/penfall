@@ -126,13 +126,10 @@ impl AliyunQwen3AsrProvider {
         let mut session = serde_json::json!({
             "input_audio_format": "pcm",
             "sample_rate": config.sample_rate,
-            "turn_detection": {
-                "type": "server_vad",
-                "threshold": 0.0,
-                // Each segment ends with "。"; 400 ms split sentences at every
-                // thinking pause, so only a longer silence closes a segment.
-                "silence_duration_ms": 1200
-            }
+            // Manual mode avoids server_vad dropping soft speech or cutting
+            // trailing words after a brief pause; disconnect() commits once
+            // the user finishes speaking.
+            "turn_detection": serde_json::Value::Null
         });
         if let Some(language) = qwen_language(config.language.as_deref()) {
             session["input_audio_transcription"] = serde_json::json!({ "language": language });
@@ -459,6 +456,16 @@ impl SttProvider for AliyunQwen3AsrProvider {
             self.appended_audio_bytes as f64 / 32_000.0,
             self.completed_item_ids.len()
         );
+        if self.appended_audio_bytes > 0 {
+            Self::send_json(
+                &mut ws,
+                serde_json::json!({
+                    "event_id": event_id(),
+                    "type": "input_audio_buffer.commit",
+                }),
+            )
+            .await?;
+        }
         Self::send_json(
             &mut ws,
             serde_json::json!({
@@ -711,10 +718,9 @@ mod tests {
             .unwrap();
 
             let update = ws.next().await.unwrap().unwrap().into_text().unwrap();
-            assert_eq!(
-                serde_json::from_str::<serde_json::Value>(&update).unwrap()["type"],
-                "session.update"
-            );
+            let update: serde_json::Value = serde_json::from_str(&update).unwrap();
+            assert_eq!(update["type"], "session.update");
+            assert!(update["session"]["turn_detection"].is_null());
             ws.send(Message::Text(
                 serde_json::json!({ "type": "session.updated" }).to_string(),
             ))
@@ -741,6 +747,12 @@ mod tests {
             ))
             .await
             .unwrap();
+
+            let commit = ws.next().await.unwrap().unwrap().into_text().unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&commit).unwrap()["type"],
+                "input_audio_buffer.commit"
+            );
 
             let finish = ws.next().await.unwrap().unwrap().into_text().unwrap();
             assert_eq!(
@@ -830,6 +842,7 @@ mod tests {
             let mut ws = accept_session(listener).await;
             ws.next().await.unwrap().unwrap(); // audio
             ws.send(partial("item-1", "今天", "天气")).await.unwrap();
+            ws.next().await.unwrap().unwrap(); // input_audio_buffer.commit
             ws.next().await.unwrap().unwrap(); // session.finish
             ws.send(partial("item-1", "今天天气", "不错"))
                 .await
@@ -861,6 +874,7 @@ mod tests {
             ws.send(partial("item-1", "第一句", "")).await.unwrap();
             ws.send(completed("item-1", "第一句。")).await.unwrap();
             ws.send(partial("item-2", "第二", "句")).await.unwrap();
+            ws.next().await.unwrap().unwrap(); // input_audio_buffer.commit
             ws.next().await.unwrap().unwrap(); // session.finish
             ws.close(None).await.unwrap();
         });
@@ -881,6 +895,30 @@ mod tests {
             provider.disconnect().await.unwrap().as_deref(),
             Some("第二句")
         );
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn skips_commit_when_disconnecting_without_audio() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut ws = accept_session(listener).await;
+            let finish = ws.next().await.unwrap().unwrap().into_text().unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&finish).unwrap()["type"],
+                "session.finish"
+            );
+            ws.send(Message::Text(
+                serde_json::json!({ "type": "session.finished" }).to_string(),
+            ))
+            .await
+            .unwrap();
+        });
+
+        let mut provider = AliyunQwen3AsrProvider::with_url(format!("ws://{address}"));
+        provider.connect(&test_config(Some("zh"))).await.unwrap();
+        assert_eq!(provider.disconnect().await.unwrap(), None);
         server.await.unwrap();
     }
 

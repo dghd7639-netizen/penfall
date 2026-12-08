@@ -393,6 +393,7 @@ pub struct AppConfig {
     pub history_enabled: bool,
     pub history_retention_days: u32,
     pub history_max_entries: u32,
+    pub save_raw_audio: bool,
     pub ui_language: String,
     pub capsule_auto_hide: bool,
     /// Extra mouse button (2 middle, 3 back, 4 forward, ...) that starts and stops dictation; 0 = off.
@@ -463,6 +464,7 @@ impl Default for AppConfig {
             history_enabled: true,
             history_retention_days: 0,
             history_max_entries: DEFAULT_HISTORY_MAX_ENTRIES,
+            save_raw_audio: false,
             ui_language: "en".to_string(),
             capsule_auto_hide: false,
             dictation_mouse_button: 0,

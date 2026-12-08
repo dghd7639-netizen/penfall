@@ -698,6 +698,10 @@ export function previewCueSound(preset: string): Promise<void> {
   return invoke('preview_cue_sound', { preset })
 }
 
+export function openRecordingsDir(): Promise<string> {
+  return invoke('open_recordings_dir')
+}
+
 export function captureMouseButton(): Promise<number> {
   return invoke('capture_mouse_button')
 }

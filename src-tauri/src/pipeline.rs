@@ -1495,6 +1495,8 @@ impl PipelineHandle {
         // operations are then polled concurrently, so speech captured while a
         // network provider connects remains queued instead of being clipped.
         let config = AudioConfig::default();
+        let raw_audio_sample_rate = config.sample_rate;
+        let save_raw_audio = config_data.save_raw_audio;
         let (mut handle, mut audio_rx) = match AudioCaptureHandle::start(config) {
             Ok(result) => result,
             Err(e) => {
@@ -1742,6 +1744,7 @@ impl PipelineHandle {
 
         tokio::spawn(async move {
             // Forward audio to STT and receive transcripts
+            let mut raw_audio_pcm: Vec<u8> = Vec::new();
             loop {
                 if !should_finalize_stt_task(
                     abort_flag_ref.as_ref(),
@@ -1759,6 +1762,12 @@ impl PipelineHandle {
                     chunk = audio_rx.recv() => {
                         match chunk {
                             Some(data) => {
+                                if save_raw_audio {
+                                    crate::audio::recording::append_pcm_capped(
+                                        &mut raw_audio_pcm,
+                                        &data,
+                                    );
+                                }
                                 if let Err(error) = provider.send_audio(&data).await {
                                     tracing::error!("STT send audio error: {}", error);
                                     crate::error::emit_cloud_session_invalid(&app_handle, &error);
@@ -1782,6 +1791,37 @@ impl PipelineHandle {
                                     stt_control.id,
                                 ) {
                                     break;
+                                }
+
+                                if save_raw_audio && !raw_audio_pcm.is_empty() {
+                                    let pcm_to_save = std::mem::take(&mut raw_audio_pcm);
+                                    let save_app_handle = app_handle.clone();
+                                    tokio::task::spawn_blocking(move || {
+                                        match save_app_handle.path().app_data_dir() {
+                                            Ok(data_dir) => {
+                                                let dir =
+                                                    crate::audio::recording::recordings_dir(&data_dir);
+                                                match crate::audio::recording::save_raw_recording(
+                                                    &dir,
+                                                    &pcm_to_save,
+                                                    raw_audio_sample_rate,
+                                                ) {
+                                                    Ok(path) => tracing::info!(
+                                                        "Saved raw recording to {}",
+                                                        path.display()
+                                                    ),
+                                                    Err(error) => tracing::warn!(
+                                                        "Failed to save raw recording: {}",
+                                                        error
+                                                    ),
+                                                }
+                                            }
+                                            Err(error) => tracing::warn!(
+                                                "Failed to resolve app data dir for raw recording: {}",
+                                                error
+                                            ),
+                                        }
+                                    });
                                 }
 
                                 let disconnect_result = tokio::select! {

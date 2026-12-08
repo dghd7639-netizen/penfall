@@ -13,6 +13,7 @@ use serde::Serialize;
 use std::sync::Arc;
 use tauri::Manager;
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
+use tauri_plugin_opener::OpenerExt;
 
 #[tauri::command]
 pub fn request_browser_access(
@@ -893,6 +894,18 @@ pub async fn capture_mouse_button() -> Result<u8, String> {
 #[tauri::command]
 pub fn preview_cue_sound(preset: String) {
     crate::audio::cue::preview(&preset);
+}
+
+#[tauri::command]
+pub fn open_recordings_dir(app: tauri::AppHandle) -> Result<String, String> {
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let dir = crate::audio::recording::recordings_dir(&data_dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path_str = dir.to_string_lossy().to_string();
+    app.opener()
+        .open_path(path_str.clone(), None::<&str>)
+        .map_err(|e| e.to_string())?;
+    Ok(path_str)
 }
 
 #[tauri::command]

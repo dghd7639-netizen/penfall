@@ -1,5 +1,6 @@
 pub mod capture;
 pub mod cue;
+pub mod recording;
 
 pub use capture::{AudioCaptureHandle, AudioConfig, CaptureState};
 

@@ -52,6 +52,9 @@ fn config_patch_between(previous: &storage::AppConfig, next: &storage::AppConfig
             json!(next.history_max_entries),
         );
     }
+    if previous.save_raw_audio != next.save_raw_audio {
+        patch.insert("save_raw_audio".to_string(), json!(next.save_raw_audio));
+    }
     if previous.ui_language != next.ui_language {
         patch.insert("ui_language".to_string(), json!(next.ui_language));
     }

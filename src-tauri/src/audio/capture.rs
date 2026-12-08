@@ -154,6 +154,44 @@ fn heard_voice(voiced_us: u64) -> bool {
     voiced_us >= MIN_VOICE_US
 }
 
+/// A spectral second opinion on the same 20 ms mono PCM frames sent to STT.
+struct QuietVoiceCheck {
+    detector: earshot::VoiceActivityDetector,
+    consecutive_us: u64,
+}
+
+impl QuietVoiceCheck {
+    fn new() -> Self {
+        Self {
+            detector: earshot::VoiceActivityDetector::new(
+                earshot::VoiceActivityProfile::AGGRESSIVE,
+            ),
+            consecutive_us: 0,
+        }
+    }
+
+    fn observe(&mut self, pcm: &[i16]) -> bool {
+        let Ok(frame): Result<&[i16; 320], _> = pcm.try_into() else {
+            self.consecutive_us = 0;
+            return false;
+        };
+        // Boost only the detector input. Require signal variation in each frame
+        // so the detector's hangover after a click cannot count silent frames.
+        let min = *frame.iter().min().unwrap() as i32;
+        let max = *frame.iter().max().unwrap() as i32;
+        let peak = max.abs().max(min.abs()).max(1);
+        let gain = (i32::from(i16::MAX) / peak).clamp(1, 32) as i16;
+        let amplified = frame.map(|s| s.saturating_mul(gain));
+        let speech = self.detector.predict_16khz(&amplified).unwrap_or(false);
+        if speech && max - min >= 8 {
+            self.consecutive_us += 20_000;
+        } else {
+            self.consecutive_us = 0;
+        }
+        self.consecutive_us >= 100_000
+    }
+}
+
 /// Handle to control audio capture running on a dedicated thread.
 /// This is Send + Sync safe because it only holds channels and atomic state.
 pub struct AudioCaptureHandle {
@@ -242,26 +280,138 @@ impl AudioCaptureHandle {
     }
 }
 
-/// Downsample audio from `from_rate` to `to_rate` (simple linear interpolation, mono).
-fn downsample(samples: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
-    if from_rate == to_rate {
-        return samples.to_vec();
+/// Second-order low-pass biquad filter (Direct Form II Transposed) used for anti-aliasing.
+struct BiquadLowpass {
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    z1: f64,
+    z2: f64,
+}
+
+impl BiquadLowpass {
+    fn new(sample_rate: f64, cutoff_hz: f64, q: f64) -> Self {
+        let w0 = std::f64::consts::TAU * cutoff_hz / sample_rate;
+        let cos_w0 = w0.cos();
+        let alpha = w0.sin() / (2.0 * q);
+        let a0 = 1.0 + alpha;
+        let b1 = (1.0 - cos_w0) / a0;
+        let b0 = b1 * 0.5;
+        Self {
+            b0,
+            b1,
+            b2: b0,
+            a1: (-2.0 * cos_w0) / a0,
+            a2: (1.0 - alpha) / a0,
+            z1: 0.0,
+            z2: 0.0,
+        }
     }
-    let ratio = from_rate as f64 / to_rate as f64;
-    let out_len = (samples.len() as f64 / ratio) as usize;
-    let mut out = Vec::with_capacity(out_len);
-    for i in 0..out_len {
-        let src_idx = i as f64 * ratio;
-        let idx = src_idx as usize;
-        let frac = src_idx - idx as f64;
-        let s = if idx + 1 < samples.len() {
-            samples[idx] as f64 * (1.0 - frac) + samples[idx + 1] as f64 * frac
+
+    fn process(&mut self, x: f64) -> f64 {
+        let y = self.b0 * x + self.z1;
+        self.z1 = self.b1 * x - self.a1 * y + self.z2;
+        self.z2 = self.b2 * x - self.a2 * y;
+        y
+    }
+}
+
+/// Continuous mono resampler that preserves phase across audio callback boundaries
+/// and applies a 6th-order Butterworth low-pass anti-aliasing filter when downsampling.
+struct StatefulResampler {
+    from_rate: u32,
+    to_rate: u32,
+    ratio: f64,
+    filters: Vec<BiquadLowpass>,
+    prev: f64,
+    has_prev: bool,
+    phase: f64,
+}
+
+impl StatefulResampler {
+    fn new(from_rate: u32, to_rate: u32) -> Self {
+        let ratio = if to_rate == 0 {
+            1.0
         } else {
-            samples[idx.min(samples.len() - 1)] as f64
+            from_rate as f64 / to_rate as f64
         };
-        out.push(s as f32);
+        let filters = if from_rate > to_rate && to_rate > 0 {
+            // Cutoff at 0.4375 * target_rate (7 kHz for 16 kHz output): flat through speech
+            // formants while strongly attenuating aliasing energy above target Nyquist.
+            let cutoff = (to_rate as f64 * 0.4375).min(from_rate as f64 * 0.49);
+            const BUTTERWORTH_6TH_QS: [f64; 3] = [
+                0.517_638_090_205_041_5,
+                0.707_106_781_186_547_6,
+                1.931_851_652_578_136_6,
+            ];
+            BUTTERWORTH_6TH_QS
+                .into_iter()
+                .map(|q| BiquadLowpass::new(from_rate as f64, cutoff, q))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Self {
+            from_rate,
+            to_rate,
+            ratio,
+            filters,
+            prev: 0.0,
+            has_prev: false,
+            phase: 0.0,
+        }
     }
-    out
+
+    fn process(&mut self, samples: &[f32]) -> Vec<f32> {
+        if samples.is_empty() || self.from_rate == self.to_rate || self.to_rate == 0 {
+            return samples.to_vec();
+        }
+
+        let filtered: Vec<f64> = samples
+            .iter()
+            .map(|&s| {
+                let mut y = f64::from(s);
+                for filter in &mut self.filters {
+                    y = filter.process(y);
+                }
+                y
+            })
+            .collect();
+
+        let len = filtered.len();
+        let last_idx = (len - 1) as f64;
+        let estimated = ((len as f64 / self.ratio).ceil() as usize).saturating_add(2);
+        let mut out = Vec::with_capacity(estimated);
+
+        while self.phase <= last_idx {
+            let value = if self.phase < 0.0 {
+                let t = (self.phase + 1.0).clamp(0.0, 1.0);
+                let prev = if self.has_prev {
+                    self.prev
+                } else {
+                    filtered[0]
+                };
+                prev * (1.0 - t) + filtered[0] * t
+            } else {
+                let idx = self.phase as usize;
+                let frac = self.phase - idx as f64;
+                if frac == 0.0 || idx + 1 >= len {
+                    filtered[idx.min(len - 1)]
+                } else {
+                    filtered[idx] * (1.0 - frac) + filtered[idx + 1] * frac
+                }
+            };
+            out.push(value as f32);
+            self.phase += self.ratio;
+        }
+
+        self.phase -= len as f64;
+        self.prev = filtered[len - 1];
+        self.has_prev = true;
+        out
+    }
 }
 
 /// Mix multi-channel audio down to mono by averaging channels.
@@ -317,6 +467,9 @@ fn run_capture(
     let callback_voiced_us = voiced_us.clone();
     let mut voice_activity = VoiceActivity::default();
 
+    let mut second_check = QuietVoiceCheck::new();
+    let mut confirmed_quiet_us = 0;
+    let mut resampler = StatefulResampler::new(device_sample_rate, target_rate);
     let stream = device.build_input_stream(
         &stream_config,
         move |data: &[f32], _: &cpal::InputCallbackInfo| {
@@ -345,7 +498,6 @@ fn run_capture(
                 device_channels,
                 muted,
             );
-            callback_voiced_us.store(voice_activity.voiced_us, Ordering::Relaxed);
 
             // Convert to mono if needed
             let mono = if device_channels > target_channels {
@@ -356,7 +508,7 @@ fn run_capture(
 
             // Downsample to target rate if needed
             let resampled = if device_sample_rate != target_rate {
-                downsample(&mono, device_sample_rate, target_rate)
+                resampler.process(&mono)
             } else {
                 mono
             };
@@ -374,9 +526,21 @@ fn run_capture(
             // Send complete chunks
             while buf.len() >= samples_per_chunk {
                 let chunk: Vec<i16> = buf.drain(..samples_per_chunk).collect();
+                if target_rate == 16_000
+                    && target_channels == 1
+                    && !heard_voice(voice_activity.voiced_us)
+                    && confirmed_quiet_us == 0
+                    && second_check.observe(&chunk)
+                {
+                    confirmed_quiet_us = second_check.consecutive_us;
+                }
                 let bytes: Vec<u8> = chunk.iter().flat_map(|s| s.to_le_bytes()).collect();
                 let _ = sender.try_send(bytes);
             }
+            callback_voiced_us.store(
+                voice_activity.voiced_us.max(confirmed_quiet_us),
+                Ordering::Relaxed,
+            );
         },
         |err| {
             tracing::error!("Audio capture error: {}", err);
@@ -416,6 +580,40 @@ mod tests {
 
     fn level(activity: VoiceActivity, rms: f32, ms: usize) -> VoiceActivity {
         measure_voice(activity, &vec![rms; 16 * ms], 16_000, 1, false)
+    }
+
+    #[test]
+    fn quiet_voiced_onset_needs_no_leading_silence() {
+        // Six harmonics of a quiet, sustained voiced sound from the first sample.
+        let frame: Vec<i16> = (0..320)
+            .map(|i| {
+                let phase = std::f32::consts::TAU * 150.0 * i as f32 / 16_000.0;
+                (40.0
+                    * (1..=6)
+                        .map(|h| (phase * h as f32).sin() / h as f32)
+                        .sum::<f32>()) as i16
+            })
+            .collect();
+        let raw: Vec<f32> = frame.iter().map(|&s| s as f32 / 32768.0).collect();
+        let mut activity = VoiceActivity::default();
+        for _ in 0..12 {
+            activity = measure_voice(activity, &raw, 16_000, 1, false);
+        }
+        assert!(!heard_voice(activity.voiced_us));
+        let mut check = QuietVoiceCheck::new();
+        assert!((0..12).any(|_| check.observe(&frame)));
+    }
+
+    #[test]
+    fn spectral_recheck_rejects_silence_and_separated_clicks() {
+        let mut check = QuietVoiceCheck::new();
+        for i in 0..100 {
+            let mut frame = [0; 320];
+            if i % 4 == 0 {
+                frame[20] = 10_000;
+            }
+            assert!(!check.observe(&frame));
+        }
     }
 
     #[test]
@@ -521,6 +719,88 @@ mod tests {
     #[test]
     fn audio_queue_preserves_a_minute_while_the_provider_connects() {
         assert_eq!(audio_channel_capacity(&AudioConfig::default()), 3_000);
+    }
+
+    #[test]
+    fn resampler_preserves_sample_count_and_phase_across_512_sample_callbacks() {
+        // 1 second of 1 kHz speech-band tone at 48 kHz, split into 512-sample CoreAudio callbacks.
+        let input: Vec<f32> = (0..48_000)
+            .map(|i| (std::f32::consts::TAU * 1000.0 * i as f32 / 48_000.0).sin())
+            .collect();
+
+        let mut chunked = StatefulResampler::new(48_000, 16_000);
+        let mut chunked_out = Vec::new();
+        for chunk in input.chunks(512) {
+            chunked_out.extend(chunked.process(chunk));
+        }
+
+        let mut whole = StatefulResampler::new(48_000, 16_000);
+        let whole_out = whole.process(&input);
+
+        // Exact 3:1 ratio with zero dropped samples (old code dropped 63 samples per second).
+        assert_eq!(chunked_out.len(), 16_000);
+        assert_eq!(chunked_out.len(), whole_out.len());
+        let max_diff = chunked_out
+            .iter()
+            .zip(&whole_out)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(max_diff < 1e-6, "chunk boundary drift: {max_diff}");
+
+        // Also verify non-integer 44.1 kHz -> 16 kHz ratio across 512-sample callbacks.
+        let input_44k: Vec<f32> = (0..44_100)
+            .map(|i| (std::f32::consts::TAU * 1000.0 * i as f32 / 44_100.0).sin())
+            .collect();
+        let mut r44_chunked = StatefulResampler::new(44_100, 16_000);
+        let mut out_44_chunked = Vec::new();
+        for chunk in input_44k.chunks(512) {
+            out_44_chunked.extend(r44_chunked.process(chunk));
+        }
+        let mut r44_whole = StatefulResampler::new(44_100, 16_000);
+        let out_44_whole = r44_whole.process(&input_44k);
+        assert_eq!(out_44_chunked.len(), out_44_whole.len());
+        assert!(out_44_chunked.len().abs_diff(16_000) <= 1);
+        let max_diff_44 = out_44_chunked
+            .iter()
+            .zip(&out_44_whole)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_diff_44 < 1e-6,
+            "44.1k chunk boundary drift: {max_diff_44}"
+        );
+    }
+
+    #[test]
+    fn resampler_passes_speech_and_attenuates_aliasing_frequencies() {
+        let measure_rms = |freq_hz: f32| -> f32 {
+            let input: Vec<f32> = (0..48_000)
+                .map(|i| (std::f32::consts::TAU * freq_hz * i as f32 / 48_000.0).sin())
+                .collect();
+            let mut resampler = StatefulResampler::new(48_000, 16_000);
+            let out = resampler.process(&input);
+            // Skip initial filter transient.
+            let steady = &out[1000..];
+            (steady.iter().map(|s| s * s).sum::<f32>() / steady.len() as f32).sqrt()
+        };
+
+        let speech_rms = measure_rms(1000.0);
+        let alias_12k_rms = measure_rms(12_000.0);
+        let alias_16k_rms = measure_rms(16_000.0);
+
+        // Full-scale sine RMS is ~0.7071. Speech band stays intact; aliasing tones are crushed.
+        assert!(
+            speech_rms > 0.69,
+            "speech attenuated too much: {speech_rms}"
+        );
+        assert!(
+            alias_12k_rms < 0.015,
+            "12 kHz aliasing not attenuated enough: {alias_12k_rms}"
+        );
+        assert!(
+            alias_16k_rms < 0.002,
+            "16 kHz aliasing not attenuated enough: {alias_16k_rms}"
+        );
     }
 
     #[tokio::test]

@@ -48,6 +48,7 @@ type SafeScalarKey =
   | 'history_enabled'
   | 'history_retention_days'
   | 'history_max_entries'
+  | 'save_raw_audio'
   | 'ui_language'
   | 'capsule_auto_hide'
 
@@ -177,6 +178,7 @@ export function createBackupSettings(config: AppConfig): BackupSettings {
     history_enabled: config.history_enabled,
     history_retention_days: config.history_retention_days,
     history_max_entries: config.history_max_entries,
+    save_raw_audio: config.save_raw_audio,
     ui_language: config.ui_language,
     capsule_auto_hide: config.capsule_auto_hide,
   }
@@ -231,6 +233,7 @@ const SAFE_SCALAR_KEYS: readonly SafeScalarKey[] = [
   'history_enabled',
   'history_retention_days',
   'history_max_entries',
+  'save_raw_audio',
   'ui_language',
   'capsule_auto_hide',
 ]
