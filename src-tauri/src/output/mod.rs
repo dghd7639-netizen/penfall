@@ -34,6 +34,17 @@ impl InsertionStrategy {
         }
     }
 
+    pub(crate) fn for_target(self, native_identity: Option<&str>) -> Self {
+        if cfg!(target_os = "macos")
+            && self == Self::Auto
+            && native_identity.is_some_and(|id| id.eq_ignore_ascii_case("com.tencent.xinwechat"))
+        {
+            Self::ClipboardPaste
+        } else {
+            self
+        }
+    }
+
     pub fn direct_streaming_strategy(self) -> Option<Self> {
         match self {
             Self::Auto | Self::Keyboard => Some(Self::Keyboard),
@@ -437,6 +448,36 @@ fn insert_result_with_optional_warning(
 mod tests {
     use super::*;
     use async_trait::async_trait;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn auto_pastes_into_macos_wechat_without_streaming_keystrokes() {
+        let strategy = InsertionStrategy::Auto.for_target(Some("com.tencent.xinWeChat"));
+        assert_eq!(strategy, InsertionStrategy::ClipboardPaste);
+        assert_eq!(strategy.direct_streaming_strategy(), None);
+    }
+
+    #[test]
+    fn target_strategy_preserves_explicit_choices_and_matches_exact_identity() {
+        for strategy in [
+            InsertionStrategy::Keyboard,
+            InsertionStrategy::ClipboardPaste,
+            InsertionStrategy::ClipboardCopyOnly,
+            InsertionStrategy::WindowsSendInput,
+        ] {
+            assert_eq!(strategy.for_target(Some("com.tencent.xinwechat")), strategy);
+        }
+        for other in [
+            None,
+            Some("com.tencent.xinwechat.other"),
+            Some("com.apple.Notes"),
+        ] {
+            assert_eq!(
+                InsertionStrategy::Auto.for_target(other),
+                InsertionStrategy::Auto
+            );
+        }
+    }
 
     struct FakeOutput {
         mode: OutputMode,

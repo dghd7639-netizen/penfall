@@ -125,6 +125,44 @@ fn is_reasoning_model_without_sampling_controls(model: &str) -> bool {
         || model.starts_with("o4-")
 }
 
+/// Pick a fast, non-blocking reasoning effort for thinking-capable models.
+///
+/// Polishing voice transcripts should not spend the token budget on long
+/// internal chains of thought (which can exhaust `max_tokens` and return empty
+/// `content`).
+fn default_reasoning_effort(model: &str) -> Option<&'static str> {
+    let model = model.trim().to_ascii_lowercase();
+    let has_prefix = model.contains('/');
+    let name = model.rsplit('/').next().unwrap_or_default();
+
+    if let Some(version) = name.strip_prefix("gemini-") {
+        let major = version
+            .split(|ch: char| !ch.is_ascii_digit())
+            .next()
+            .unwrap_or_default()
+            .trim_start_matches('0');
+        if !name.contains("image") && (major.len() > 1 || matches!(major.as_bytes(), [b'3'..=b'9']))
+        {
+            return Some("low");
+        }
+        return None;
+    }
+
+    if name == "deepseek-flash" || name.starts_with("deepseek-v4") {
+        return Some(if name.ends_with("-free") {
+            "low"
+        } else {
+            "none"
+        });
+    }
+
+    if has_prefix && (name.starts_with("glm-5.3") || name.starts_with("glm-5.4")) {
+        return Some("low");
+    }
+
+    None
+}
+
 /// The whole budget for one polish, connection retries included. Running out
 /// of it is never retried: the pipeline falls back to the raw text instead.
 pub fn request_timeout(provider: &str, base_url: &str, model: &str) -> Duration {
@@ -212,6 +250,9 @@ pub fn build_chat_body(
             } else {
                 object.insert("max_tokens".to_string(), json!(max_tokens));
                 object.insert("temperature".to_string(), json!(temperature));
+            }
+            if let Some(effort) = default_reasoning_effort(model) {
+                object.insert("reasoning_effort".to_string(), json!(effort));
             }
             body
         }
@@ -363,6 +404,7 @@ mod tests {
         assert_eq!(body["messages"].as_array().unwrap().len(), 1);
         assert_eq!(body["max_tokens"], 256);
         assert!(body.get("max_completion_tokens").is_none());
+        assert!(body.get("reasoning_effort").is_none());
     }
 
     #[test]
@@ -380,6 +422,7 @@ mod tests {
         assert_eq!(body["max_completion_tokens"], 4096);
         assert!(body.get("max_tokens").is_none());
         assert!(body.get("temperature").is_none());
+        assert!(body.get("reasoning_effort").is_none());
     }
 
     #[test]
@@ -397,6 +440,132 @@ mod tests {
         assert_eq!(body["max_tokens"], 4096);
         assert_eq!(body["temperature"], 0.3);
         assert!(body.get("max_completion_tokens").is_none());
+    }
+
+    #[test]
+    fn gemini_gateway_body_adds_low_reasoning_and_keeps_sampling_fields() {
+        let body = build_chat_body(
+            "openai",
+            "http://127.0.0.1:3425/v1",
+            "agy-cli/gemini-4-hydrogen",
+            messages(),
+            4096,
+            0.3,
+            true,
+        );
+
+        assert_eq!(body["reasoning_effort"], "low");
+        assert_eq!(body["max_tokens"], 4096);
+        assert_eq!(body["temperature"], 0.3);
+    }
+
+    #[test]
+    fn google_compatible_body_adds_low_reasoning_for_gemini_3_and_newer() {
+        for model in [
+            "gemini-3-flash",
+            "google/gemini-3-pro-preview",
+            "  gateway/google/GEMINI-10-FLASH  ",
+        ] {
+            let body = build_chat_body(
+                "openai",
+                "https://generativelanguage.googleapis.com/v1beta/openai/",
+                model,
+                messages(),
+                256,
+                0.3,
+                false,
+            );
+
+            assert_eq!(body["reasoning_effort"], "low", "{model}");
+            assert_eq!(body["model"], model);
+        }
+    }
+
+    #[test]
+    fn deepseek_flash_and_v4_models_use_non_blocking_reasoning_effort() {
+        for model in [
+            "deepseek/deepseek-flash",
+            "deepseek/deepseek-v4-flash",
+            "workbuddy/deepseek-v4.1-flash",
+            "deepseek/deepseek-v4-pro",
+            "workbuddy/deepseek-v4-pro",
+            "auto/deepseek-v4-pro",
+        ] {
+            let body = build_chat_body(
+                "openai",
+                "http://127.0.0.1:3425/v1",
+                model,
+                messages(),
+                4096,
+                0.3,
+                false,
+            );
+
+            assert_eq!(body["reasoning_effort"], "none", "{model}");
+            assert_eq!(body["max_tokens"], 4096);
+            assert_eq!(body["temperature"], 0.3);
+        }
+
+        let free = build_chat_body(
+            "openai",
+            "http://127.0.0.1:3425/v1",
+            "opencode-zen-free/deepseek-v4.1-flash-free",
+            messages(),
+            4096,
+            0.3,
+            false,
+        );
+        assert_eq!(free["reasoning_effort"], "low");
+    }
+
+    #[test]
+    fn gateway_glm53_and_54_models_use_low_reasoning_effort() {
+        for model in [
+            "workbuddy/glm-5.3-flash",
+            "auto/glm-5.3-flash",
+            "workbuddy/glm-5.3",
+            "workbuddy/glm-5.4",
+        ] {
+            let body = build_chat_body(
+                "openai",
+                "http://127.0.0.1:3425/v1",
+                model,
+                messages(),
+                4096,
+                0.3,
+                false,
+            );
+
+            assert_eq!(body["reasoning_effort"], "low", "{model}");
+        }
+    }
+
+    #[test]
+    fn openai_compatible_body_omits_reasoning_for_other_models() {
+        for model in [
+            "deepseek-chat",
+            "deepseek-reasoner",
+            "glm-5.3-flash",
+            "workbuddy/glm-5.2",
+            "qwen-turbo",
+            "gemini-2.5-pro",
+            "gemini-2.0-flash",
+            "gemini-1.5-pro",
+            "gemini-exp-1206",
+            "agy-cli/gemini-3.1-flash-image",
+        ] {
+            let body = build_chat_body(
+                "openai",
+                "http://127.0.0.1:3425/v1",
+                model,
+                messages(),
+                256,
+                0.3,
+                false,
+            );
+
+            assert!(body.get("reasoning_effort").is_none(), "{model}");
+        }
     }
 
     #[test]

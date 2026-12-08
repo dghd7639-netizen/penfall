@@ -165,7 +165,7 @@ impl ContextPolicy {
                 "Social: keep the user's voice and make it readable as a short post. No hashtags, emoji, or calls to action unless spoken."
             }
             ContextFamily::General => {
-                "General: lightly polish into directly usable prose without assuming an artifact type."
+                "General: polish into fluent, directly usable sentences without assuming an artifact type."
             }
         };
         format!(
@@ -200,5 +200,13 @@ mod tests {
         let support = ContextPolicy::for_family(ContextFamily::Support);
         assert!(support.forbidden_additions.contains(&"refund promise"));
         assert!(support.forbidden_additions.contains(&"policy"));
+    }
+
+    #[test]
+    fn general_context_policy_asks_for_fluent_sentences() {
+        let general = ContextPolicy::for_family(ContextFamily::General);
+        let rules = general.render_family_rules(ContextFamily::General);
+        assert!(rules.contains("fluent"));
+        assert!(!rules.contains("lightly polish"));
     }
 }

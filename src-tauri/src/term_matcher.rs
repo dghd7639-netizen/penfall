@@ -3,7 +3,9 @@
 //! A recognizer spells an English name inside Chinese speech differently every time ("hermes"
 //! came out as HEMAS, Himis, Hammers, HMS and more). A rule per spelling never catches up, so
 //! rules that lead to a term are gathered into that term's known mishearings: those are fixed
-//! here without a model, and any other Latin word that merely sounds like a term goes to polish.
+//! here without a model. Other plausible mishearings go to polish.
+
+use pinyin::ToPinyinMulti;
 
 /// Most mishearings listed per term in the polish prompt.
 const PROMPT_ALIASES_PER_TERM: usize = 12;
@@ -83,6 +85,17 @@ fn is_latin_text(text: &str) -> bool {
 
 fn is_chinese_text(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+}
+
+fn share_pinyin(left: char, right: char) -> bool {
+    left == right
+        || left.to_pinyin_multi().into_iter().flatten().any(|left| {
+            right
+                .to_pinyin_multi()
+                .into_iter()
+                .flatten()
+                .any(|right| left.plain() == right.plain())
+        })
 }
 
 /// A word's consonants in order: what survives a recognizer guessing at the vowels. The first
@@ -305,8 +318,7 @@ impl TermMatcher {
         result
     }
 
-    /// True when a Latin word sounds like a term without being it: a spelling never seen before,
-    /// which only the model can judge in context.
+    /// True when this dictation contains a plausible mishearing the model can judge in context.
     pub fn sounds_like_a_term(&self, text: &str) -> bool {
         text.split(|c: char| !c.is_ascii_alphanumeric())
             .filter(|word| !word.is_empty())
@@ -319,12 +331,40 @@ impl TermMatcher {
                             .is_some_and(|outline| sounds_alike(outline, word))
                 })
             })
+            || self.has_chinese_mishearing(text)
     }
 
-    /// True when a term cannot be checked on the device: a misheard Chinese word is just other
-    /// Chinese words, so only the model can map it back.
-    pub fn has_term_only_the_model_can_check(&self) -> bool {
-        self.terms.iter().any(|term| term.outline.is_none())
+    fn has_chinese_mishearing(&self, text: &str) -> bool {
+        let han_terms = self.terms.iter().filter(|term| is_chinese_text(&term.word));
+        for term in han_terms {
+            let term_chars: Vec<char> = term.word.chars().collect();
+            for (start, _) in text.char_indices() {
+                let tail = &text[start..];
+                let end = tail
+                    .char_indices()
+                    .nth(term_chars.len())
+                    .map_or(tail.len(), |(index, _)| index);
+                let candidate = &tail[..end];
+                if candidate == term.word
+                    || !is_chinese_text(candidate)
+                    || candidate.chars().count() != term_chars.len()
+                {
+                    continue;
+                }
+
+                // For near sounds, require an unchanged character as an anchor.
+                let pairs = || candidate.chars().zip(term_chars.iter().copied());
+                if pairs().all(|(left, right)| share_pinyin(left, right))
+                    || (pairs().any(|(left, right)| left == right)
+                        && crate::correction_learning::chinese_rule_sounds_alike(
+                            candidate, &term.word,
+                        ))
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     pub fn is_term(&self, word: &str) -> bool {
@@ -506,11 +546,15 @@ mod tests {
     }
 
     #[test]
-    fn a_chinese_term_can_only_be_checked_by_the_model() {
-        assert!(TermMatcher::new(&["通义".to_string()], []).has_term_only_the_model_can_check());
-        assert!(TermMatcher::new(&["Mac".to_string()], []).has_term_only_the_model_can_check());
-        assert!(!hermes().has_term_only_the_model_can_check());
-        assert!(!TermMatcher::default().has_term_only_the_model_can_check());
+    fn flags_plausible_chinese_mishearings_in_the_current_dictation() {
+        let terms = TermMatcher::new(&["通义", "梭哈", "银行", "豆包"], []);
+        for text in ["打开同意的设置。", "他说要苏哈。", "查一下银航。"] {
+            assert!(terms.sounds_like_a_term(text), "{text}");
+        }
+        for text in ["等一下我发给你。", "打开通义和豆包。", "聊聊同，义的写法。"]
+        {
+            assert!(!terms.sounds_like_a_term(text), "{text}");
+        }
     }
 
     #[test]

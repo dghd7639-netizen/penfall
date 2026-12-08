@@ -241,13 +241,10 @@ fn strip_terminal_period(text: &str) -> &str {
 
 /// Whether a clean short dictation may be typed without the model. Anything
 /// that changes even clean text needs the model: translation, scenes, a custom
-/// prompt, script conversion, the Professional rewrite, email formatting, and
-/// custom vocabulary that cannot be checked on the device (Latin terms are: the
-/// polish gate sends a word that sounds like one to the model).
+/// prompt, script conversion, the Professional rewrite, or email formatting.
 fn clean_dictation_may_skip_polish(
     config: &storage::AppConfig,
     family: crate::app_detector::types::ContextFamily,
-    has_vocabulary: bool,
 ) -> bool {
     !config.translate_enabled
         && config.active_scene.is_none()
@@ -256,7 +253,6 @@ fn clean_dictation_may_skip_polish(
         && config.polish_style != "professional"
         && !(config.context_adaptation_enabled
             && family == crate::app_detector::types::ContextFamily::Email)
-        && !has_vocabulary
 }
 
 /// Error texts can carry server bodies, so the log keeps only where startup failed.
@@ -450,6 +446,7 @@ fn route_pipeline_voice_intent(
 
 fn streaming_insert_strategy_for_config(
     config: &storage::AppConfig,
+    native_identity: Option<&str>,
     has_selected_text: bool,
     accessibility_trusted: bool,
     keyboard_available: bool,
@@ -459,6 +456,7 @@ fn streaming_insert_strategy_for_config(
     }
 
     let strategy = output::InsertionStrategy::from_config_value(&config.insertion_strategy)
+        .for_target(native_identity)
         .direct_streaming_strategy()?;
     if strategy == output::InsertionStrategy::Keyboard && !keyboard_available {
         return None;
@@ -470,10 +468,12 @@ fn streaming_insert_strategy_for_config(
 fn streaming_insert_strategy_for_runtime(
     config: &storage::AppConfig,
     selected_text: Option<&str>,
+    target_guard: &TargetAppGuard,
 ) -> Option<output::InsertionStrategy> {
     let keyboard_available = output::keyboard::check_keyboard_available().is_ok();
     streaming_insert_strategy_for_config(
         config,
+        target_guard.native_identity.as_deref(),
         selected_text_has_content(selected_text),
         is_accessibility_trusted(),
         keyboard_available,
@@ -2480,11 +2480,7 @@ impl PipelineHandle {
             && voice_mode == crate::voice_intent::VoiceMode::Dictate
             && voice_intent.kind == crate::voice_intent::VoiceIntentKind::DictateInsert
             && !selected_text_has_content(selected_text.as_deref())
-            && clean_dictation_may_skip_polish(
-                config,
-                app_ctx.profile.family,
-                terms.has_term_only_the_model_can_check(),
-            )
+            && clean_dictation_may_skip_polish(config, app_ctx.profile.family)
         {
             let mut correction_patterns: Vec<&str> = terms
                 .terms_with_aliases()
@@ -2509,7 +2505,7 @@ impl PipelineHandle {
                         .get(&config.stt_provider)
                         .map(String::as_str),
                 ),
-                sounds_like_a_term: terms.sounds_like_a_term(provider_text),
+                terms: Some(&terms),
             }) {
                 None => {
                     tracing::info!(
@@ -2594,7 +2590,11 @@ impl PipelineHandle {
             let streaming_strategy = provider_plan
                 .allow_streaming
                 .then(|| {
-                    streaming_insert_strategy_for_runtime(config, req.selected_text.as_deref())
+                    streaming_insert_strategy_for_runtime(
+                        config,
+                        req.selected_text.as_deref(),
+                        &app_ctx.target_guard,
+                    )
                 })
                 .flatten();
             let streaming_worker = streaming_strategy.map(|strategy| {
@@ -3263,7 +3263,8 @@ impl PipelineHandle {
         self.set_state(PipelineState::Outputting);
 
         let configured_strategy =
-            output::InsertionStrategy::from_config_value(&config.insertion_strategy);
+            output::InsertionStrategy::from_config_value(&config.insertion_strategy)
+                .for_target(target_guard.native_identity.as_deref());
         let accessibility_trusted = is_accessibility_trusted();
         // The user may have switched apps while speaking; go back to the one they
         // started in. Only if that fails is the text left on the clipboard instead.
@@ -3588,7 +3589,7 @@ mod tests {
         let config = storage::AppConfig::default();
 
         assert_eq!(
-            streaming_insert_strategy_for_config(&config, false, true, true),
+            streaming_insert_strategy_for_config(&config, None, false, true, true),
             None
         );
     }
@@ -3602,7 +3603,27 @@ mod tests {
         config.insertion_strategy = "auto".to_string();
 
         assert_eq!(
-            streaming_insert_strategy_for_config(&config, false, true, true),
+            streaming_insert_strategy_for_config(&config, None, false, true, true),
+            Some(output::InsertionStrategy::Keyboard)
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn streaming_insert_waits_for_the_full_reply_in_wechat_auto_mode() {
+        let mut config = storage::AppConfig {
+            insertion_strategy: "auto".to_string(),
+            streaming_insert_enabled: true,
+            ..storage::AppConfig::default()
+        };
+        let wechat = Some("com.tencent.xinWeChat");
+        assert_eq!(
+            streaming_insert_strategy_for_config(&config, wechat, false, true, true),
+            None
+        );
+        config.insertion_strategy = "keyboard".to_string();
+        assert_eq!(
+            streaming_insert_strategy_for_config(&config, wechat, false, true, true),
             Some(output::InsertionStrategy::Keyboard)
         );
     }
@@ -3615,13 +3636,13 @@ mod tests {
         };
 
         assert_eq!(
-            streaming_insert_strategy_for_config(&config, true, true, true),
+            streaming_insert_strategy_for_config(&config, None, true, true, true),
             None
         );
 
         config.insertion_strategy = "clipboardPaste".to_string();
         assert_eq!(
-            streaming_insert_strategy_for_config(&config, false, true, true),
+            streaming_insert_strategy_for_config(&config, None, false, true, true),
             None
         );
     }
@@ -3634,11 +3655,11 @@ mod tests {
         };
 
         assert_eq!(
-            streaming_insert_strategy_for_config(&config, false, false, true),
+            streaming_insert_strategy_for_config(&config, None, false, false, true),
             None
         );
         assert_eq!(
-            streaming_insert_strategy_for_config(&config, false, true, false),
+            streaming_insert_strategy_for_config(&config, None, false, true, false),
             None
         );
     }
@@ -3652,7 +3673,7 @@ mod tests {
         config.insertion_strategy = "windowsSendInput".to_string();
 
         assert_eq!(
-            streaming_insert_strategy_for_config(&config, false, true, false),
+            streaming_insert_strategy_for_config(&config, None, false, true, false),
             Some(output::InsertionStrategy::WindowsSendInput)
         );
     }
@@ -3996,18 +4017,11 @@ mod tests {
         let config = storage::AppConfig::default();
         assert!(clean_dictation_may_skip_polish(
             &config,
-            ContextFamily::WorkChat,
-            false
+            ContextFamily::WorkChat
         ));
         assert!(!clean_dictation_may_skip_polish(
             &config,
-            ContextFamily::WorkChat,
-            true
-        ));
-        assert!(!clean_dictation_may_skip_polish(
-            &config,
-            ContextFamily::Email,
-            false
+            ContextFamily::Email
         ));
         let no_adaptation = storage::AppConfig {
             context_adaptation_enabled: false,
@@ -4015,8 +4029,7 @@ mod tests {
         };
         assert!(clean_dictation_may_skip_polish(
             &no_adaptation,
-            ContextFamily::Email,
-            false
+            ContextFamily::Email
         ));
         for config in [
             storage::AppConfig {
@@ -4038,8 +4051,7 @@ mod tests {
         ] {
             assert!(!clean_dictation_may_skip_polish(
                 &config,
-                ContextFamily::General,
-                false
+                ContextFamily::General
             ));
         }
     }

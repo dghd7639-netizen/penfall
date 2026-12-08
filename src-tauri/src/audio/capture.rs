@@ -343,7 +343,7 @@ impl StatefulResampler {
             let cutoff = (to_rate as f64 * 0.4375).min(from_rate as f64 * 0.49);
             const BUTTERWORTH_6TH_QS: [f64; 3] = [
                 0.517_638_090_205_041_5,
-                0.707_106_781_186_547_6,
+                std::f64::consts::FRAC_1_SQRT_2,
                 1.931_851_652_578_136_6,
             ];
             BUTTERWORTH_6TH_QS
