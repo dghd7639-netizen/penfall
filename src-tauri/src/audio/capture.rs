@@ -318,6 +318,216 @@ impl BiquadLowpass {
     }
 }
 
+/// Second-order high-pass biquad filter (Direct Form II Transposed) used to strip DC offset
+/// and sub-85 Hz rumble/mains hum before streaming audio to STT.
+struct BiquadHighpass {
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    z1: f64,
+    z2: f64,
+}
+
+impl BiquadHighpass {
+    fn new(sample_rate: f64, cutoff_hz: f64, q: f64) -> Self {
+        if sample_rate <= 0.0 || cutoff_hz <= 0.0 || cutoff_hz >= sample_rate * 0.45 {
+            return Self {
+                b0: 1.0,
+                b1: 0.0,
+                b2: 0.0,
+                a1: 0.0,
+                a2: 0.0,
+                z1: 0.0,
+                z2: 0.0,
+            };
+        }
+        let w0 = std::f64::consts::TAU * cutoff_hz / sample_rate;
+        let cos_w0 = w0.cos();
+        let alpha = w0.sin() / (2.0 * q);
+        let a0 = 1.0 + alpha;
+        let b0 = ((1.0 + cos_w0) * 0.5) / a0;
+        let b1 = -(1.0 + cos_w0) / a0;
+        Self {
+            b0,
+            b1,
+            b2: b0,
+            a1: (-2.0 * cos_w0) / a0,
+            a2: (1.0 - alpha) / a0,
+            z1: 0.0,
+            z2: 0.0,
+        }
+    }
+
+    fn process(&mut self, x: f64) -> f64 {
+        let y = self.b0 * x + self.z1;
+        self.z1 = self.b1 * x - self.a1 * y + self.z2;
+        self.z2 = self.b2 * x - self.a2 * y;
+        y
+    }
+}
+
+const HPF_CUTOFF_HZ: f64 = 85.0;
+const AGC_TARGET_RMS: f64 = 0.10; // -20 dBFS
+const AGC_MIN_GAIN: f64 = 0.25; // -12 dB
+const AGC_MAX_GAIN: f64 = 5.011_872_336_272_722; // +14 dB
+const AGC_MIN_SPEECH_RMS: f64 = 0.002; // -54 dBFS
+const AGC_SILENCE_FLOOR_RMS: f64 = 1e-6;
+const AGC_SPEECH_MARGIN: f64 = 1.8; // +5.1 dB above adaptive noise floor
+const AGC_OVERLOAD_RATIO: f64 = 1.25;
+const LIMITER_KNEE: f64 = 0.75; // -2.5 dBFS; linear below this point
+const LIMITER_HEADROOM: f64 = 0.20; // asymptotic ceiling at 0.95 (-0.45 dBFS)
+
+fn exp_smoothing_alpha(dt_secs: f64, tau_secs: f64) -> f64 {
+    1.0 - (-dt_secs / tau_secs).exp()
+}
+
+fn soft_limit(sample: f64) -> f32 {
+    let mag = sample.abs();
+    if mag <= LIMITER_KNEE {
+        sample as f32
+    } else {
+        let limited =
+            LIMITER_KNEE + LIMITER_HEADROOM * ((mag - LIMITER_KNEE) / LIMITER_HEADROOM).tanh();
+        limited.copysign(sample) as f32
+    }
+}
+
+/// Real-time mono speech frontend: 85 Hz Butterworth high-pass filter,
+/// noise-floor-gated gentle AGC (-20 dBFS target, -12 to +14 dB), and soft peak limiter.
+/// Allocation-free on the audio callback thread and invariant to callback chunk sizes.
+struct SpeechPreprocessor {
+    enabled: bool,
+    hpf: BiquadHighpass,
+    frame_len: usize,
+    frame_sq: f64,
+    frame_count: usize,
+    alpha_floor_down: f64,
+    alpha_floor_up: f64,
+    alpha_speech_up: f64,
+    alpha_speech_down: f64,
+    alpha_gain_down: f64,
+    alpha_gain_up: f64,
+    alpha_smooth: f64,
+    noise_floor: Option<f64>,
+    speech_rms: Option<f64>,
+    target_gain: f64,
+    gain: f64,
+}
+
+impl SpeechPreprocessor {
+    fn new(sample_rate: u32) -> Self {
+        let enabled = sample_rate > 0;
+        let sr = f64::from(sample_rate.max(1));
+        let frame_len = (sample_rate / 100).max(1) as usize;
+        let dt = frame_len as f64 / sr;
+        Self {
+            enabled,
+            hpf: BiquadHighpass::new(sr, HPF_CUTOFF_HZ, std::f64::consts::FRAC_1_SQRT_2),
+            frame_len,
+            frame_sq: 0.0,
+            frame_count: 0,
+            alpha_floor_down: exp_smoothing_alpha(dt, 0.050),
+            alpha_floor_up: exp_smoothing_alpha(dt, 2.500),
+            alpha_speech_up: exp_smoothing_alpha(dt, 0.030),
+            alpha_speech_down: exp_smoothing_alpha(dt, 0.300),
+            alpha_gain_down: exp_smoothing_alpha(dt, 0.040),
+            alpha_gain_up: exp_smoothing_alpha(dt, 0.250),
+            alpha_smooth: exp_smoothing_alpha(1.0 / sr, 0.005),
+            noise_floor: None,
+            speech_rms: None,
+            target_gain: 1.0,
+            gain: 1.0,
+        }
+    }
+
+    fn update_frame(&mut self, rms: f64) {
+        if !rms.is_finite() || rms <= AGC_SILENCE_FLOOR_RMS {
+            return;
+        }
+        let floor = match self.noise_floor {
+            None => {
+                self.noise_floor = Some(rms);
+                rms
+            }
+            Some(prev) => {
+                let next = if rms < prev {
+                    prev + self.alpha_floor_down * (rms - prev)
+                } else if rms < prev * AGC_SPEECH_MARGIN {
+                    prev + self.alpha_floor_up * (rms - prev)
+                } else {
+                    prev
+                };
+                self.noise_floor = Some(next);
+                next
+            }
+        };
+
+        let is_speech = rms > AGC_MIN_SPEECH_RMS && rms > floor * AGC_SPEECH_MARGIN;
+        if is_speech {
+            let tracked = match self.speech_rms {
+                None => rms,
+                Some(prev) => {
+                    let alpha = if rms > prev {
+                        self.alpha_speech_up
+                    } else {
+                        self.alpha_speech_down
+                    };
+                    prev + alpha * (rms - prev)
+                }
+            };
+            self.speech_rms = Some(tracked);
+            let desired = (AGC_TARGET_RMS / tracked.max(AGC_SILENCE_FLOOR_RMS))
+                .clamp(AGC_MIN_GAIN, AGC_MAX_GAIN);
+            let alpha = if desired < self.target_gain {
+                self.alpha_gain_down
+            } else {
+                self.alpha_gain_up
+            };
+            self.target_gain += alpha * (desired - self.target_gain);
+        } else if rms * self.target_gain > AGC_TARGET_RMS * AGC_OVERLOAD_RATIO {
+            let desired = (AGC_TARGET_RMS / rms).clamp(AGC_MIN_GAIN, AGC_MAX_GAIN);
+            if desired < self.target_gain {
+                self.target_gain += self.alpha_gain_down * (desired - self.target_gain);
+            }
+        }
+    }
+
+    fn process_in_place(&mut self, samples: &mut [f32], muted: bool) {
+        if !self.enabled {
+            return;
+        }
+        if muted {
+            self.frame_sq = 0.0;
+            self.frame_count = 0;
+            for sample in samples.iter_mut() {
+                let _ = self.hpf.process(0.0);
+                *sample = 0.0;
+            }
+            return;
+        }
+        for sample in samples.iter_mut() {
+            let x = if sample.is_finite() {
+                f64::from(*sample)
+            } else {
+                0.0
+            };
+            let y = self.hpf.process(x);
+            self.frame_sq += y * y;
+            self.frame_count += 1;
+            if self.frame_count >= self.frame_len {
+                let rms = (self.frame_sq / self.frame_count as f64).sqrt();
+                self.update_frame(rms);
+                self.frame_sq = 0.0;
+                self.frame_count = 0;
+            }
+            self.gain += self.alpha_smooth * (self.target_gain - self.gain);
+            *sample = soft_limit(y * self.gain);
+        }
+    }
+}
+
 /// Continuous mono resampler that preserves phase across audio callback boundaries
 /// and applies a 6th-order Butterworth low-pass anti-aliasing filter when downsampling.
 struct StatefulResampler {
@@ -470,6 +680,7 @@ fn run_capture(
     let mut second_check = QuietVoiceCheck::new();
     let mut confirmed_quiet_us = 0;
     let mut resampler = StatefulResampler::new(device_sample_rate, target_rate);
+    let mut speech_preprocessor = SpeechPreprocessor::new(target_rate);
     let stream = device.build_input_stream(
         &stream_config,
         move |data: &[f32], _: &cpal::InputCallbackInfo| {
@@ -507,11 +718,14 @@ fn run_capture(
             };
 
             // Downsample to target rate if needed
-            let resampled = if device_sample_rate != target_rate {
+            let mut resampled = if device_sample_rate != target_rate {
                 resampler.process(&mono)
             } else {
                 mono
             };
+            if target_channels == 1 {
+                speech_preprocessor.process_in_place(&mut resampled, muted);
+            }
 
             // Convert f32 to i16 PCM and buffer
             let mut buf = buffer.lock().unwrap_or_else(|e| e.into_inner());
@@ -801,6 +1015,160 @@ mod tests {
             alias_16k_rms < 0.002,
             "16 kHz aliasing not attenuated enough: {alias_16k_rms}"
         );
+    }
+
+    #[test]
+    fn highpass_attenuates_dc_and_low_rumble_while_preserving_speech() {
+        let measure_rms = |freq_hz: f32, dc_offset: f32| -> f32 {
+            let mut hpf =
+                BiquadHighpass::new(16_000.0, HPF_CUTOFF_HZ, std::f64::consts::FRAC_1_SQRT_2);
+            let out: Vec<f32> = (0..16_000)
+                .map(|i| {
+                    let x = dc_offset
+                        + if freq_hz > 0.0 {
+                            (std::f32::consts::TAU * freq_hz * i as f32 / 16_000.0).sin()
+                        } else {
+                            0.0
+                        };
+                    hpf.process(f64::from(x)) as f32
+                })
+                .collect();
+            let steady = &out[2_000..];
+            (steady.iter().map(|s| s * s).sum::<f32>() / steady.len() as f32).sqrt()
+        };
+
+        let dc_rms = measure_rms(0.0, 0.5);
+        let rumble_30hz_rms = measure_rms(30.0, 0.0);
+        let hum_50hz_rms = measure_rms(50.0, 0.0);
+        let speech_300hz_rms = measure_rms(300.0, 0.0);
+        let speech_1khz_rms = measure_rms(1_000.0, 0.0);
+
+        assert!(dc_rms < 1e-4, "DC offset leaked: {dc_rms}");
+        assert!(
+            rumble_30hz_rms < 0.10,
+            "30 Hz rumble not attenuated enough: {rumble_30hz_rms}"
+        );
+        assert!(
+            hum_50hz_rms < 0.25,
+            "50 Hz hum not attenuated enough: {hum_50hz_rms}"
+        );
+        assert!(
+            speech_300hz_rms > 0.70,
+            "300 Hz speech attenuated too much: {speech_300hz_rms}"
+        );
+        assert!(
+            speech_1khz_rms > 0.705,
+            "1 kHz speech attenuated too much: {speech_1khz_rms}"
+        );
+    }
+
+    #[test]
+    fn speech_preprocessor_boosts_quiet_speech_without_pumping_silence_or_stationary_noise() {
+        let rms_of = |slice: &[f32]| -> f32 {
+            (slice.iter().map(|s| s * s).sum::<f32>() / slice.len().max(1) as f32).sqrt()
+        };
+
+        // Pure silence stays silent with unity gain.
+        let mut silence = vec![0.0f32; 16_000];
+        let mut proc_silence = SpeechPreprocessor::new(16_000);
+        proc_silence.process_in_place(&mut silence, false);
+        assert_eq!(rms_of(&silence), 0.0);
+        assert!((proc_silence.gain - 1.0).abs() < 1e-6);
+
+        // Stationary background noise does not trigger AGC boost.
+        let mut stationary: Vec<f32> = (0..32_000)
+            .map(|i| 0.014 * (std::f32::consts::TAU * 600.0 * i as f32 / 16_000.0).sin())
+            .collect();
+        let mut proc_noise = SpeechPreprocessor::new(16_000);
+        proc_noise.process_in_place(&mut stationary, false);
+        assert!(
+            (proc_noise.gain - 1.0).abs() < 1e-3,
+            "stationary noise should not be boosted: gain={}",
+            proc_noise.gain
+        );
+
+        // Quiet speech (-34 dBFS RMS) after a brief noise floor (-48 dBFS) lifts near -20 dBFS.
+        let mut quiet_speech: Vec<f32> = (0..32_000)
+            .map(|i| {
+                let amp = if i < 3_200 { 0.0056 } else { 0.028 };
+                amp * (std::f32::consts::TAU * 400.0 * i as f32 / 16_000.0).sin()
+            })
+            .collect();
+        let mut proc_quiet = SpeechPreprocessor::new(16_000);
+        proc_quiet.process_in_place(&mut quiet_speech, false);
+        let tail_rms = rms_of(&quiet_speech[16_000..]);
+        assert!(
+            (0.08..=0.12).contains(&tail_rms),
+            "expected quiet speech near -20 dBFS (0.10 RMS), got {tail_rms}"
+        );
+
+        // Normal -20 dBFS speech stays transparent without overshoot.
+        let mut normal_speech: Vec<f32> = (0..32_000)
+            .map(|i| {
+                let amp = if i < 3_200 { 0.01 } else { 0.1414 };
+                amp * (std::f32::consts::TAU * 400.0 * i as f32 / 16_000.0).sin()
+            })
+            .collect();
+        let mut proc_normal = SpeechPreprocessor::new(16_000);
+        proc_normal.process_in_place(&mut normal_speech, false);
+        let normal_tail_rms = rms_of(&normal_speech[16_000..]);
+        assert!(
+            (0.09..=0.11).contains(&normal_tail_rms),
+            "normal speech should stay near 0.10 RMS, got {normal_tail_rms}"
+        );
+    }
+
+    #[test]
+    fn speech_preprocessor_limits_loud_transients_and_handles_invalid_samples() {
+        let mut loud: Vec<f32> = (0..16_000)
+            .map(|i| 0.85 * (std::f32::consts::TAU * 400.0 * i as f32 / 16_000.0).sin())
+            .collect();
+        loud[8_000] = 5.0;
+        loud[8_001] = -5.0;
+        loud[8_002] = f32::NAN;
+        loud[8_003] = f32::INFINITY;
+
+        let mut proc = SpeechPreprocessor::new(16_000);
+        proc.process_in_place(&mut loud, false);
+
+        assert!(loud.iter().all(|s| s.is_finite()));
+        let peak = loud.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
+        assert!(peak < 0.95, "soft limiter ceiling exceeded: {peak}");
+        assert!(
+            proc.gain < 0.6,
+            "loud signal should attenuate gain: {}",
+            proc.gain
+        );
+    }
+
+    #[test]
+    fn speech_preprocessor_preserves_state_across_muted_cues_and_chunk_boundaries() {
+        let input: Vec<f32> = (0..16_000)
+            .map(|i| {
+                let amp = if i < 2_400 { 0.006 } else { 0.03 };
+                amp * (std::f32::consts::TAU * 350.0 * i as f32 / 16_000.0).sin()
+            })
+            .collect();
+
+        let mut whole = input.clone();
+        let mut proc_whole = SpeechPreprocessor::new(16_000);
+        proc_whole.process_in_place(&mut whole, false);
+
+        let mut chunked = input.clone();
+        let mut proc_chunked = SpeechPreprocessor::new(16_000);
+        for chunk in chunked.chunks_mut(170) {
+            proc_chunked.process_in_place(chunk, false);
+        }
+        assert_eq!(whole, chunked);
+
+        // Muted cue gaps output silence without dropping noise floor or changing target gain.
+        let floor_before = proc_whole.noise_floor;
+        let target_before = proc_whole.target_gain;
+        let mut muted_block = vec![0.5f32; 800];
+        proc_whole.process_in_place(&mut muted_block, true);
+        assert!(muted_block.iter().all(|&s| s == 0.0));
+        assert_eq!(proc_whole.noise_floor, floor_before);
+        assert_eq!(proc_whole.target_gain, target_before);
     }
 
     #[tokio::test]
