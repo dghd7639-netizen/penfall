@@ -733,6 +733,8 @@
     "failedToCopy": "Falha ao copiar para a área de transferência",
     "failedToClear": "Falha ao limpar o histórico",
     "moreActions": "Mais ações",
+    "viewOriginal": "Ver original",
+    "copyOriginal": "Copiar original",
     "createCorrection": "Criar correção",
     "saveCorrection": "Salvar correção",
     "correctionCreated": "Correção criada",

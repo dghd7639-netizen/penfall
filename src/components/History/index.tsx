@@ -172,7 +172,7 @@ export function History() {
                       className="group flex items-start gap-3 px-3 py-2.5 rounded-[10px] hover:bg-bg-secondary transition-colors"
                     >
                       <div className="flex-1 min-w-0">
-                        <p className="text-[13px] text-text-primary leading-relaxed">
+                        <p className="whitespace-pre-wrap break-words text-[13px] text-text-primary leading-relaxed">
                           {entry.polished_text}
                         </p>
                         <AppContextMeta
@@ -183,6 +183,26 @@ export function History() {
                           providerKind={entry.provider_kind}
                           browserAccessStatus={entry.browser_access_status}
                         />
+                        {entry.raw_text.trim() !== '' && entry.raw_text !== entry.polished_text && (
+                          <details className="mt-1 text-[12px]">
+                            <summary className="w-fit cursor-pointer text-text-secondary hover:text-accent">
+                              {t('history.viewOriginal')}
+                            </summary>
+                            <div className="mt-1 border-l border-border pl-3">
+                              <p className="whitespace-pre-wrap break-words leading-relaxed text-text-secondary">
+                                {entry.raw_text}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(entry.id, entry.raw_text)}
+                                className="mt-1 inline-flex items-center gap-1 text-text-secondary hover:text-accent"
+                              >
+                                <Copy size={12} aria-hidden="true" />
+                                {t('history.copyOriginal')}
+                              </button>
+                            </div>
+                          </details>
+                        )}
                         {entry.output_status && outputStatusLabel(entry.output_status) && (
                           <p className="text-[11px] text-warning mt-1 leading-snug break-words">
                             {outputStatusLabel(entry.output_status)}

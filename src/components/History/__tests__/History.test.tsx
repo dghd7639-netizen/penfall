@@ -50,7 +50,7 @@ const entry: HistoryEntry = {
   output_error: null,
 }
 
-describe('History correction creation', () => {
+describe('History', () => {
   beforeEach(() => {
     useAppStore.setState({ history: [entry], correctionRules: [] })
     vi.clearAllMocks()
@@ -62,7 +62,39 @@ describe('History correction creation', () => {
 
   afterEach(() => {
     cleanup()
+    vi.unstubAllGlobals()
     useAppStore.setState(useAppStore.getInitialState())
+  })
+
+  it('can reveal and copy the original transcript while keeping the usual copy action', async () => {
+    const raw = '嗯，周四。\n不对，是周五。'
+    const result = '是周五。'
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    useAppStore.setState({ history: [{ ...entry, raw_text: raw, polished_text: result }] })
+    render(<History />)
+
+    const toggle = screen.getByText('history.viewOriginal')
+    const original = screen.getByText(raw, { normalizer: (text) => text })
+    expect(original).not.toBeVisible()
+    fireEvent.click(toggle)
+    expect(original).toBeVisible()
+    expect(screen.getByText(result)).toBeVisible()
+    fireEvent.click(toggle)
+    expect(original).not.toBeVisible()
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByRole('button', { name: 'history.copyOriginal' }))
+    expect(writeText).toHaveBeenLastCalledWith(raw)
+    expect(await screen.findByText('history.copied')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: `Copy text: ${result}` }))
+    expect(writeText).toHaveBeenLastCalledWith(result)
+  })
+
+  it.each([entry.polished_text, '', '  '])('omits the original control for %j', (raw) => {
+    useAppStore.setState({ history: [{ ...entry, raw_text: raw }] })
+    render(<History />)
+    expect(screen.queryByText('history.viewOriginal')).toBeNull()
+    expect(screen.queryByText('history.copyOriginal')).toBeNull()
   })
 
   it('does not infer a correction until the user explicitly opens and saves it', async () => {

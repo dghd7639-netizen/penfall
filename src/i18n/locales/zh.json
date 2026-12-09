@@ -733,6 +733,8 @@
     "failedToCopy": "复制到剪贴板失败",
     "failedToClear": "清除历史记录失败",
     "moreActions": "更多操作",
+    "viewOriginal": "查看原文",
+    "copyOriginal": "复制原文",
     "createCorrection": "创建纠正规则",
     "saveCorrection": "保存纠正",
     "correctionCreated": "纠正规则已创建",

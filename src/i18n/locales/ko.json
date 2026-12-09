@@ -733,6 +733,8 @@
     "failedToCopy": "클립보드 복사에 실패했습니다",
     "failedToClear": "기록 삭제에 실패했습니다",
     "moreActions": "추가 작업",
+    "viewOriginal": "원문 보기",
+    "copyOriginal": "원문 복사",
     "createCorrection": "교정 규칙 만들기",
     "saveCorrection": "교정 저장",
     "correctionCreated": "교정 규칙을 만들었습니다",

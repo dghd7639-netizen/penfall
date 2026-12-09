@@ -733,6 +733,8 @@
     "failedToCopy": "Impossible de copier dans le presse-papiers",
     "failedToClear": "Impossible d'effacer l'historique",
     "moreActions": "Plus d'actions",
+    "viewOriginal": "Voir le texte original",
+    "copyOriginal": "Copier le texte original",
     "createCorrection": "Créer une correction",
     "saveCorrection": "Enregistrer la correction",
     "correctionCreated": "Correction créée",

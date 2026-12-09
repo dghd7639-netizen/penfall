@@ -733,6 +733,8 @@
     "failedToCopy": "Failed to copy to clipboard",
     "failedToClear": "Failed to clear history",
     "moreActions": "More actions",
+    "viewOriginal": "View original",
+    "copyOriginal": "Copy original",
     "createCorrection": "Create correction",
     "saveCorrection": "Save correction",
     "correctionCreated": "Correction created",

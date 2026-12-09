@@ -733,6 +733,8 @@
     "failedToCopy": "Copia negli appunti non riuscita",
     "failedToClear": "Cancellazione cronologia non riuscita",
     "moreActions": "Altre azioni",
+    "viewOriginal": "Mostra originale",
+    "copyOriginal": "Copia originale",
     "createCorrection": "Crea correzione",
     "saveCorrection": "Salva correzione",
     "correctionCreated": "Correzione creata",

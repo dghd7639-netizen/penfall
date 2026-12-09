@@ -733,6 +733,8 @@
     "failedToCopy": "Kopieren in die Zwischenablage fehlgeschlagen",
     "failedToClear": "Verlauf konnte nicht gelöscht werden",
     "moreActions": "Weitere Aktionen",
+    "viewOriginal": "Original anzeigen",
+    "copyOriginal": "Original kopieren",
     "createCorrection": "Korrektur erstellen",
     "saveCorrection": "Korrektur speichern",
     "correctionCreated": "Korrektur erstellt",

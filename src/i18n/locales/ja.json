@@ -733,6 +733,8 @@
     "failedToCopy": "クリップボードへのコピーに失敗しました",
     "failedToClear": "履歴の消去に失敗しました",
     "moreActions": "その他の操作",
+    "viewOriginal": "原文を表示",
+    "copyOriginal": "原文をコピー",
     "createCorrection": "修正ルールを作成",
     "saveCorrection": "修正を保存",
     "correctionCreated": "修正ルールを作成しました",

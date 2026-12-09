@@ -733,6 +733,8 @@
     "failedToCopy": "Error al copiar al portapapeles",
     "failedToClear": "Error al borrar el historial",
     "moreActions": "Más acciones",
+    "viewOriginal": "Ver original",
+    "copyOriginal": "Copiar original",
     "createCorrection": "Crear corrección",
     "saveCorrection": "Guardar corrección",
     "correctionCreated": "Corrección creada",

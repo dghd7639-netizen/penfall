@@ -733,6 +733,8 @@
     "failedToCopy": "Не удалось скопировать в буфер обмена",
     "failedToClear": "Не удалось очистить историю",
     "moreActions": "Другие действия",
+    "viewOriginal": "Показать оригинал",
+    "copyOriginal": "Скопировать оригинал",
     "createCorrection": "Создать исправление",
     "saveCorrection": "Сохранить исправление",
     "correctionCreated": "Исправление создано",
