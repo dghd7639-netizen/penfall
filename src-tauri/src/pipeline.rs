@@ -362,6 +362,10 @@ fn polish_api_key<V: CredentialSecretReader>(
     })
 }
 
+fn uses_vault_polish_key(config: &storage::AppConfig) -> bool {
+    config.polish_enabled && config.llm_provider != "cloud" && config.llm_api_key.trim().is_empty()
+}
+
 /// Where to open a connection ahead of the next dictation, if anywhere.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SttPreWarm {
@@ -1035,6 +1039,8 @@ struct PolishTextInput<'a> {
 struct PolishTextOutcome {
     final_text: String,
     llm_elapsed: std::time::Duration,
+    /// Time spent reading the primary model's key from the system vault; zero when no key was read.
+    credential_elapsed: std::time::Duration,
     /// The dictation came out clean and was typed without a model call.
     polish_skipped: bool,
     history_output_status: Option<String>,
@@ -1160,6 +1166,7 @@ impl PolishTextOutcome {
         Self {
             final_text,
             llm_elapsed,
+            credential_elapsed: std::time::Duration::ZERO,
             polish_skipped: false,
             history_output_status: None,
             history_output_error: None,
@@ -1176,6 +1183,7 @@ impl PolishTextOutcome {
         Self {
             final_text,
             llm_elapsed,
+            credential_elapsed: std::time::Duration::ZERO,
             polish_skipped: false,
             history_output_status: Some(status.to_string()),
             history_output_error: Some(error.into()),
@@ -1193,6 +1201,7 @@ impl PolishTextOutcome {
         Self {
             final_text,
             llm_elapsed,
+            credential_elapsed: std::time::Duration::ZERO,
             polish_skipped: false,
             history_output_status,
             history_output_error,
@@ -2390,11 +2399,7 @@ impl PipelineHandle {
             .await;
         let final_text = polish_outcome.final_text;
         let llm_elapsed = polish_outcome.llm_elapsed;
-        tracing::info!(
-            "Polished {} transcript chars into {} chars",
-            raw_text.chars().count(),
-            final_text.chars().count()
-        );
+        let credential_elapsed = polish_outcome.credential_elapsed;
         // Any fallback (polish failed, text only copied, output failed) leaves the
         // text where the user can copy it, falling back to the raw transcript.
         let output_trouble = self.output_trouble.swap(false, Ordering::SeqCst);
@@ -2410,11 +2415,16 @@ impl PipelineHandle {
         let duration_ms = self.take_recording_duration_ms();
 
         tracing::info!(
-            "[Pipeline Timing] Total stop(): {}ms (STT: {}ms, LLM: {}ms, Output+Save: {}ms)",
+            "[Pipeline Timing] Total stop(): {}ms (STT: {}ms, Key: {}ms, LLM: {}ms, Output+Save: {}ms)",
             total_elapsed.as_millis(),
             stt_elapsed.as_millis(),
+            credential_elapsed.as_millis(),
             llm_elapsed.as_millis(),
-            total_elapsed.as_millis() - stt_elapsed.as_millis() - llm_elapsed.as_millis(),
+            total_elapsed
+                .saturating_sub(stt_elapsed)
+                .saturating_sub(credential_elapsed)
+                .saturating_sub(llm_elapsed)
+                .as_millis(),
         );
 
         // Emit timing to frontend
@@ -2524,9 +2534,20 @@ impl PipelineHandle {
         Ok(SttWait::Transcript(raw_text))
     }
 
-    /// Polish raw text with LLM and output the result.
-    /// Returns (final_text, llm_elapsed_duration).
+    /// Polish raw text when needed and output the result.
     async fn polish_text(&self, input: PolishTextInput<'_>) -> PolishTextOutcome {
+        // Carried out of the body so every one of its return paths reports the key read time.
+        let mut credential_elapsed = std::time::Duration::ZERO;
+        let mut outcome = self.polish_text_inner(input, &mut credential_elapsed).await;
+        outcome.credential_elapsed = credential_elapsed;
+        outcome
+    }
+
+    async fn polish_text_inner(
+        &self,
+        input: PolishTextInput<'_>,
+        credential_elapsed: &mut std::time::Duration,
+    ) -> PolishTextOutcome {
         let PolishTextInput {
             raw_text,
             voice_mode,
@@ -2591,15 +2612,27 @@ impl PipelineHandle {
             &terms,
             &correction_rules,
         );
-        let Some(llm_api_key) = polish_api_key(config, session_token, gate, &SystemCredentialVault)
-        else {
+        let credential_start = std::time::Instant::now();
+        let llm_api_key = polish_api_key(config, session_token, gate, &SystemCredentialVault);
+        if gate != CleanDictationGate::Clean && uses_vault_polish_key(config) {
+            // Keep credential lookup time out of Output+Save.
+            *credential_elapsed = credential_start.elapsed();
+            tracing::info!(
+                "[Pipeline Timing] Polish key read: {}ms",
+                credential_elapsed.as_millis()
+            );
+        }
+        let Some(llm_api_key) = llm_api_key else {
             tracing::info!(
                 "Skipping polish: {} chars came out clean",
                 provider_text.chars().count()
             );
-            let text = strip_terminal_period(provider_text);
-            self.output_unpolished(text, app_ctx, config).await;
-            return PolishTextOutcome::skipped(text.to_string());
+            let text = match crate::polish_gate::question_and_statement(provider_text) {
+                Some((question, statement)) => format!("{question}？{statement}"),
+                None => strip_terminal_period(provider_text).to_string(),
+            };
+            self.output_unpolished(&text, app_ctx, config).await;
+            return PolishTextOutcome::skipped(text);
         };
 
         // Check if polish is enabled and API key / token is available
@@ -2660,7 +2693,7 @@ impl PipelineHandle {
                 tracing::info!("Pipeline aborted before raw output, skipping output");
                 return PolishTextOutcome::normal(String::new(), std::time::Duration::ZERO);
             }
-            // No polishing — output raw text directly
+            tracing::info!("Skipping polish: no enabled model route");
             self.output_unpolished(provider_text, app_ctx, config).await;
             return PolishTextOutcome::normal(provider_text.to_string(), std::time::Duration::ZERO);
         }
@@ -2856,6 +2889,11 @@ impl PipelineHandle {
 
         match polish_result {
             Ok(response) => {
+                tracing::info!(
+                    "Polished {} transcript chars into {} chars",
+                    raw_text.chars().count(),
+                    response.polished_text.chars().count()
+                );
                 if let Some(report) = streaming_report.as_ref() {
                     if report.has_inserted_text() {
                         let mut streaming_history_status: Option<(&'static str, String)> = None;
@@ -3555,8 +3593,7 @@ impl PipelineHandle {
         }
     }
 
-    /// Pre-warm the active STT and LLM hosts concurrently so the next dictation can reuse TLS.
-    /// Called after startup and whenever provider connection settings change.
+    /// Pre-warm the active STT and LLM connections and the stored polish credential at startup.
     pub async fn pre_warm(&self) {
         let config = self.load_config().await;
 
@@ -3598,7 +3635,27 @@ impl PipelineHandle {
                 self.pre_warm_endpoint(&endpoint, managed_cloud).await;
             }
         };
-        tokio::join!(warm_stt, warm_llm);
+        let warm_credential = async {
+            if !uses_vault_polish_key(&config) {
+                return;
+            }
+            let started = std::time::Instant::now();
+            let provider = config.llm_provider.clone();
+            let read = tokio::task::spawn_blocking(move || {
+                SystemCredentialVault.warm_secret("llm", &provider)
+            })
+            .await;
+            match read {
+                Ok(Ok(true)) => tracing::debug!(
+                    "Polish credential warm-up finished in {}ms",
+                    started.elapsed().as_millis()
+                ),
+                Ok(Ok(false)) => tracing::debug!("Polish credential warm-up skipped"),
+                Ok(Err(error)) => tracing::debug!("Polish credential warm-up deferred: {error}"),
+                Err(error) => tracing::debug!("Polish credential warm-up failed: {error}"),
+            }
+        };
+        tokio::join!(warm_stt, warm_llm, warm_credential);
         tracing::debug!("Provider connection pre-warm complete");
     }
 }
@@ -4259,6 +4316,24 @@ mod tests {
             None
         );
         assert_eq!(vault.reads.get(), 0);
+    }
+
+    #[test]
+    fn launch_warms_the_polish_key_only_when_it_will_be_read() {
+        let config = |polish_enabled: bool, provider: &str| storage::AppConfig {
+            polish_enabled,
+            llm_provider: provider.to_string(),
+            ..storage::AppConfig::default()
+        };
+        assert!(uses_vault_polish_key(&config(true, "qwen")));
+        assert!(!uses_vault_polish_key(&config(false, "qwen")));
+        assert!(!uses_vault_polish_key(&config(true, "cloud")));
+        assert!(!uses_vault_polish_key(&config(false, "cloud")));
+        let legacy_config = storage::AppConfig {
+            llm_api_key: "legacy-key".to_string(),
+            ..config(true, "qwen")
+        };
+        assert!(!uses_vault_polish_key(&legacy_config));
     }
 
     #[test]

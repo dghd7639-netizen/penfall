@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::storage::AppConfig;
 
+#[cfg(target_os = "macos")]
+mod macos;
+
 // Keychain service name. It predates the rename to Penfall and must not change: the saved API
 // keys live under it, so a new value would make them unreadable and force re-entering every key.
 const SERVICE_NAME: &str = "Voice Input MVP";
@@ -102,6 +105,15 @@ impl SystemCredentialVault {
         Ok(self.get_secret(namespace, provider)?.is_some())
     }
 
+    pub(crate) fn warm_secret(&self, namespace: &str, provider: &str) -> Result<bool> {
+        let account = Self::account(namespace, provider);
+        #[cfg(target_os = "macos")]
+        let stored = macos::read_without_prompt(|| read_system_secret_inner(&account))?;
+        #[cfg(not(target_os = "macos"))]
+        let stored = read_system_secret(&account)?;
+        Ok(stored.is_some())
+    }
+
     pub fn remove_secret(&self, namespace: &str, provider: &str) -> Result<()> {
         delete_system_secret(&Self::account(namespace, provider))
     }
@@ -186,6 +198,8 @@ fn system_entry(account: &str) -> Result<keyring::Entry> {
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn write_system_secret(account: &str, secret: &str) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let _access = macos::regular_access();
     system_entry(account)?
         .set_password(secret)
         .with_context(|| format!("write system credential vault {account}"))
@@ -200,6 +214,13 @@ fn write_system_secret(_account: &str, _secret: &str) -> Result<()> {
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn read_system_secret(account: &str) -> Result<Option<String>> {
+    #[cfg(target_os = "macos")]
+    let _access = macos::regular_access();
+    read_system_secret_inner(account)
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn read_system_secret_inner(account: &str) -> Result<Option<String>> {
     match system_entry(account)?.get_password() {
         Ok(secret) => Ok(Some(secret)),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -216,6 +237,8 @@ fn read_system_secret(_account: &str) -> Result<Option<String>> {
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn delete_system_secret(account: &str) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let _access = macos::regular_access();
     match system_entry(account)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(error) => Err(anyhow!("delete system credential vault {account}: {error}")),

@@ -101,7 +101,9 @@ pub fn polish_reason(input: &PolishGateInput<'_>) -> Option<PolishReason> {
     if input.structured_style && LIST_MARKERS.iter().any(|marker| text.contains(marker)) {
         return Some(PolishReason::ListItems);
     }
-    if has_several_sentences(text) {
+    if has_several_sentences(text)
+        && !(input.recognizer_writes_punctuation && question_and_statement(text).is_some())
+    {
         return Some(PolishReason::SeveralSentences);
     }
     if !input.recognizer_writes_punctuation && lacks_punctuation(text) {
@@ -184,8 +186,24 @@ fn has_repetition(content: &[char]) -> bool {
     tripled || doubled_word
 }
 
-/// More than one sentence means pauses split the speech into fragments that
-/// polish joins back together. A closing mark at the very end does not count.
+/// Two short clauses separated by a full-width question mark. Unlike the period
+/// inserted at many recognition pauses, the question mark is kept in direct output.
+pub(crate) fn question_and_statement(text: &str) -> Option<(&str, &str)> {
+    let (question, statement) = text.trim().split_once('？')?;
+    let statement = statement.trim_start_matches(' ').strip_suffix('。')?;
+    if !question.ends_with(char::is_alphanumeric)
+        || !statement.starts_with(char::is_alphanumeric)
+        || !statement.ends_with(char::is_alphanumeric)
+        || [question, statement]
+            .iter()
+            .any(|part| part.contains(['。', '？', '！', '.', '?', '!', '\r', '\n']))
+    {
+        return None;
+    }
+    Some((question, statement))
+}
+
+/// Interior sentence marks may be recognition pauses that polish joins back together.
 fn has_several_sentences(text: &str) -> bool {
     let body = text.trim_end_matches(|c: char| SENTENCE_ENDS.contains(&c) || c.is_whitespace());
     let mut chars = body.chars().peekable();
@@ -234,6 +252,21 @@ mod tests {
     }
 
     #[test]
+    fn short_question_and_statement_can_skip_polish() {
+        for (text, question, statement) in [
+            ("明天开会吗？ 我会提前到。", "明天开会吗", "我会提前到"),
+            (
+                "需要更新 v2？ OK，我先备份。",
+                "需要更新 v2",
+                "OK，我先备份",
+            ),
+        ] {
+            assert_eq!(reason(text), None, "{text}");
+            assert_eq!(question_and_statement(text), Some((question, statement)));
+        }
+    }
+
+    #[test]
     fn long_dictations_always_polish() {
         let text = "我想把这个功能再调整一下让它在出错的时候也能保留原来的文字不要丢掉";
         assert_eq!(reason(text), Some(PolishReason::TooLong));
@@ -253,6 +286,17 @@ mod tests {
             ("I mean tomorrow", PolishReason::SelfCorrection),
             ("先这样。 然后再说", PolishReason::SeveralSentences),
             ("Done. Next one", PolishReason::SeveralSentences),
+            ("需要帮忙吗？ 我我我先试试。", PolishReason::Repetition),
+            (
+                "需要帮忙吗？ 周三，不对，周四来。",
+                PolishReason::SelfCorrection,
+            ),
+            (
+                "需要帮忙吗？ 我先试试。 好了。",
+                PolishReason::SeveralSentences,
+            ),
+            ("需要帮忙吗？ 我先试试", PolishReason::SeveralSentences),
+            ("需要帮忙吗？\n我先试试。", PolishReason::SeveralSentences),
         ];
         for (text, expected) in cases {
             assert_eq!(reason(text), Some(expected), "{text}");
@@ -289,6 +333,10 @@ mod tests {
             Some(PolishReason::CorrectionRule)
         );
         assert_eq!(polish_reason(&input("我赞成这个说法")), None);
+        assert_eq!(
+            polish_reason(&input("需要表态吗？ 我同意这个说法。")),
+            Some(PolishReason::CorrectionRule)
+        );
     }
 
     #[test]
