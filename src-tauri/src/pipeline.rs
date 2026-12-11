@@ -9,7 +9,8 @@ use crate::app_detector;
 use crate::app_detector::types::{RecordingContext, TargetAppGuard};
 use crate::audio::{AudioCaptureHandle, AudioConfig};
 use crate::credentials::{
-    resolve_llm_config_secret, resolve_stt_config_secret, SystemCredentialVault,
+    resolve_llm_config_secret, resolve_stt_config_secret, CredentialSecretReader,
+    SystemCredentialVault,
 };
 use crate::llm::polish_fallback::{
     finish_primary_attempt, polish_error_summary, polish_failure_kind, polish_with_backup,
@@ -253,6 +254,179 @@ fn clean_dictation_may_skip_polish(
         && config.polish_style != "professional"
         && !(config.context_adaptation_enabled
             && family == crate::app_detector::types::ContextFamily::Email)
+}
+
+/// Plain dictation typed at the cursor: not Ask, not a spoken command, nothing selected and no
+/// translation. Only this kind of output has its closing period dropped.
+fn is_plain_dictation(
+    config: &storage::AppConfig,
+    voice_mode: crate::voice_intent::VoiceMode,
+    intent_kind: crate::voice_intent::VoiceIntentKind,
+    selected_text: Option<&str>,
+) -> bool {
+    voice_mode == crate::voice_intent::VoiceMode::Dictate
+        && intent_kind == crate::voice_intent::VoiceIntentKind::DictateInsert
+        && !selected_text_has_content(selected_text)
+        && !config.translate_enabled
+}
+
+/// The prompt forbids a closing period, but some models add one anyway. Plain dictation drops
+/// it as the skip-polish path does; commands, Ask and translation keep the model's text.
+fn polished_dictation_ending(polished: &str, plain_dictation: bool) -> &str {
+    if plain_dictation {
+        strip_terminal_period(polished)
+    } else {
+        polished
+    }
+}
+
+/// What the "skip polish when clean" gate decided. It is decided before any credential is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CleanDictationGate {
+    /// Polish is off, the setting is off, or this is not a clean-skippable dictation.
+    NotChecked,
+    /// Clean enough to type as recognized: no model, so no credential is needed.
+    Clean,
+    NeedsPolish(crate::polish_gate::PolishReason),
+}
+
+fn clean_dictation_gate(
+    config: &storage::AppConfig,
+    family: crate::app_detector::types::ContextFamily,
+    plain_dictation: bool,
+    text: &str,
+    terms: &crate::term_matcher::TermMatcher,
+    correction_rules: &[llm::CorrectionRule],
+) -> CleanDictationGate {
+    if !(config.polish_enabled
+        && config.skip_polish_when_clean
+        && plain_dictation
+        && clean_dictation_may_skip_polish(config, family))
+    {
+        return CleanDictationGate::NotChecked;
+    }
+    let mut correction_patterns: Vec<&str> = terms
+        .terms_with_aliases()
+        .flat_map(|(_, aliases)| aliases.iter().map(String::as_str))
+        .collect();
+    correction_patterns.extend(
+        correction_rules
+            .iter()
+            .filter(|rule| rule.enabled)
+            .take(100)
+            .map(|rule| rule.pattern.as_str()),
+    );
+    match crate::polish_gate::polish_reason(&crate::polish_gate::PolishGateInput {
+        text,
+        max_chars: config.skip_polish_max_chars as usize,
+        structured_style: config.polish_style == "structured",
+        correction_patterns: &correction_patterns,
+        recognizer_writes_punctuation: crate::local_models::recognizer_writes_punctuation(
+            &config.stt_provider,
+            config
+                .stt_models
+                .get(&config.stt_provider)
+                .map(String::as_str),
+        ),
+        terms: Some(terms),
+    }) {
+        None => CleanDictationGate::Clean,
+        Some(reason) => CleanDictationGate::NeedsPolish(reason),
+    }
+}
+
+/// The primary model's key, or `None` when a clean dictation skips the model. The vault is not
+/// read in that case: the first keychain read after a reinstall once took 5 s for a sentence
+/// that never needed a key. With polish off the key is not needed either.
+fn polish_api_key<V: CredentialSecretReader>(
+    config: &storage::AppConfig,
+    session_token: String,
+    gate: CleanDictationGate,
+    vault: &V,
+) -> Option<String> {
+    if gate == CleanDictationGate::Clean {
+        return None;
+    }
+    if config.llm_provider == "cloud" {
+        return Some(session_token);
+    }
+    if !config.polish_enabled {
+        return Some(String::new());
+    }
+    Some(match resolve_llm_config_secret(config, vault) {
+        Ok(secret) => secret,
+        Err(error) => {
+            tracing::warn!("Failed to read LLM credential: {error}");
+            String::new()
+        }
+    })
+}
+
+/// Where to open a connection ahead of the next dictation, if anywhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SttPreWarm {
+    Warm {
+        endpoint: String,
+        managed_cloud: bool,
+    },
+    /// Runs on this Mac, or the endpoint cannot be derived from the settings yet (a custom URL
+    /// that does not parse, a missing Alibaba Workspace ID).
+    NothingToWarm,
+    /// A provider id this function has no entry for.
+    Unknown,
+}
+
+/// Alibaba's realtime endpoints are WebSockets; a HEAD request needs the same host over https.
+fn https_for_websocket(url: &str) -> String {
+    match url.strip_prefix("wss://") {
+        Some(rest) => format!("https://{rest}"),
+        None => url.to_string(),
+    }
+}
+
+fn stt_pre_warm_target(config: &storage::AppConfig) -> SttPreWarm {
+    let warm = |endpoint: &str| SttPreWarm::Warm {
+        endpoint: endpoint.to_string(),
+        managed_cloud: false,
+    };
+    match config.stt_provider.as_str() {
+        "cloud" => SttPreWarm::Warm {
+            endpoint: format!("{}/api/proxy/stt", crate::api_base_url()),
+            managed_cloud: true,
+        },
+        "glm-asr" => warm("https://open.bigmodel.cn/api/paas/v4/audio/transcriptions"),
+        "openai-whisper" => warm("https://api.openai.com/v1/audio/transcriptions"),
+        "groq-whisper" => warm("https://api.groq.com/openai/v1/audio/transcriptions"),
+        "siliconflow" => warm("https://api.siliconflow.cn/v1/audio/transcriptions"),
+        "deepgram" => warm("https://api.deepgram.com/v1/listen"),
+        "assemblyai" => warm("https://api.assemblyai.com/v2/transcript"),
+        stt::volcengine::VOLCENGINE_DOUBAO_PROVIDER => {
+            warm("https://openspeech.bytedance.com/api/v3/sauc/bigmodel_async")
+        }
+        // The same host the realtime client connects to for the configured region.
+        stt::aliyun_qwen3_asr::ALIYUN_QWEN3_ASR_PROVIDER => {
+            let region = stt::provider_region_setting(config);
+            warm(&https_for_websocket(
+                stt::aliyun_qwen3_asr::qwen_realtime_url(region.as_deref()),
+            ))
+        }
+        // Qwen-Audio / Fun-ASR connect to a host named after the user's Workspace ID.
+        stt::aliyun_qwen_audio::ALIYUN_QWEN_AUDIO_PROVIDER => {
+            let region = stt::provider_region_setting(config);
+            stt::aliyun_qwen_audio::endpoint_url(region.as_deref())
+                .map(|url| warm(&https_for_websocket(&url)))
+                .unwrap_or(SttPreWarm::NothingToWarm)
+        }
+        stt::config::LOCAL_SENSEVOICE_PROVIDER | stt::config::APPLE_SPEECH_PROVIDER => {
+            SttPreWarm::NothingToWarm
+        }
+        stt::config::CUSTOM_WHISPER_PROVIDER => {
+            stt::config::normalize_custom_whisper_endpoint(&config.stt_custom_base_url)
+                .map(|endpoint| warm(&endpoint))
+                .unwrap_or(SttPreWarm::NothingToWarm)
+        }
+        _ => SttPreWarm::Unknown,
+    }
 }
 
 /// Error texts can carry server bodies, so the log keeps only where startup failed.
@@ -2401,16 +2575,31 @@ impl PipelineHandle {
             tracing::info!("Replaced known mishearings of custom terms");
         }
         let provider_text = corrected_text.as_str();
-        let llm_api_key = if config.llm_provider == "cloud" {
-            session_token
-        } else {
-            match resolve_llm_config_secret(config, &SystemCredentialVault) {
-                Ok(secret) => secret,
-                Err(error) => {
-                    tracing::warn!("Failed to read LLM credential: {error}");
-                    String::new()
-                }
-            }
+        // Decided before any credential is read: a clean dictation that skips polish must not wait
+        // on the keychain (no primary or backup key is read on that path).
+        let plain_dictation = is_plain_dictation(
+            config,
+            voice_mode,
+            voice_intent.kind,
+            selected_text.as_deref(),
+        );
+        let gate = clean_dictation_gate(
+            config,
+            app_ctx.profile.family,
+            plain_dictation,
+            provider_text,
+            &terms,
+            &correction_rules,
+        );
+        let Some(llm_api_key) = polish_api_key(config, session_token, gate, &SystemCredentialVault)
+        else {
+            tracing::info!(
+                "Skipping polish: {} chars came out clean",
+                provider_text.chars().count()
+            );
+            let text = strip_terminal_period(provider_text);
+            self.output_unpolished(text, app_ctx, config).await;
+            return PolishTextOutcome::skipped(text.to_string());
         };
 
         // Check if polish is enabled and API key / token is available
@@ -2476,48 +2665,8 @@ impl PipelineHandle {
             return PolishTextOutcome::normal(provider_text.to_string(), std::time::Duration::ZERO);
         }
 
-        if config.skip_polish_when_clean
-            && voice_mode == crate::voice_intent::VoiceMode::Dictate
-            && voice_intent.kind == crate::voice_intent::VoiceIntentKind::DictateInsert
-            && !selected_text_has_content(selected_text.as_deref())
-            && clean_dictation_may_skip_polish(config, app_ctx.profile.family)
-        {
-            let mut correction_patterns: Vec<&str> = terms
-                .terms_with_aliases()
-                .flat_map(|(_, aliases)| aliases.iter().map(String::as_str))
-                .collect();
-            correction_patterns.extend(
-                correction_rules
-                    .iter()
-                    .filter(|rule| rule.enabled)
-                    .take(100)
-                    .map(|rule| rule.pattern.as_str()),
-            );
-            match crate::polish_gate::polish_reason(&crate::polish_gate::PolishGateInput {
-                text: provider_text,
-                max_chars: config.skip_polish_max_chars as usize,
-                structured_style: config.polish_style == "structured",
-                correction_patterns: &correction_patterns,
-                recognizer_writes_punctuation: crate::local_models::recognizer_writes_punctuation(
-                    &config.stt_provider,
-                    config
-                        .stt_models
-                        .get(&config.stt_provider)
-                        .map(String::as_str),
-                ),
-                terms: Some(&terms),
-            }) {
-                None => {
-                    tracing::info!(
-                        "Skipping polish: {} chars came out clean",
-                        provider_text.chars().count()
-                    );
-                    let text = strip_terminal_period(provider_text);
-                    self.output_unpolished(text, app_ctx, config).await;
-                    return PolishTextOutcome::skipped(text.to_string());
-                }
-                Some(reason) => tracing::info!("Polishing because of {reason:?}"),
-            }
+        if let CleanDictationGate::NeedsPolish(reason) = gate {
+            tracing::info!("Polishing because of {reason:?}");
         }
 
         self.set_state(PipelineState::Polishing);
@@ -2696,6 +2845,8 @@ impl PipelineHandle {
                 } else {
                     cleaned
                 };
+                response.polished_text =
+                    polished_dictation_ending(&response.polished_text, plain_dictation).to_string();
             }
             response
         });
@@ -3384,7 +3535,8 @@ impl PipelineHandle {
     }
 
     async fn pre_warm_endpoint(&self, endpoint: &str, managed_cloud: bool) {
-        tracing::debug!("Pre-warming HTTP connection to {}", endpoint);
+        // The log keeps neither the URL nor the host: an Alibaba host carries the Workspace ID.
+        tracing::debug!("Pre-warming an HTTP connection to a provider");
         let request = llm::client_for(endpoint, &self.shared_client).head(endpoint);
         let request = if managed_cloud {
             crate::with_desktop_client_version(request)
@@ -3396,7 +3548,10 @@ impl PipelineHandle {
             .send()
             .await
         {
-            tracing::debug!("HTTP connection pre-warm did not complete: {error}");
+            tracing::debug!(
+                "HTTP connection pre-warm did not complete: {}",
+                error.without_url()
+            );
         }
     }
 
@@ -3405,43 +3560,13 @@ impl PipelineHandle {
     pub async fn pre_warm(&self) {
         let config = self.load_config().await;
 
-        let stt_endpoint = match config.stt_provider.as_str() {
-            "cloud" => {
-                let base = crate::api_base_url();
-                Some((format!("{}/api/proxy/stt", base), true))
-            }
-            "glm-asr" => Some((
-                "https://open.bigmodel.cn/api/paas/v4/audio/transcriptions".to_string(),
-                false,
-            )),
-            "openai-whisper" => Some((
-                "https://api.openai.com/v1/audio/transcriptions".to_string(),
-                false,
-            )),
-            "groq-whisper" => Some((
-                "https://api.groq.com/openai/v1/audio/transcriptions".to_string(),
-                false,
-            )),
-            "siliconflow" => Some((
-                "https://api.siliconflow.cn/v1/audio/transcriptions".to_string(),
-                false,
-            )),
-            "deepgram" => Some(("https://api.deepgram.com/v1/listen".to_string(), false)),
-            "assemblyai" => Some((
-                "https://api.assemblyai.com/v2/transcript".to_string(),
-                false,
-            )),
-            stt::volcengine::VOLCENGINE_DOUBAO_PROVIDER => Some((
-                "https://openspeech.bytedance.com/api/v3/sauc/bigmodel_async".to_string(),
-                false,
-            )),
-            stt::config::LOCAL_SENSEVOICE_PROVIDER => None,
-            stt::config::CUSTOM_WHISPER_PROVIDER => {
-                stt::config::normalize_custom_whisper_endpoint(&config.stt_custom_base_url)
-                    .ok()
-                    .map(|endpoint| (endpoint, false))
-            }
-            _ => {
+        let stt_endpoint = match stt_pre_warm_target(&config) {
+            SttPreWarm::Warm {
+                endpoint,
+                managed_cloud,
+            } => Some((endpoint, managed_cloud)),
+            SttPreWarm::NothingToWarm => None,
+            SttPreWarm::Unknown => {
                 tracing::debug!(
                     "Unknown STT provider '{}', skipping pre-warm",
                     config.stt_provider
@@ -4009,6 +4134,363 @@ mod tests {
         ] {
             assert_eq!(strip_terminal_period(text), text, "{text:?}");
         }
+    }
+
+    #[test]
+    fn plain_dictation_is_only_typed_dictation_without_selection_or_translation() {
+        use crate::voice_intent::{VoiceIntentKind as Kind, VoiceMode as Mode};
+        let config = storage::AppConfig::default();
+        let plain = is_plain_dictation;
+        assert!(plain(&config, Mode::Dictate, Kind::DictateInsert, None));
+        assert!(plain(
+            &config,
+            Mode::Dictate,
+            Kind::DictateInsert,
+            Some("  ")
+        ));
+        assert!(!plain(
+            &config,
+            Mode::Dictate,
+            Kind::DictateInsert,
+            Some("selected")
+        ));
+        assert!(!plain(&config, Mode::Ask, Kind::DictateInsert, None));
+        assert!(!plain(
+            &config,
+            Mode::Translate,
+            Kind::TranslateInsert,
+            None
+        ));
+        for kind in [
+            Kind::DraftInsert,
+            Kind::RewriteSelection,
+            Kind::TranslateInsert,
+            Kind::TranslateSelection,
+            Kind::AskSelection,
+            Kind::OpenQuestion,
+            Kind::Search,
+        ] {
+            assert!(!plain(&config, Mode::Dictate, kind, None), "{kind:?}");
+        }
+        let translating = storage::AppConfig {
+            translate_enabled: true,
+            ..storage::AppConfig::default()
+        };
+        assert!(!plain(
+            &translating,
+            Mode::Dictate,
+            Kind::DictateInsert,
+            None
+        ));
+    }
+
+    #[test]
+    fn polished_plain_dictation_loses_only_its_final_period() {
+        for (polished, expected) in [
+            ("好的，明天见。", "好的，明天见"),
+            ("We will meet tomorrow.", "We will meet tomorrow"),
+            ("先说结论，再说原因。 ", "先说结论，再说原因"),
+            // A list: only the very end is affected.
+            (
+                "1. 买牛奶。\n2. 去洗衣服。\n3. 写代码。",
+                "1. 买牛奶。\n2. 去洗衣服。\n3. 写代码",
+            ),
+            ("第一段。\n\n第二段。", "第一段。\n\n第二段"),
+        ] {
+            assert_eq!(polished_dictation_ending(polished, true), expected);
+        }
+    }
+
+    #[test]
+    fn polished_plain_dictation_keeps_other_endings() {
+        for text in [
+            "真的吗？",
+            "太好了！",
+            "等一下…",
+            "等一下...",
+            "版本3.",
+            "U.S.",
+            "1. 买牛奶\n2. 写代码",
+            "好的。。",
+        ] {
+            assert_eq!(polished_dictation_ending(text, true), text, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn commands_ask_and_translation_keep_the_models_final_period() {
+        // plain_dictation is false for all of these; see
+        // plain_dictation_is_only_typed_dictation_without_selection_or_translation.
+        for text in ["好的，明天见。", "Dear Sam,\n\nSee you tomorrow."] {
+            assert_eq!(polished_dictation_ending(text, false), text);
+        }
+    }
+
+    struct CountingVault {
+        reads: std::cell::Cell<usize>,
+        secret: Result<Option<String>, &'static str>,
+    }
+
+    impl CountingVault {
+        fn holding(secret: &str) -> Self {
+            Self {
+                reads: std::cell::Cell::new(0),
+                secret: Ok(Some(secret.to_string())),
+            }
+        }
+    }
+
+    impl CredentialSecretReader for CountingVault {
+        fn get_secret(&self, _: &str, _: &str) -> anyhow::Result<Option<String>> {
+            self.reads.set(self.reads.get() + 1);
+            self.secret.clone().map_err(|error| anyhow::anyhow!(error))
+        }
+    }
+
+    #[test]
+    fn a_clean_dictation_that_skips_polish_never_reads_the_vault() {
+        let config = storage::AppConfig {
+            llm_provider: "qwen".to_string(),
+            ..storage::AppConfig::default()
+        };
+        let vault = CountingVault::holding("sk-test");
+        assert_eq!(
+            polish_api_key(&config, String::new(), CleanDictationGate::Clean, &vault),
+            None
+        );
+        assert_eq!(vault.reads.get(), 0);
+    }
+
+    #[test]
+    fn polish_reads_the_vault_once_when_a_model_may_be_called() {
+        let config = storage::AppConfig {
+            llm_provider: "qwen".to_string(),
+            ..storage::AppConfig::default()
+        };
+        for gate in [
+            CleanDictationGate::NotChecked,
+            CleanDictationGate::NeedsPolish(crate::polish_gate::PolishReason::Filler),
+        ] {
+            let vault = CountingVault::holding("sk-test");
+            assert_eq!(
+                polish_api_key(&config, String::new(), gate, &vault).as_deref(),
+                Some("sk-test")
+            );
+            assert_eq!(vault.reads.get(), 1);
+        }
+        let failing = CountingVault {
+            reads: std::cell::Cell::new(0),
+            secret: Err("keychain locked"),
+        };
+        assert_eq!(
+            polish_api_key(
+                &config,
+                String::new(),
+                CleanDictationGate::NotChecked,
+                &failing
+            )
+            .as_deref(),
+            Some("")
+        );
+    }
+
+    #[test]
+    fn polish_off_and_cloud_need_no_vault_read() {
+        let off = storage::AppConfig {
+            llm_provider: "qwen".to_string(),
+            polish_enabled: false,
+            ..storage::AppConfig::default()
+        };
+        let vault = CountingVault::holding("sk-test");
+        assert_eq!(
+            polish_api_key(
+                &off,
+                "token".to_string(),
+                CleanDictationGate::NotChecked,
+                &vault
+            )
+            .as_deref(),
+            Some("")
+        );
+        let cloud = storage::AppConfig {
+            llm_provider: "cloud".to_string(),
+            ..storage::AppConfig::default()
+        };
+        assert_eq!(
+            polish_api_key(
+                &cloud,
+                "token".to_string(),
+                CleanDictationGate::NotChecked,
+                &vault
+            )
+            .as_deref(),
+            Some("token")
+        );
+        assert_eq!(vault.reads.get(), 0);
+    }
+
+    fn pre_warm_for(provider: &str, edit: impl FnOnce(&mut storage::AppConfig)) -> SttPreWarm {
+        let mut config = storage::AppConfig {
+            stt_provider: provider.to_string(),
+            ..storage::AppConfig::default()
+        };
+        edit(&mut config);
+        stt_pre_warm_target(&config)
+    }
+
+    fn warm_endpoint(provider: &str, edit: impl FnOnce(&mut storage::AppConfig)) -> String {
+        match pre_warm_for(provider, edit) {
+            SttPreWarm::Warm {
+                endpoint,
+                managed_cloud: false,
+            } => endpoint,
+            other => panic!("{provider}: expected a plain warm-up, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn alibaba_realtime_is_warmed_at_the_host_of_the_configured_region() {
+        let china = warm_endpoint("aliyun-qwen3-asr", |config| {
+            config.stt_aliyun_qwen_region = "china-mainland".to_string();
+        });
+        assert!(
+            china.starts_with("https://dashscope.aliyuncs.com/"),
+            "{china}"
+        );
+        let international = warm_endpoint("aliyun-qwen3-asr", |config| {
+            config.stt_aliyun_qwen_region = "international".to_string();
+        });
+        assert!(
+            international.starts_with("https://dashscope-intl.aliyuncs.com/"),
+            "{international}"
+        );
+    }
+
+    #[test]
+    fn qwen_audio_is_warmed_at_the_workspace_host() {
+        assert_eq!(
+            warm_endpoint("aliyun-qwen-audio", |config| {
+                config.stt_aliyun_qwen_region = "china-mainland".to_string();
+                config.stt_aliyun_workspace_id = " ws-demo1 ".to_string();
+            }),
+            "https://ws-demo1.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference"
+        );
+        assert_eq!(
+            warm_endpoint("aliyun-qwen-audio", |config| {
+                config.stt_aliyun_qwen_region = "international".to_string();
+                config.stt_aliyun_workspace_id = "ws-demo1".to_string();
+            }),
+            "https://ws-demo1.ap-southeast-1.maas.aliyuncs.com/api-ws/v1/inference"
+        );
+        // Without a Workspace ID there is no host to warm; that is not an unknown provider.
+        assert_eq!(
+            pre_warm_for("aliyun-qwen-audio", |config| {
+                config.stt_aliyun_workspace_id.clear();
+            }),
+            SttPreWarm::NothingToWarm
+        );
+    }
+
+    #[test]
+    fn local_and_on_device_recognition_have_nothing_to_warm() {
+        for provider in ["local-sensevoice", "apple-speech"] {
+            assert_eq!(
+                pre_warm_for(provider, |_| {}),
+                SttPreWarm::NothingToWarm,
+                "{provider}"
+            );
+        }
+        assert_eq!(
+            pre_warm_for("custom-whisper", |config| {
+                config.stt_custom_base_url = "not a url".to_string();
+            }),
+            SttPreWarm::NothingToWarm
+        );
+    }
+
+    #[test]
+    fn every_stt_provider_in_the_settings_list_is_known_to_pre_warm() {
+        for provider in [
+            "cloud",
+            "deepgram",
+            "assemblyai",
+            "aliyun-qwen3-asr",
+            "aliyun-qwen-audio",
+            "volcengine-doubao",
+            "glm-asr",
+            "openai-whisper",
+            "groq-whisper",
+            "siliconflow",
+            "apple-speech",
+            "local-sensevoice",
+            "custom-whisper",
+        ] {
+            assert_ne!(
+                pre_warm_for(provider, |config| {
+                    config.stt_aliyun_workspace_id = "ws-demo1".to_string();
+                    config.stt_custom_base_url = "http://localhost:8000/v1".to_string();
+                }),
+                SttPreWarm::Unknown,
+                "{provider}"
+            );
+        }
+        assert_eq!(
+            pre_warm_for("no-such-provider", |_| {}),
+            SttPreWarm::Unknown
+        );
+    }
+
+    #[test]
+    fn websocket_urls_are_warmed_over_https() {
+        assert_eq!(
+            https_for_websocket("wss://host.example/api-ws/v1/inference"),
+            "https://host.example/api-ws/v1/inference"
+        );
+        assert_eq!(
+            https_for_websocket("https://host.example/x"),
+            "https://host.example/x"
+        );
+    }
+
+    #[test]
+    fn the_clean_gate_runs_only_for_plain_dictation_with_polish_on() {
+        use crate::app_detector::types::ContextFamily;
+        let words: Vec<String> = Vec::new();
+        let terms = crate::term_matcher::TermMatcher::new(&words, []);
+        let gate = |config: &storage::AppConfig, plain: bool, text: &str| {
+            clean_dictation_gate(config, ContextFamily::General, plain, text, &terms, &[])
+        };
+        let config = storage::AppConfig::default();
+        assert!(config.polish_enabled && config.skip_polish_when_clean);
+        assert_eq!(
+            gate(&config, true, "好的，明天见。"),
+            CleanDictationGate::Clean
+        );
+        assert_eq!(
+            gate(&config, true, "嗯，那个明天开会"),
+            CleanDictationGate::NeedsPolish(crate::polish_gate::PolishReason::Filler)
+        );
+        // Not plain dictation (Ask, a selection, translation): never skipped.
+        assert_eq!(
+            gate(&config, false, "好的，明天见。"),
+            CleanDictationGate::NotChecked
+        );
+        let polish_off = storage::AppConfig {
+            polish_enabled: false,
+            ..storage::AppConfig::default()
+        };
+        assert_eq!(
+            gate(&polish_off, true, "好的，明天见。"),
+            CleanDictationGate::NotChecked
+        );
+        let setting_off = storage::AppConfig {
+            skip_polish_when_clean: false,
+            ..storage::AppConfig::default()
+        };
+        assert_eq!(
+            gate(&setting_off, true, "好的，明天见。"),
+            CleanDictationGate::NotChecked
+        );
     }
 
     #[test]

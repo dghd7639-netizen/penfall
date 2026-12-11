@@ -7,6 +7,7 @@ describe('personal Chinese voice input', () => {
     const config = useAppStore.getInitialState().config
     expect(config.stt_provider).toBe('aliyun-qwen3-asr')
     expect(config.llm_provider).toBe('qwen')
+    expect(config.llm_model).toBe('qwen-flash')
     expect(config.ui_language).toBe('zh')
     expect(config.stt_language).toBe('zh')
     expect(config.hotkey_mode).toBe('hold')

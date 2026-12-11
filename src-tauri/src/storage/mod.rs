@@ -481,7 +481,7 @@ impl AppConfig {
             stt_provider: "aliyun-qwen3-asr".to_string(),
             stt_language: "zh".to_string(),
             llm_provider: "qwen".to_string(),
-            llm_model: "qwen-turbo".to_string(),
+            llm_model: "qwen-flash".to_string(),
             llm_base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1".to_string(),
             ui_language: "zh".to_string(),
             hotkey_mode: "hold".to_string(),
@@ -3158,6 +3158,19 @@ mod tests {
         let config = AppConfig::new_install_default();
         assert!(config.capsule_auto_hide);
         assert!(!config.auto_start);
+    }
+
+    #[test]
+    fn new_install_polishes_with_qwen_flash_but_saved_models_are_kept() {
+        let config = AppConfig::new_install_default();
+        assert_eq!(config.llm_provider, "qwen");
+        assert_eq!(config.llm_model, "qwen-flash");
+
+        // Alibaba no longer lists qwen-turbo, but an existing user's choice is not rewritten.
+        let mut value = serde_json::to_value(&config).unwrap();
+        value["llm_model"] = serde_json::json!("qwen-turbo");
+        let saved = AppConfig::from_stored_value(value).unwrap();
+        assert_eq!(saved.llm_model, "qwen-turbo");
     }
 
     #[cfg(target_os = "macos")]

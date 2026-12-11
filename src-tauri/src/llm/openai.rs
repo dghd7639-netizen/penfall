@@ -546,8 +546,12 @@ mod tests {
         assert_eq!(typed, "把定时任务模型改成 Gemini");
     }
 
+    /// Built the way the app builds it for a local gateway. A plain `Client::new()` would send
+    /// the request through the machine's system proxy (reqwest ignores the macOS exceptions
+    /// list), and a proxy such as Clash answers for a closed port only after a delay or not at
+    /// all, so these tests would depend on the machine they run on.
     fn chat_request(url: &str) -> RequestBuilder {
-        Client::new()
+        crate::llm::client_for(url, &Client::new())
             .post(url)
             .json(&serde_json::json!({"model": "gpt-5.5", "messages": []}))
     }

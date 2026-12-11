@@ -792,7 +792,7 @@ const defaultConfig: AppConfig = {
   stt_language: 'zh',
   llm_provider: 'qwen',
   llm_api_key: '',
-  llm_model: 'qwen-turbo',
+  llm_model: 'qwen-flash',
   llm_base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
   llm_fallback_enabled: false,
   llm_fallback_provider: '',
