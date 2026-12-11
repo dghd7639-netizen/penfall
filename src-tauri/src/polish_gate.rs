@@ -60,6 +60,12 @@ const PUNCTUATION: &[char] = &[
     '，', '。', '？', '！', '、', '；', '：', '…', ',', '.', '?', '!', ';', ':',
 ];
 
+/// How many letters and digits (Chinese characters included) a dictation has, not counting
+/// punctuation and spaces: the length that the polish limits compare against.
+pub(crate) fn content_char_count(text: &str) -> usize {
+    text.trim().chars().filter(|c| c.is_alphanumeric()).count()
+}
+
 pub struct PolishGateInput<'a> {
     pub text: &'a str,
     /// Longest dictation, in characters without punctuation, that may skip polish.
@@ -117,7 +123,11 @@ pub fn polish_reason(input: &PolishGateInput<'_>) -> Option<PolishReason> {
     None
 }
 
-fn matches_correction_pattern(lower_text: &str, pattern: &str) -> bool {
+/// Whether a correction rule's phrase occurs in `lower_text` (already lowercase). Case,
+/// surrounding whitespace, and trailing sentence punctuation on the phrase do not matter; a
+/// phrase with Latin letters must match whole words, so "cloud" is not found in "cloudy".
+/// The polish gate and the polish prompt both use this to decide whether a rule is relevant.
+pub(crate) fn matches_correction_pattern(lower_text: &str, pattern: &str) -> bool {
     let pattern = pattern.trim().trim_end_matches(PUNCTUATION).trim();
     if pattern.is_empty() {
         return false;
@@ -336,6 +346,25 @@ mod tests {
                 Some(PolishReason::SoundsLikeATerm)
             );
         }
+    }
+
+    #[test]
+    fn a_correction_phrase_occurs_in_text_by_whole_latin_word_or_chinese_substring() {
+        assert!(matches_correction_pattern("use cloud here", "cloud"));
+        assert!(matches_correction_pattern("cloud, please", " Cloud。 "));
+        assert!(matches_correction_pattern("我用cloud写代码", "cloud"));
+        assert!(!matches_correction_pattern("a cloudy day", "cloud"));
+        assert!(!matches_correction_pattern("mycloud", "cloud"));
+        assert!(matches_correction_pattern("报错误马了", "错误马"));
+        assert!(!matches_correction_pattern("报错误码了", "错误马"));
+        assert!(!matches_correction_pattern("anything", "  。"));
+    }
+
+    #[test]
+    fn content_length_counts_letters_and_digits_only() {
+        assert_eq!(content_char_count("好的，谢谢！"), 4);
+        assert_eq!(content_char_count("  版本号是 1.1.62 。"), 8);
+        assert_eq!(content_char_count("，。 "), 0);
     }
 
     #[test]

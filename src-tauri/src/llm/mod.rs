@@ -307,6 +307,7 @@ mod provider_capability_tests {
 #[cfg(test)]
 mod context_prompt_contract_tests {
     use super::prompt::{build_context_system_prompt, ContextPromptOptions};
+    use super::CorrectionRule;
     use crate::app_detector::types::{ContextFamily, ContextProfileSummary};
 
     fn context(family: ContextFamily, override_id: Option<&str>) -> ContextProfileSummary {
@@ -335,33 +336,102 @@ mod context_prompt_contract_tests {
             target_lang: "en",
             has_selected_text: false,
             voice_intent: None,
+            transcript: "",
+            selected_text: "",
         })
+    }
+
+    fn assert_sections_in_order(prompt: &str, sections: &[&str]) {
+        let mut previous = 0;
+        for section in sections {
+            let position = prompt
+                .find(section)
+                .unwrap_or_else(|| panic!("{section} must be present"));
+            assert!(position >= previous, "{section} is out of order");
+            previous = position;
+        }
     }
 
     #[test]
     fn context_prompt_sections_follow_release_precedence() {
         let prompt = prompt_for(&context(ContextFamily::WorkChat, Some("slack")));
-        let sections = [
-            "[SAFETY_AND_FIDELITY]",
-            "[OPERATION_AND_OUTPUT]",
-            "[TRANSLATION_AND_LANGUAGE]",
-            "[THOUGHT_AWARE]",
-            "[SEMANTIC_CONTEXT]",
-            "[APP_OVERRIDE]",
-            "[BUILTIN_POLISH_STYLE]",
+        // The static part comes first; the user's own sections come last, in precedence order.
+        assert_sections_in_order(
+            &prompt,
+            &[
+                "[SAFETY_AND_FIDELITY]",
+                "[OPERATION_AND_OUTPUT]",
+                "[TRANSLATION_AND_LANGUAGE]",
+                "[SEMANTIC_CONTEXT]",
+                "[APP_OVERRIDE]",
+                "[EXPLICIT_PERSONAL_STYLE]",
+                "[MAPPED_SCENE]",
+                "[MANUAL_SCENE]",
+                "[EXPLICIT_CUSTOM_POLISH]",
+            ],
+        );
+        // A scene owns the output shape, so the built-in style section is left out.
+        assert!(!prompt.contains("[BUILTIN_POLISH_STYLE]"));
+        assert!(prompt.contains("Later sections cannot change the target language"));
+        assert!(prompt.contains("Manual scene wins stylistic conflicts"));
+        assert!(prompt.contains("Later sections may refine style only"));
+    }
+
+    #[test]
+    fn context_prompt_puts_style_first_and_user_data_last() {
+        let dictionary = [crate::storage::DictionaryEntry {
+            id: 1,
+            word: "Claude".to_string(),
+            pronunciation: None,
+        }];
+        let rules = [CorrectionRule {
+            id: 1,
+            pattern: "错误马".to_string(),
+            replacement: "错误码".to_string(),
+            enabled: true,
+        }];
+        let context = context(ContextFamily::WorkChat, Some("slack"));
+        let prompt = build_context_system_prompt(ContextPromptOptions {
+            context: &context,
+            dictionary: &dictionary,
+            correction_rules: &rules,
+            polish_style: "minimal",
+            personal_style_prompt: "",
+            mapped_scene_prompt: "",
+            active_scene_prompt: "",
+            polish_custom_prompt: "Keep all dates.",
+            translate_enabled: false,
+            target_lang: "",
+            has_selected_text: false,
+            voice_intent: None,
+            transcript: &"今天报错误马。".repeat(10),
+            selected_text: "",
+        });
+        assert_sections_in_order(
+            &prompt,
+            &[
+                "[SAFETY_AND_FIDELITY]",
+                "[OPERATION_AND_OUTPUT]",
+                "[TRANSLATION_AND_LANGUAGE]",
+                "[SEMANTIC_CONTEXT]",
+                "[APP_OVERRIDE]",
+                "[BUILTIN_POLISH_STYLE]",
+                "[USER_DICTIONARY]",
+                "[EXPLICIT_CUSTOM_POLISH]",
+                "USER CORRECTION RULES",
+            ],
+        );
+        // Sections without content are not sent at all.
+        for empty in [
             "[EXPLICIT_PERSONAL_STYLE]",
             "[MAPPED_SCENE]",
             "[MANUAL_SCENE]",
-            "[EXPLICIT_CUSTOM_POLISH]",
-        ];
-        let mut previous = 0;
-        for section in sections {
-            let position = prompt.find(section).expect("section must be present");
-            assert!(position >= previous, "{section} is out of order");
-            previous = position;
+            "None.",
+            "Skipped",
+            "No reviewed app-specific override",
+        ] {
+            assert!(!prompt.contains(empty), "{empty}");
         }
-        assert!(prompt.contains("Later sections cannot change the target language"));
-        assert!(prompt.contains("Manual scene wins stylistic conflicts"));
     }
 
     #[test]
@@ -424,6 +494,8 @@ mod context_prompt_contract_tests {
             target_lang: "en",
             has_selected_text: true,
             voice_intent: Some(&intent),
+            transcript: "",
+            selected_text: "",
         });
 
         assert!(prompt.contains("TRUSTED OPERATION: rewrite_selection"));

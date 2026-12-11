@@ -60,6 +60,8 @@ impl LlmProvider for OpenAiProvider {
             target_lang: &req.target_lang,
             has_selected_text,
             voice_intent: Some(&req.voice_intent),
+            transcript: &req.raw_text,
+            selected_text: req.selected_text.as_deref().unwrap_or_default(),
         });
 
         let mut messages = vec![serde_json::json!({ "role": "system", "content": system_prompt })];
