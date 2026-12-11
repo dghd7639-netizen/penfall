@@ -36,7 +36,7 @@ npx tauri build --debug --bundles app
 
 - **签名**：macOS 按签名记住这些权限。每次重建都用同一个签名身份签名，权限就不会失效：`APPLE_SIGNING_IDENTITY="<你的签名身份>" npx tauri build --debug --bundles app`。
 - **启动方式**：把 `Penfall.app` 复制到 `/Applications` 后用 `open` 或启动台打开。不要在终端里直接运行 `Contents/MacOS/Penfall`，否则辅助功能权限会算到终端头上，快捷键会注册失败。
-- **看日志**：`open -n --env RUST_LOG=debug --stdout ~/Library/Logs/penfall.log --stderr ~/Library/Logs/penfall.log /Applications/Penfall.app`。
+- **看日志**：应用自己会把日志写到 `~/Library/Logs/Penfall/`，每天一个文件（`penfall.<日期>.log`，日期按 UTC），只保留最近 7 天，从启动台或 Finder 打开也一样。要更详细的日志，用 `open` 带上日志级别重新启动：`open -n --env RUST_LOG=debug /Applications/Penfall.app`。日志不含听写原文（enigo 固定在 info 级别）。
 - **自己用的话**：建议把 `src-tauri/tauri.conf.json` 里的 `identifier` 改成你自己的包标识。
 
 ## 配置
