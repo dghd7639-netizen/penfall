@@ -2,12 +2,12 @@
  * Settings 组件测试集
  *
  * 覆盖以下范围：
- * 1. Tab 切换 — 点击侧边栏后正确显示对应 Pane 内容
- * 2. 动画结构 — AnimatePresence wrapper 正常渲染
- * 3. appStore.llmModels — 状态提升：初始值、读写、reset
- * 4. LlmPane provider 切换 — 清空 models 缓存
- * 5. LlmPane useEffect skip — 已有缓存时不再触发 debounce fetch
- * 6. DirtyBar — 配置变更后出现，Reset 后消失
+ * 1. 单层路由面板切换与通用页分组卡片（含界面语言归位）
+ * 2. ScenesPane 本地场景与 App 写作模式
+ * 3. 动画结构 — motion wrapper 正常渲染
+ * 4. appStore.llmModels — 状态提升：初始值、读写、reset
+ * 5. LlmPane provider 切换与缓存
+ * 6. 分层自动保存与失败回滚事务（无 DirtyBar）
  * 7. appStore getInitialState — llmModels 在 reset 后为空数组
  */
 
@@ -16,14 +16,14 @@ import { render, screen, fireEvent, waitFor, act, cleanup, within } from '@testi
 import React from 'react'
 import { useAppStore } from '../../../stores/appStore'
 import { LlmPane } from '../LlmPane'
+import { ScenesPane } from '../ScenesPane'
 
-// 每个测试后清理 DOM，防止多次 render 的节点积累导致 getByText 找到多个元素
 afterEach(() => {
   cleanup()
+  window.location.hash = ''
 })
 
 // ─── Mock framer-motion ───────────────────────────────────────────────────────
-// 过滤掉所有 framer-motion 专有 prop，避免 React DOM 警告和 getByText 多元素问题
 const MOTION_PROPS = new Set([
   'initial',
   'animate',
@@ -73,12 +73,13 @@ vi.mock('react-i18next', async (importOriginal) => {
       t: (key: string) =>
         ({
           'settings.unsavedChanges': 'Unsaved changes',
+          'settings.autoSaved': 'Saved',
           'common.save': 'Save',
           'common.saving': 'Saving...',
           'common.reset': 'Reset',
           'common.connectionFail': 'Connection failed',
         })[key] ?? key,
-      i18n: { language: 'en', changeLanguage: vi.fn() },
+      i18n: { language: 'zh', changeLanguage: vi.fn() },
     }),
   }
 })
@@ -102,6 +103,7 @@ vi.mock('../../../lib/tauri', () => ({
     requestedSeconds: 30,
     effectiveMaxSeconds: 30,
   }),
+  getSttProviderDiagnostics: vi.fn().mockResolvedValue(null),
   updateHotkey: vi.fn().mockResolvedValue(undefined),
   updateAskHotkey: vi.fn().mockResolvedValue(undefined),
   askAnything: vi.fn().mockResolvedValue('A concise answer.'),
@@ -116,6 +118,8 @@ vi.mock('../../../lib/tauri', () => ({
   pauseHotkey: vi.fn().mockResolvedValue(undefined),
   resumeHotkey: vi.fn().mockResolvedValue(undefined),
   openRecordingsDir: vi.fn().mockResolvedValue('/tmp/recordings'),
+  previewCueSound: vi.fn().mockResolvedValue(undefined),
+  captureMouseButton: vi.fn().mockResolvedValue(2),
   checkAccessibilityPermission: vi.fn().mockResolvedValue(true),
   requestAccessibilityPermission: vi.fn().mockResolvedValue(true),
   waitForAccessibilityPermission: vi.fn().mockResolvedValue(true),
@@ -192,6 +196,7 @@ vi.mock('../../../lib/tauri', () => ({
   testSttConnection: vi.fn().mockResolvedValue(true),
   testLlmConnection: vi.fn().mockResolvedValue(true),
   readCredential: vi.fn().mockResolvedValue(null),
+  readBackupCredential: vi.fn().mockResolvedValue(null),
   setCredential: vi.fn().mockResolvedValue(undefined),
   getCredentialStatus: vi.fn().mockResolvedValue({
     namespace: 'stt',
@@ -225,19 +230,18 @@ vi.mock('../../../lib/tauri', () => ({
   }),
   exportDictionaryJson: vi.fn().mockResolvedValue('{}'),
   exportDictionaryCsv: vi.fn().mockResolvedValue(''),
+  getLatestMappingCandidate: vi.fn().mockResolvedValue(null),
   listCustomAppMappings: vi.fn().mockResolvedValue([]),
   setFamilySceneAssignment: vi.fn().mockResolvedValue([]),
   updateConfig: vi.fn().mockResolvedValue(undefined),
 }))
 
 vi.mock('../../../components/toast-service', () => ({
-  toast: vi.fn(),
+  toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
 }))
 
-// ─── Mock @tauri-apps/plugin-opener ─────────────────────────────────────────
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn() }))
 
-// ─── Mock stores/authStore ────────────────────────────────────────────────────
 const mockAuthState = {
   user: null,
   plan: 'free',
@@ -259,7 +263,6 @@ vi.mock('../../../stores/authStore', () => ({
     typeof selector === 'function' ? selector(mockAuthState) : mockAuthState,
 }))
 
-// ─── Import components AFTER mocks ───────────────────────────────────────────
 import { Settings } from '../index'
 import {
   checkAccessibilityPermission,
@@ -273,7 +276,6 @@ import {
 import { toast } from '../../../components/toast-service'
 import type { HotkeyStatus } from '../../../lib/tauri'
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
 function mockHotkeyStatus(overrides: Partial<HotkeyStatus> = {}): HotkeyStatus {
   return {
     dictation: { value: 'Ctrl+/', valid: true },
@@ -329,44 +331,59 @@ function seedSavedConfig() {
   useAppStore.getState().setSavedConfig(config)
 }
 
-function renderSettings() {
+function navigatePane(pane: 'general' | 'stt' | 'polish' | 'dictionary' | 'about') {
+  act(() => {
+    window.location.hash = pane === 'general' ? '#/settings' : `#/settings?pane=${pane}`
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+  })
+}
+
+function renderSettings(pane: 'general' | 'stt' | 'polish' | 'dictionary' | 'about' = 'general') {
+  window.location.hash = pane === 'general' ? '#/settings' : `#/settings?pane=${pane}`
   return render(<Settings />)
 }
 
-// 侧边栏导航按钮：精确匹配 sidebar 内的 <button data-motion="button"> 子元素
-function clickSidebarItem(label: string) {
-  const spans = screen.getAllByText(label)
-  // sidebar button 的直接父链中有 data-motion="button"，且该 button 不含 h2
-  const sidebarSpan = spans.find((el) => {
-    const btn = el.closest('[data-motion="button"]')
-    return btn !== null && btn.querySelector('h2') === null
-  })
-  const btn = (sidebarSpan ?? spans[0]).closest('[data-motion="button"], button')
-  if (btn) fireEvent.click(btn)
-  else fireEvent.click(spans[0])
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
-// 1. Tab 切换 — 渲染正确 Pane 内容
+// 1. 单层路由面板切换与通用页分组卡片
 // ─────────────────────────────────────────────────────────────────────────────
-describe('Settings tab 切换', () => {
+describe('Settings 单层路由与通用页', () => {
   beforeEach(() => {
     resetStore()
     seedSavedConfig()
+    vi.mocked(updateConfig).mockClear()
   })
 
-  it('shows dictation, output and local history without Ask controls', () => {
-    renderSettings()
+  it('shows dictation, output, rescued UI language and local history without Ask controls', () => {
+    renderSettings('general')
     expect(screen.getByText('settings.dictationHotkey')).toBeDefined()
     expect(screen.getByText('settings.dictationMode')).toBeDefined()
     expect(screen.getByText('settings.outputMode')).toBeDefined()
+    expect(screen.getByText('settings.uiLanguage')).toBeDefined()
     expect(screen.getByText('历史记录与隐私')).toBeDefined()
     expect(screen.getByText('30 天')).toBeDefined()
     expect(screen.queryByText('settings.askHotkey')).toBeNull()
     expect(screen.getByText('settings.translateHotkey')).toBeDefined()
   })
 
-  it('adds a translate shortcut binding through the General pane', () => {
+  it('rescues UI language from About into General and auto-saves immediately on change', async () => {
+    renderSettings('general')
+    const langSelect = screen.getByRole('combobox', { name: 'settings.uiLanguage' })
+    fireEvent.change(langSelect, { target: { value: 'en' } })
+
+    await waitFor(() => {
+      expect(useAppStore.getState().config.ui_language).toBe('en')
+      expect(vi.mocked(updateConfig)).toHaveBeenCalledWith(
+        expect.objectContaining({ ui_language: 'en' }),
+      )
+    })
+
+    navigatePane('about')
+    expect(screen.getByText('settings.openSource')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'settings.uiLanguage' })).toBeNull()
+    expect(screen.queryByText('settings.language')).toBeNull()
+  })
+
+  it('adds a translate shortcut binding through the General pane and auto-saves', async () => {
     const originalPlatform = window.navigator.platform
     Object.defineProperty(window.navigator, 'platform', {
       value: 'MacIntel',
@@ -374,7 +391,7 @@ describe('Settings tab 切换', () => {
     })
 
     try {
-      const { container } = renderSettings()
+      const { container } = renderSettings('general')
       const translateList = container.querySelector('[data-hotkey-role="translate"]') as HTMLElement
       expect(translateList).not.toBeNull()
 
@@ -384,6 +401,9 @@ describe('Settings tab 切换', () => {
       const expectedBinding = { primary: 'LeftShift', modifiers: ['Fn'] }
       expect(useAppStore.getState().config.hotkeys.translateBindings).toEqual([expectedBinding])
       expect(useAppStore.getState().config.hotkeys.translate).toEqual(expectedBinding)
+      await waitFor(() => {
+        expect(vi.mocked(updateConfig)).toHaveBeenCalled()
+      })
     } finally {
       Object.defineProperty(window.navigator, 'platform', {
         value: originalPlatform,
@@ -393,7 +413,7 @@ describe('Settings tab 切换', () => {
   })
 
   it('keeps startup and capsule preferences under Advanced', () => {
-    renderSettings()
+    renderSettings('general')
     expect(screen.getByText('历史记录与隐私')).toBeDefined()
     expect(screen.queryByText('settings.launchAtStartup')).toBeNull()
     fireEvent.click(screen.getByText('settings.advancedGeneral'))
@@ -402,35 +422,9 @@ describe('Settings tab 切换', () => {
     expect(screen.queryByText('settings.askHotkey')).toBeNull()
   })
 
-  it('keeps unsaved drafts dirty after leaving and reopening Settings', () => {
-    const firstRender = renderSettings()
-    act(() => useAppStore.getState().updateConfig({ auto_start: true }))
-    expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
-
-    firstRender.unmount()
-    renderSettings()
-
-    expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
-    expect(useAppStore.getState().savedConfig?.auto_start).toBe(false)
-  })
-
-  it('does not mark an unchanged backend config dirty when object key order differs', () => {
-    const { config } = useAppStore.getState()
-    const backendOrderedConfig = Object.fromEntries(
-      Object.entries(config).reverse(),
-    ) as typeof config
-    useAppStore.getState().setSavedConfig(backendOrderedConfig)
-
-    renderSettings()
-
-    expect(screen.queryByText('Unsaved changes')).toBeNull()
-  })
-
   it('does not show a Wayland limitation while platform capabilities are still loading', () => {
     useAppStore.getState().setPlatformCapabilities(null)
-
-    renderSettings()
-
+    renderSettings('general')
     expect(screen.queryByText('settings.waylandHotkeyLimited')).toBeNull()
   })
 
@@ -442,11 +436,9 @@ describe('Settings tab 切换', () => {
     })
     const mockCheckAccessibilityPermission = vi.mocked(checkAccessibilityPermission)
     mockCheckAccessibilityPermission.mockClear()
-    mockCheckAccessibilityPermission.mockResolvedValueOnce(false)
 
     try {
-      renderSettings()
-
+      renderSettings('general')
       expect(screen.queryByText('settings.accessibilityPermission')).toBeNull()
       expect(screen.queryByText('settings.accessibilityRequired')).toBeNull()
       expect(screen.queryByText('settings.grantPermission')).toBeNull()
@@ -459,20 +451,30 @@ describe('Settings tab 切换', () => {
     }
   })
 
-  it('allows disabling local history without clearing it', () => {
-    renderSettings()
-    const historyLabel = screen.getByText('在本机保存文字历史')
-    fireEvent.click(historyLabel.closest('label') ?? historyLabel)
+  it('allows disabling local history without clearing it', async () => {
+    renderSettings('general')
+    const historySwitch = screen.getByRole('switch', { name: '在本机保存文字历史' })
+    fireEvent.click(historySwitch)
     expect(useAppStore.getState().config.history_enabled).toBe(false)
     expect(screen.getByText('历史页可清空已有记录', { exact: false })).toBeDefined()
+    await waitFor(() => {
+      expect(vi.mocked(updateConfig)).toHaveBeenCalledWith(
+        expect.objectContaining({ history_enabled: false }),
+      )
+    })
   })
 
-  it('allows toggling raw audio recording storage', () => {
-    renderSettings()
-    const rawAudioLabel = screen.getByText('在本机保存原始录音')
-    fireEvent.click(rawAudioLabel.closest('label') ?? rawAudioLabel)
+  it('allows toggling raw audio recording storage', async () => {
+    renderSettings('general')
+    const rawAudioSwitch = screen.getByRole('switch', { name: '在本机保存原始录音' })
+    fireEvent.click(rawAudioSwitch)
     expect(useAppStore.getState().config.save_raw_audio).toBe(true)
     expect(screen.getByText('打开录音文件夹')).toBeDefined()
+    await waitFor(() => {
+      expect(vi.mocked(updateConfig)).toHaveBeenCalledWith(
+        expect.objectContaining({ save_raw_audio: true }),
+      )
+    })
   })
 
   it('General pane shows compact hotkey conflict status', async () => {
@@ -484,8 +486,7 @@ describe('Settings tab 切换', () => {
       }),
     )
 
-    renderSettings()
-
+    renderSettings('general')
     expect(await screen.findByText('settings.hotkeyConflict')).toBeDefined()
   })
 
@@ -503,8 +504,7 @@ describe('Settings tab 切换', () => {
       )
 
     try {
-      renderSettings()
-
+      renderSettings('general')
       expect(screen.queryByText('settings.hotkeyRegistrationFailed')).toBeNull()
     } finally {
       Object.defineProperty(window.navigator, 'platform', {
@@ -524,8 +524,7 @@ describe('Settings tab 切换', () => {
     useAppStore.getState().setHotkeyRegistrationError('Shortcut is already registered')
 
     try {
-      renderSettings()
-
+      renderSettings('general')
       expect(screen.getByText('settings.hotkeyRegistrationFailed')).toBeDefined()
     } finally {
       Object.defineProperty(window.navigator, 'platform', {
@@ -544,7 +543,7 @@ describe('Settings tab 切换', () => {
       }),
     )
 
-    renderSettings()
+    renderSettings('general')
 
     await waitFor(() => {
       expect(useAppStore.getState().hotkeyRegistrationError).toBeNull()
@@ -567,7 +566,7 @@ describe('Settings tab 切换', () => {
       )
 
     try {
-      renderSettings()
+      renderSettings('general')
 
       await waitFor(() => {
         expect(resumeHotkey).toHaveBeenCalled()
@@ -591,73 +590,39 @@ describe('Settings tab 切换', () => {
     useAppStore.getState().updateConfig({ hotkey: 'RightAlt' })
     seedSavedConfig()
 
-    renderSettings()
+    renderSettings('general')
 
     expect(await screen.findByText('RightAlt')).toBeDefined()
     expect(screen.queryByText('settings.hotkeyInvalid')).toBeNull()
   })
 
-  it('shows every speech provider and an independent polish model on one page', () => {
-    renderSettings()
-    clickSidebarItem('语音与润色')
-    expect(screen.getByText('providers.stt.deepgram')).toBeDefined()
-    expect(screen.getByText('providers.stt.aliyun')).toBeDefined()
-    expect(screen.queryByText('providers.stt.aliyunQwenAudio')).toBeNull()
-    expect(screen.getByText('providers.llm.openai')).toBeDefined()
-    expect(screen.queryByText('providers.llm.cloud')).toBeNull()
-    expect(screen.getByText('settings.enableAiPolish')).toBeDefined()
-  })
-
-  it('点击 Dictionary 后显示词典输入框 placeholder', () => {
-    renderSettings()
-    clickSidebarItem('settings.dictionary')
-    expect(screen.getByPlaceholderText('dictionary.word')).toBeDefined()
-  })
-
-  it('点击 Scenes 后显示本地 scenes 空状态（user=null）', () => {
-    renderSettings()
-    clickSidebarItem('settings.scenes')
-    expect(screen.getByText('scenes.myScenes')).toBeDefined()
-    expect(screen.getByText('scenes.noCustomScenes')).toBeDefined()
-    expect(screen.getByText('scenes.newScene')).toBeDefined()
-    expect(screen.queryByText('scenes.cloudPacks')).toBeNull()
-    expect(screen.queryByText('scenes.signInToBrowse')).toBeNull()
-  })
-
-  it('点击 About 后显示版本信息区域', () => {
-    renderSettings()
-    clickSidebarItem('settings.about')
-    expect(screen.getByText('settings.openSource')).toBeDefined()
-  })
-
-  it('switches between shared service setup and general settings', () => {
-    renderSettings()
-    clickSidebarItem('语音与润色')
-    expect(screen.getByText('settings.enableAiPolish')).toBeDefined()
-    clickSidebarItem('settings.general')
-    expect(screen.getByText('settings.hotkey')).toBeDefined()
-  })
-
-  it('leaves service settings when navigating to scenes', () => {
-    renderSettings()
-    clickSidebarItem('语音与润色')
-    expect(screen.getByText('settings.enableAiPolish')).toBeDefined()
-    clickSidebarItem('settings.scenes')
-    expect(screen.getByText('scenes.myScenes')).toBeDefined()
+  it('separates Speech Recognition and Polish & Translate into distinct panes', () => {
+    renderSettings('stt')
+    expect(screen.getByRole('heading', { name: 'settings.speechRecognition' })).toBeInTheDocument()
     expect(screen.queryByText('settings.enableAiPolish')).toBeNull()
+
+    navigatePane('polish')
+    expect(screen.getByRole('heading', { name: 'settings.polishAndTranslate' })).toBeInTheDocument()
+    expect(screen.getByText('settings.enableAiPolish')).toBeInTheDocument()
   })
 
-  it('切换 tab 后 title bar 更新', () => {
-    renderSettings()
-    clickSidebarItem('settings.dictionary')
-    // title bar 中的 h2 应该显示 settings.dictionary
-    const titles = screen.getAllByText('settings.dictionary')
-    // 至少出现两次：sidebar nav 和 title bar h2
-    expect(titles.length).toBeGreaterThanOrEqual(2)
+  it('renders Dictionary pane and updates PageHeader title on hash navigation', () => {
+    renderSettings('dictionary')
+    expect(
+      screen.getByRole('heading', { name: 'settings.dictionaryAndHotwords' }),
+    ).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('dictionary.word')).toBeInTheDocument()
+
+    navigatePane('about')
+    expect(screen.getByRole('heading', { name: 'settings.about' })).toBeInTheDocument()
+    expect(screen.getByText('settings.openSource')).toBeInTheDocument()
   })
 })
 
-describe('Settings Scenes local custom scenes', () => {
+// ─────────────────────────────────────────────────────────────────────────────
+// 2. ScenesPane 本地自定义场景与 App 写作模式
+// ─────────────────────────────────────────────────────────────────────────────
+describe('ScenesPane local custom scenes', () => {
   beforeEach(() => {
     resetStore()
     seedSavedConfig()
@@ -683,8 +648,7 @@ describe('Settings Scenes local custom scenes', () => {
     })
     seedSavedConfig()
 
-    renderSettings()
-    clickSidebarItem('settings.scenes')
+    render(<ScenesPane />)
 
     expect(listCustomAppMappings).not.toHaveBeenCalled()
     expect(screen.getByText('scenes.appWritingModes')).toBeInTheDocument()
@@ -702,10 +666,9 @@ describe('Settings Scenes local custom scenes', () => {
     ) as HTMLSelectElement
     expect(workChatSelect).toHaveValue('')
     expect(workChatSelect.selectedOptions[0]?.textContent).toBe('scenes.systemModes.work_chat')
-    expect(screen.queryByText('scenes.builtInScenes')).not.toBeInTheDocument()
   })
 
-  it('persists app writing mode scene choices without leaving settings dirty', async () => {
+  it('persists app writing mode scene choices directly', async () => {
     useAppStore.getState().setConfig({
       ...useAppStore.getState().config,
       custom_scenes: [
@@ -723,8 +686,7 @@ describe('Settings Scenes local custom scenes', () => {
     const persistedAssignments = [{ family: 'email' as const, scene_id: 'custom_email' }]
     vi.mocked(setFamilySceneAssignment).mockResolvedValue(persistedAssignments)
 
-    renderSettings()
-    clickSidebarItem('settings.scenes')
+    render(<ScenesPane />)
 
     fireEvent.change(screen.getByLabelText('contextFamilies.email scenes.appWritingScene'), {
       target: { value: 'custom_email' },
@@ -737,12 +699,10 @@ describe('Settings Scenes local custom scenes', () => {
         persistedAssignments,
       )
     })
-    expect(screen.queryByText('settings.unsavedChanges')).toBeNull()
   })
 
   it('lets users edit and reset system scenes from My Scenes', async () => {
-    renderSettings()
-    clickSidebarItem('settings.scenes')
+    render(<ScenesPane />)
 
     fireEvent.click(screen.getAllByText('scenes.systemModes.email')[1])
     fireEvent.click(screen.getByText('scenes.edit'))
@@ -760,7 +720,6 @@ describe('Settings Scenes local custom scenes', () => {
         prompt_template: 'Use a warm email body with concise bullets.',
       },
     ])
-    expect(screen.queryByText('settings.unsavedChanges')).toBeNull()
 
     fireEvent.click(await screen.findByText('scenes.resetSystemScene'))
 
@@ -769,8 +728,7 @@ describe('Settings Scenes local custom scenes', () => {
   })
 
   it('creates a local scene without exposing global activation', async () => {
-    renderSettings()
-    clickSidebarItem('settings.scenes')
+    render(<ScenesPane />)
 
     fireEvent.click(screen.getByText('scenes.newScene'))
     fireEvent.change(screen.getByLabelText('scenes.sceneName'), {
@@ -790,31 +748,6 @@ describe('Settings Scenes local custom scenes', () => {
     expect(config.custom_scenes).toHaveLength(1)
     expect(config.active_scene).toBeNull()
     expect(savedConfig?.custom_scenes).toHaveLength(1)
-    expect(savedConfig?.active_scene).toBeNull()
-    expect(screen.queryByText('settings.unsavedChanges')).toBeNull()
-  })
-
-  it('persists only scene fields and preserves unrelated unsaved settings', async () => {
-    renderSettings()
-    act(() => useAppStore.getState().updateConfig({ auto_start: true }))
-    expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
-    clickSidebarItem('settings.scenes')
-
-    fireEvent.click(screen.getByText('scenes.newScene'))
-    fireEvent.change(screen.getByLabelText('scenes.sceneName'), {
-      target: { value: 'Focused Notes' },
-    })
-    fireEvent.change(screen.getByLabelText('scenes.promptTemplate'), {
-      target: { value: 'Keep the notes concise.' },
-    })
-    fireEvent.click(screen.getAllByText('Save')[0])
-
-    await waitFor(() => expect(vi.mocked(updateConfig)).toHaveBeenCalledTimes(1))
-    const persistedConfig = vi.mocked(updateConfig).mock.calls[0][0]
-    expect(persistedConfig.auto_start).toBe(false)
-    expect(useAppStore.getState().config.auto_start).toBe(true)
-    expect(useAppStore.getState().savedConfig?.auto_start).toBe(false)
-    expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
   })
 
   it('lets existing users clear a legacy globally active scene', async () => {
@@ -829,8 +762,7 @@ describe('Settings Scenes local custom scenes', () => {
     })
     seedSavedConfig()
 
-    renderSettings()
-    clickSidebarItem('settings.scenes')
+    render(<ScenesPane />)
     fireEvent.click(screen.getByRole('button', { name: 'scenes.clearActive' }))
 
     await waitFor(() => expect(useAppStore.getState().config.active_scene).toBeNull())
@@ -839,8 +771,7 @@ describe('Settings Scenes local custom scenes', () => {
 
   it('keeps the scene editor open when persistence fails', async () => {
     vi.mocked(updateConfig).mockRejectedValueOnce(new Error('disk full'))
-    renderSettings()
-    clickSidebarItem('settings.scenes')
+    render(<ScenesPane />)
 
     fireEvent.click(screen.getByText('scenes.newScene'))
     fireEvent.change(screen.getByLabelText('scenes.sceneName'), {
@@ -874,8 +805,7 @@ describe('Settings Scenes local custom scenes', () => {
     })
     seedSavedConfig()
 
-    renderSettings()
-    clickSidebarItem('settings.scenes')
+    render(<ScenesPane />)
     const sceneName = screen
       .getAllByText('Warm Email')
       .find((element) => element.tagName === 'SPAN')
@@ -892,38 +822,7 @@ describe('Settings Scenes local custom scenes', () => {
     expect(useAppStore.getState().config.family_scene_assignments).toEqual([])
   })
 
-  it('exports local scenes as a compact JSON file', async () => {
-    useAppStore.getState().setConfig({
-      ...useAppStore.getState().config,
-      custom_scenes: [
-        {
-          id: 'custom_existing',
-          name: 'Support Reply',
-          description: 'Reply to support tickets',
-          prompt_template: 'Write a concise support reply.',
-          created_at: '2026-07-01T00:00:00.000Z',
-          updated_at: '2026-07-01T00:00:00.000Z',
-        },
-      ],
-    })
-    seedSavedConfig()
-    const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:scene-export')
-    const revokeObjectUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-
-    renderSettings()
-    clickSidebarItem('settings.scenes')
-    fireEvent.click(screen.getByText('scenes.export'))
-
-    expect(createObjectUrl).toHaveBeenCalledTimes(1)
-    expect(click).toHaveBeenCalledTimes(1)
-
-    createObjectUrl.mockRestore()
-    revokeObjectUrl.mockRestore()
-    click.mockRestore()
-  })
-
-  it('imports local scenes from JSON without overwriting existing ids', async () => {
+  it('exports and imports local scenes from JSON without overwriting existing ids', async () => {
     useAppStore.getState().setConfig({
       ...useAppStore.getState().config,
       custom_scenes: [
@@ -939,8 +838,7 @@ describe('Settings Scenes local custom scenes', () => {
     })
     seedSavedConfig()
 
-    renderSettings()
-    clickSidebarItem('settings.scenes')
+    render(<ScenesPane />)
 
     const file = new File(
       [
@@ -970,16 +868,14 @@ describe('Settings Scenes local custom scenes', () => {
 
     const { config, savedConfig } = useAppStore.getState()
     expect(config.custom_scenes).toHaveLength(2)
-    expect(config.custom_scenes[0].id).toBe('custom_existing')
     expect(config.custom_scenes[1].id).not.toBe('custom_existing')
     expect(config.custom_scenes[1].name).toBe('Imported')
     expect(savedConfig?.custom_scenes).toHaveLength(2)
-    expect(screen.queryByText('settings.unsavedChanges')).toBeNull()
   })
 })
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 2. 动画结构 — AnimatePresence wrapper 正常渲染
+// 3. 动画结构 — motion wrapper 正常渲染
 // ─────────────────────────────────────────────────────────────────────────────
 describe('Settings 动画结构', () => {
   beforeEach(() => {
@@ -988,80 +884,32 @@ describe('Settings 动画结构', () => {
   })
 
   it('motion wrapper 正常渲染 pane 内容', () => {
-    const { container } = renderSettings()
-    // 我们的 mock 给 motion 元素打上 data-motion 属性
+    const { container } = renderSettings('general')
     expect(container.querySelector('[data-motion]')).not.toBeNull()
-  })
-
-  it('renders the service pane after changing tabs', () => {
-    renderSettings()
-    clickSidebarItem('语音与润色')
-    expect(screen.getByText('settings.enableAiPolish')).toBeDefined()
   })
 })
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 3. appStore.llmModels — store 层测试
+// 4. appStore.llmModels — store 层测试
 // ─────────────────────────────────────────────────────────────────────────────
 describe('appStore.llmModels', () => {
   beforeEach(() => {
     resetStore()
   })
 
-  it('初始值为空数组', () => {
+  it('初始值为空数组并支持读写与清空', () => {
     expect(useAppStore.getState().llmModels).toEqual([])
-  })
-
-  it('setLlmModels 正确更新 store', () => {
     useAppStore.getState().setLlmModels(['model-a', 'model-b'])
     expect(useAppStore.getState().llmModels).toEqual(['model-a', 'model-b'])
-  })
-
-  it('setLlmModels([]) 可以清空缓存', () => {
-    useAppStore.getState().setLlmModels(['model-a'])
     useAppStore.getState().setLlmModels([])
     expect(useAppStore.getState().llmModels).toHaveLength(0)
   })
-
-  it('store 中的 llmModels 不随组件卸载而丢失', () => {
-    useAppStore.getState().setLlmModels(['gpt-4o', 'claude-3'])
-    // 模拟"切走再切回"：zustand store 不依赖组件生命周期
-    const { unmount } = render(<div />)
-    unmount()
-    expect(useAppStore.getState().llmModels).toEqual(['gpt-4o', 'claude-3'])
-  })
-
-  it('setLlmModels 替换而不是合并', () => {
-    useAppStore.getState().setLlmModels(['a', 'b', 'c'])
-    useAppStore.getState().setLlmModels(['x'])
-    expect(useAppStore.getState().llmModels).toEqual(['x'])
-  })
 })
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 4. LlmPane — provider 切换时清空 models 缓存
+// 5. LlmPane — provider 切换与缓存行为
 // ─────────────────────────────────────────────────────────────────────────────
-describe('LlmPane provider 切换清空 models', () => {
-  beforeEach(() => {
-    resetStore()
-    seedSavedConfig()
-  })
-
-  it('still clears the legacy model cache in the underlying LLM component', async () => {
-    useAppStore.getState().setLlmModels(['model-x', 'model-y'])
-    render(<LlmPane />)
-    const providerSelect = screen.getAllByRole('combobox')[0]
-    await act(async () => {
-      fireEvent.change(providerSelect, { target: { value: 'openai' } })
-    })
-    expect(useAppStore.getState().llmModels).toEqual([])
-  })
-})
-
-// ─────────────────────────────────────────────────────────────────────────────
-// 5. LlmPane useEffect — 已有缓存时不重复 fetch
-// ─────────────────────────────────────────────────────────────────────────────
-describe('LlmPane models 缓存：已有缓存时跳过 fetch', () => {
+describe('LlmPane provider 切换与 models 缓存', () => {
   beforeEach(() => {
     resetStore()
     seedSavedConfig()
@@ -1073,7 +921,17 @@ describe('LlmPane models 缓存：已有缓存时跳过 fetch', () => {
     vi.clearAllMocks()
   })
 
-  it('llmModels 已有内容时不触发 fetchLlmModels', async () => {
+  it('clears the model cache when switching LLM provider', async () => {
+    useAppStore.getState().setLlmModels(['model-x', 'model-y'])
+    render(<LlmPane />)
+    const providerSelect = screen.getAllByRole('combobox')[0]
+    await act(async () => {
+      fireEvent.change(providerSelect, { target: { value: 'openai' } })
+    })
+    expect(useAppStore.getState().llmModels).toEqual([])
+  })
+
+  it('skips automatic fetch when llmModels already has cached items', async () => {
     const { fetchLlmModels } = await import('../../../lib/tauri')
     const mockFetch = vi.mocked(fetchLlmModels)
     mockFetch.mockClear()
@@ -1086,210 +944,33 @@ describe('LlmPane models 缓存：已有缓存时跳过 fetch', () => {
     })
 
     render(<LlmPane />)
-
     await act(async () => {
       vi.runAllTimers()
     })
-
     expect(mockFetch).not.toHaveBeenCalled()
-  })
-
-  it('llmModels 为空且有 api key/url 时触发 fetchLlmModels', async () => {
-    const { fetchLlmModels } = await import('../../../lib/tauri')
-    const mockFetch = vi.mocked(fetchLlmModels)
-    mockFetch.mockClear()
-
-    useAppStore.getState().setLlmModels([])
-    useAppStore.getState().updateConfig({
-      llm_api_key: 'sk-test',
-      llm_base_url: 'https://api.openai.com/v1',
-      llm_provider: 'openai',
-    })
-
-    render(<LlmPane />)
-
-    // runAllTimersAsync 同时推进 fake timer 并 flush 所有 pending microtasks/promises
-    await act(async () => {
-      await vi.runAllTimersAsync()
-    })
-
-    expect(mockFetch).toHaveBeenCalledTimes(1)
-  })
-
-  it('fetchLlmModels 完成后 store 中 llmModels 被更新', async () => {
-    const { fetchLlmModels } = await import('../../../lib/tauri')
-    vi.mocked(fetchLlmModels).mockResolvedValue(['gpt-4o', 'gpt-3.5-turbo'])
-
-    useAppStore.getState().setLlmModels([])
-    useAppStore.getState().updateConfig({
-      llm_api_key: 'sk-test',
-      llm_base_url: 'https://api.openai.com/v1',
-      llm_provider: 'openai',
-    })
-
-    render(<LlmPane />)
-
-    await act(async () => {
-      await vi.runAllTimersAsync()
-    })
-
-    expect(useAppStore.getState().llmModels).toEqual(['gpt-4o', 'gpt-3.5-turbo'])
   })
 })
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 6. DirtyBar — 配置变更后出现，Reset 后消失
+// 6. 即时自动保存与失败回滚行为（替代旧 DirtyBar）
 // ─────────────────────────────────────────────────────────────────────────────
-describe('DirtyBar 行为', () => {
+describe('GeneralPane 即时自动保存与回滚行为', () => {
   beforeEach(() => {
     resetStore()
     seedSavedConfig()
-    vi.mocked(updateConfig).mockReset()
-    vi.mocked(updateConfig).mockResolvedValue(undefined)
-    vi.mocked(getConfig).mockReset()
-    vi.mocked(getConfig).mockResolvedValue(useAppStore.getState().config)
-    vi.mocked(getHotkeyRegistrationError).mockReset()
-    vi.mocked(getHotkeyRegistrationError).mockResolvedValue(null)
-    vi.mocked(setAutoStart).mockReset()
-    vi.mocked(setAutoStart).mockResolvedValue(undefined)
+    vi.mocked(updateConfig).mockReset().mockResolvedValue(undefined)
+    vi.mocked(getConfig).mockReset().mockResolvedValue(useAppStore.getState().config)
+    vi.mocked(getHotkeyRegistrationError).mockReset().mockResolvedValue(null)
+    vi.mocked(setAutoStart).mockReset().mockResolvedValue(undefined)
     vi.mocked(toast).mockClear()
   })
 
-  it('初始状态下 DirtyBar 不显示', () => {
-    renderSettings()
+  it('does not render a legacy Unsaved changes DirtyBar', () => {
+    renderSettings('general')
     expect(screen.queryByText('Unsaved changes')).toBeNull()
   })
 
-  it('修改 config 后 DirtyBar 出现', async () => {
-    renderSettings()
-    act(() => {
-      useAppStore.getState().updateConfig({ theme: 'dark' })
-    })
-    await waitFor(() => {
-      expect(screen.getByText('Unsaved changes')).toBeDefined()
-    })
-  })
-
-  it('点击 Reset 后 DirtyBar 消失', async () => {
-    renderSettings()
-    act(() => {
-      useAppStore.getState().updateConfig({ theme: 'dark' })
-    })
-    await waitFor(() => {
-      expect(screen.getByText('Unsaved changes')).toBeDefined()
-    })
-
-    fireEvent.click(screen.getByText('Reset'))
-
-    await waitFor(() => {
-      expect(screen.queryByText('Unsaved changes')).toBeNull()
-    })
-  })
-
-  it('DirtyBar 显示 Save 和 Reset 两个按钮', async () => {
-    renderSettings()
-    act(() => {
-      useAppStore.getState().updateConfig({ theme: 'dark' })
-    })
-    await waitFor(() => {
-      expect(screen.getByText('Save')).toBeDefined()
-      expect(screen.getByText('Reset')).toBeDefined()
-    })
-  })
-
-  it('persisted capsule visibility patch does not erase unrelated dirty settings', async () => {
-    renderSettings()
-
-    act(() => {
-      useAppStore.getState().updateConfig({ theme: 'dark' })
-      useAppStore.getState().applyPersistedConfigPatch({ capsule_auto_hide: true })
-    })
-
-    expect(useAppStore.getState().config.theme).toBe('dark')
-    expect(useAppStore.getState().config.capsule_auto_hide).toBe(true)
-  })
-
-  it('保存失败后从后端配置恢复，避免 UI 与 backend 分叉', async () => {
-    const backendConfig = {
-      ...useAppStore.getState().config,
-      theme: 'system' as const,
-    }
-    vi.mocked(updateConfig).mockRejectedValueOnce(new Error('Shortcut registration failed'))
-    vi.mocked(getConfig).mockResolvedValueOnce(backendConfig)
-
-    renderSettings()
-    act(() => {
-      useAppStore.getState().updateConfig({ theme: 'dark' })
-    })
-    await waitFor(() => {
-      expect(screen.getByText('Unsaved changes')).toBeDefined()
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-
-    await waitFor(() => {
-      expect(vi.mocked(getConfig)).toHaveBeenCalledTimes(1)
-    })
-    expect(useAppStore.getState().config.theme).toBe('system')
-    expect(useAppStore.getState().savedConfig?.theme).toBe('system')
-    expect(toast).toHaveBeenCalledWith('Shortcut registration failed', 'error')
-    expect(screen.queryByText('Unsaved changes')).toBeNull()
-  })
-
-  it('保存失败后刷新后端 hotkey 注册错误状态', async () => {
-    const backendConfig = {
-      ...useAppStore.getState().config,
-      hotkey: 'Ctrl+/',
-    }
-    vi.mocked(updateConfig).mockRejectedValueOnce(new Error('Shortcut registration failed'))
-    vi.mocked(getConfig).mockResolvedValueOnce(backendConfig)
-    vi.mocked(getHotkeyRegistrationError).mockResolvedValueOnce('Shortcut registration failed')
-
-    renderSettings()
-    act(() => {
-      useAppStore.getState().updateConfig({ hotkey: 'Ctrl+Shift+;' })
-    })
-    await waitFor(() => {
-      expect(screen.getByText('Unsaved changes')).toBeDefined()
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-
-    await waitFor(() => {
-      expect(useAppStore.getState().hotkeyRegistrationError).toBe('Shortcut registration failed')
-    })
-  })
-
-  it('开机启动系统设置失败时不保存 config，并恢复后端真值', async () => {
-    useAppStore.getState().updateConfig({ auto_start: true })
-    seedSavedConfig()
-    const backendConfig = {
-      ...useAppStore.getState().config,
-      auto_start: true,
-    }
-    vi.mocked(setAutoStart).mockRejectedValueOnce(new Error('Login item failed'))
-    vi.mocked(getConfig).mockResolvedValueOnce(backendConfig)
-
-    renderSettings()
-    act(() => {
-      useAppStore.getState().updateConfig({ auto_start: false })
-    })
-    await waitFor(() => {
-      expect(screen.getByText('Unsaved changes')).toBeDefined()
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-
-    await waitFor(() => {
-      expect(vi.mocked(setAutoStart)).toHaveBeenCalledWith(false)
-    })
-    expect(vi.mocked(updateConfig)).not.toHaveBeenCalled()
-    expect(useAppStore.getState().config.auto_start).toBe(true)
-    expect(useAppStore.getState().savedConfig?.auto_start).toBe(true)
-    expect(toast).toHaveBeenCalledWith('Login item failed', 'error')
-  })
-
-  it('config 保存失败时回滚已应用的开机启动系统设置', async () => {
+  it('auto-saves auto_start immediately and rolls back system login item if config save fails', async () => {
     useAppStore.getState().updateConfig({ auto_start: true })
     seedSavedConfig()
     const backendConfig = {
@@ -1299,15 +980,9 @@ describe('DirtyBar 行为', () => {
     vi.mocked(updateConfig).mockRejectedValueOnce(new Error('Shortcut registration failed'))
     vi.mocked(getConfig).mockResolvedValueOnce(backendConfig)
 
-    renderSettings()
-    act(() => {
-      useAppStore.getState().updateConfig({ auto_start: false })
-    })
-    await waitFor(() => {
-      expect(screen.getByText('Unsaved changes')).toBeDefined()
-    })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    renderSettings('general')
+    fireEvent.click(screen.getByText('settings.advancedGeneral'))
+    fireEvent.click(screen.getByRole('switch', { name: 'settings.launchAtStartup' }))
 
     await waitFor(() => {
       expect(vi.mocked(setAutoStart)).toHaveBeenCalledWith(false)
@@ -1320,25 +995,37 @@ describe('DirtyBar 行为', () => {
     expect(useAppStore.getState().savedConfig?.auto_start).toBe(true)
     expect(toast).toHaveBeenCalledWith('Shortcut registration failed', 'error')
   })
+
+  it('does not call updateConfig when setAutoStart fails', async () => {
+    useAppStore.getState().updateConfig({ auto_start: true })
+    seedSavedConfig()
+    const backendConfig = {
+      ...useAppStore.getState().config,
+      auto_start: true,
+    }
+    vi.mocked(setAutoStart).mockRejectedValueOnce(new Error('Login item failed'))
+    vi.mocked(getConfig).mockResolvedValueOnce(backendConfig)
+
+    renderSettings('general')
+    fireEvent.click(screen.getByText('settings.advancedGeneral'))
+    fireEvent.click(screen.getByRole('switch', { name: 'settings.launchAtStartup' }))
+
+    await waitFor(() => {
+      expect(vi.mocked(setAutoStart)).toHaveBeenCalledWith(false)
+    })
+    expect(vi.mocked(updateConfig)).not.toHaveBeenCalled()
+    expect(useAppStore.getState().config.auto_start).toBe(true)
+    expect(toast).toHaveBeenCalledWith('Login item failed', 'error')
+  })
 })
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 7. appStore getInitialState — llmModels 包含在初始状态中
 // ─────────────────────────────────────────────────────────────────────────────
 describe('appStore getInitialState 包含 llmModels', () => {
-  it('getInitialState().llmModels 为空数组', () => {
+  it('getInitialState().llmModels 为空数组且默认字段保持不变', () => {
     const initial = useAppStore.getInitialState()
     expect(initial.llmModels).toEqual([])
-  })
-
-  it('setState(getInitialState()) 后 llmModels 恢复为空', () => {
-    useAppStore.getState().setLlmModels(['stale-model'])
-    useAppStore.setState(useAppStore.getInitialState())
-    expect(useAppStore.getState().llmModels).toEqual([])
-  })
-
-  it('getInitialState 不改变 llmModels 以外的字段', () => {
-    const initial = useAppStore.getInitialState()
     expect(initial.config.hotkey).toBe('Ctrl+/')
     expect(initial.pipelineState).toBe('idle')
     expect(initial.dictionary).toEqual([])

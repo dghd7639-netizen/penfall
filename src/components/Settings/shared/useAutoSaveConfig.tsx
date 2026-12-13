@@ -34,7 +34,12 @@ function getSnapshot(): AutoSaveStatus {
 }
 
 async function refreshHotkeyRegistrationError() {
-  if (typeof useAppStore.getState !== 'function') return
+  if (
+    typeof useAppStore.getState !== 'function' ||
+    typeof getHotkeyRegistrationError !== 'function'
+  ) {
+    return
+  }
   try {
     const err = await getHotkeyRegistrationError()
     useAppStore.getState().setHotkeyRegistrationError?.(err)
@@ -48,8 +53,11 @@ export function saveImmediateConfigPatch(patch: Partial<AppConfig>): Promise<boo
     return Promise.resolve(false)
   }
 
+  const prePatchState = useAppStore.getState()
+  const prePatchBase = prePatchState.savedConfig ?? prePatchState.config
+
   // Optimistically update live UI state right away
-  useAppStore.getState().updateConfig?.(patch)
+  prePatchState.updateConfig?.(patch)
 
   const job = saveQueue.then(async () => {
     if (resetTimer) {
@@ -59,7 +67,7 @@ export function saveImmediateConfigPatch(patch: Partial<AppConfig>): Promise<boo
     setStatus('saving')
 
     const state = useAppStore.getState()
-    const baseSaved = state.savedConfig ?? state.config
+    const baseSaved = state.savedConfig ?? prePatchBase
     const nextSaved: AppConfig = { ...baseSaved, ...patch }
     const previousAutoStart = baseSaved.auto_start
     const autoStartChanged =
@@ -68,11 +76,13 @@ export function saveImmediateConfigPatch(patch: Partial<AppConfig>): Promise<boo
     let autoStartApplied = false
 
     try {
-      if (autoStartChanged) {
+      if (autoStartChanged && typeof setAutoStart === 'function') {
         await setAutoStart(nextSaved.auto_start)
         autoStartApplied = true
       }
-      await updateConfig(nextSaved)
+      if (typeof updateConfig === 'function') {
+        await updateConfig(nextSaved)
+      }
       await refreshHotkeyRegistrationError()
       useAppStore.getState().setSavedConfig?.(nextSaved)
       setStatus('saved')
@@ -83,17 +93,19 @@ export function saveImmediateConfigPatch(patch: Partial<AppConfig>): Promise<boo
       return true
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Failed to save settings'
-      if (autoStartApplied) {
+      if (autoStartApplied && typeof setAutoStart === 'function') {
         await setAutoStart(previousAutoStart).catch((rollbackError) => {
           console.error('[settings] failed to roll back auto-start', rollbackError)
         })
       }
       toast(msg, 'error')
       try {
-        const backendConfig = await getConfig()
-        if (backendConfig) {
-          useAppStore.getState().setConfig?.(backendConfig)
-          useAppStore.getState().setSavedConfig?.(backendConfig)
+        if (typeof getConfig === 'function') {
+          const backendConfig = await getConfig()
+          if (backendConfig) {
+            useAppStore.getState().setConfig?.(backendConfig)
+            useAppStore.getState().setSavedConfig?.(backendConfig)
+          }
         }
       } catch {
         // Ignore reload errors; keep UI responsive

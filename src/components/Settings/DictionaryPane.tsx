@@ -33,6 +33,7 @@ import {
 import { toast } from '../toast-service'
 import { DictionaryImportDialog } from './DictionaryImportDialog'
 import { SegmentedControl } from './shared/SegmentedControl'
+import { SettingCard } from './shared/SettingPrimitives'
 
 const MAX_IMPORT_BYTES = 1024 * 1024
 
@@ -268,125 +269,129 @@ export function DictionaryPane() {
   }
 
   return (
-    <div className="space-y-5">
-      <div className="flex min-w-0 items-center gap-2">
-        <div className="relative min-w-0 flex-1">
-          <Search
-            size={14}
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary"
-          />
-          <input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder={t('dictionary.searchPlaceholder')}
-            className="h-9 w-full min-w-0 rounded-[8px] border border-border bg-bg-secondary pl-8 pr-3 text-[12px] text-text-primary outline-none focus:border-border-focus"
-          />
-        </div>
-        <button
-          ref={importButtonRef}
-          type="button"
-          onClick={() => importInputRef.current?.click()}
-          aria-label={t('dictionary.import')}
-          title={t('dictionary.import')}
-          className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[6px] border border-border bg-transparent text-text-secondary hover:border-border-focus hover:text-text-primary"
-        >
-          <Upload size={14} />
-        </button>
-        <input
-          ref={importInputRef}
-          type="file"
-          accept=".txt,.csv,.json,text/plain,text/csv,application/json"
-          aria-label={t('dictionary.importFile')}
-          className="hidden"
-          onChange={(event) => {
-            const file = event.target.files?.[0]
-            event.target.value = ''
-            void handleImportFile(file)
-          }}
-        />
-        <div className="relative">
-          <button
-            ref={exportButtonRef}
-            type="button"
-            onClick={() => setExportMenuOpen((open) => !open)}
-            aria-label={t('dictionary.export')}
-            title={t('dictionary.export')}
-            aria-haspopup="menu"
-            aria-expanded={exportMenuOpen}
-            className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[6px] border border-border bg-transparent text-text-secondary hover:border-border-focus hover:text-text-primary"
-          >
-            <Download size={14} />
-          </button>
-          {exportMenuOpen && (
-            <>
-              <div className="fixed inset-0 z-30" onClick={closeExportMenu} />
-              <div
-                role="menu"
-                className="absolute right-0 top-9 z-40 min-w-32 rounded-[8px] border border-border bg-bg-primary py-1 shadow-float"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void exportContent('json')}
-                  className="flex h-8 w-full items-center gap-2 bg-transparent px-3 text-left text-[12px] text-text-primary hover:bg-bg-secondary"
-                >
-                  <FileJson size={13} />
-                  {t('dictionary.exportJson')}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => void exportContent('csv')}
-                  className="flex h-8 w-full items-center gap-2 bg-transparent px-3 text-left text-[12px] text-text-primary hover:bg-bg-secondary"
-                >
-                  <FileSpreadsheet size={13} />
-                  {t('dictionary.exportCsv')}
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
+    <div className="space-y-4">
+      <SettingCard>
+        <div className="p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="w-[210px] shrink-0">
+            <SegmentedControl
+              options={[
+                { value: 'words', label: t('dictionary.words') },
+                { value: 'corrections', label: t('dictionary.corrections') },
+              ]}
+              value={activeSection}
+              onChange={(value) => setActiveSection(value as 'words' | 'corrections')}
+            />
+          </div>
 
-      <div className="max-w-[240px]">
-        <SegmentedControl
-          options={[
-            { value: 'words', label: t('dictionary.words') },
-            { value: 'corrections', label: t('dictionary.corrections') },
-          ]}
-          value={activeSection}
-          onChange={(value) => setActiveSection(value as 'words' | 'corrections')}
-        />
-      </div>
+          <div className="flex min-w-[200px] flex-1 items-center gap-2">
+            <div className="relative min-w-0 flex-1">
+              <Search
+                size={14}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary"
+              />
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder={t('dictionary.searchPlaceholder')}
+                className="h-8 w-full min-w-0 rounded-[8px] border border-border bg-bg-secondary pl-8 pr-3 text-[12px] text-text-primary outline-none focus:border-border-focus"
+              />
+            </div>
+            <button
+              ref={importButtonRef}
+              type="button"
+              onClick={() => importInputRef.current?.click()}
+              aria-label={t('dictionary.import')}
+              title={t('dictionary.import')}
+              className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[7px] border border-border bg-bg-primary text-text-secondary cursor-pointer hover:border-border-focus hover:text-text-primary"
+            >
+              <Upload size={13.5} />
+            </button>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".txt,.csv,.json,text/plain,text/csv,application/json"
+              aria-label={t('dictionary.importFile')}
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0]
+                event.target.value = ''
+                void handleImportFile(file)
+              }}
+            />
+            <div className="relative">
+              <button
+                ref={exportButtonRef}
+                type="button"
+                onClick={() => setExportMenuOpen((open) => !open)}
+                aria-label={t('dictionary.export')}
+                title={t('dictionary.export')}
+                aria-haspopup="menu"
+                aria-expanded={exportMenuOpen}
+                className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[7px] border border-border bg-bg-primary text-text-secondary cursor-pointer hover:border-border-focus hover:text-text-primary"
+              >
+                <Download size={13.5} />
+              </button>
+              {exportMenuOpen && (
+                <>
+                  <div className="fixed inset-0 z-30" onClick={closeExportMenu} />
+                  <div
+                    role="menu"
+                    className="absolute right-0 top-9 z-40 min-w-32 rounded-[9px] border border-border bg-bg-primary p-1 shadow-md"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => void exportContent('json')}
+                      className="flex h-8 w-full items-center gap-2 rounded-[6px] bg-transparent px-2.5 text-left text-[12px] text-text-primary cursor-pointer hover:bg-bg-secondary"
+                    >
+                      <FileJson size={13} />
+                      {t('dictionary.exportJson')}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => void exportContent('csv')}
+                      className="flex h-8 w-full items-center gap-2 rounded-[6px] bg-transparent px-2.5 text-left text-[12px] text-text-primary cursor-pointer hover:bg-bg-secondary"
+                    >
+                      <FileSpreadsheet size={13} />
+                      {t('dictionary.exportCsv')}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      </SettingCard>
 
       {activeSection === 'words' && (
-        <>
-          <div className="grid grid-cols-1 gap-2 min-[840px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+        <SettingCard>
+          <div className="p-3.5 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_auto]">
             <input
               value={word}
               onChange={(event) => setWord(event.target.value)}
               placeholder={t('dictionary.word')}
-              className="min-w-0 rounded-[8px] border border-border bg-bg-secondary px-3 py-2.5 text-[13px] text-text-primary outline-none focus:border-border-focus"
+              className="min-w-0 rounded-[8px] border border-border bg-bg-secondary px-3 py-2 text-[12.5px] text-text-primary outline-none focus:border-border-focus"
             />
             <input
               value={pronunciation}
               onChange={(event) => setPronunciation(event.target.value)}
               placeholder={t('dictionary.pronunciationOptional')}
-              className="min-w-0 rounded-[8px] border border-border bg-bg-secondary px-3 py-2.5 text-[13px] text-text-primary outline-none focus:border-border-focus"
+              className="min-w-0 rounded-[8px] border border-border bg-bg-secondary px-3 py-2 text-[12.5px] text-text-primary outline-none focus:border-border-focus"
             />
             <button
               type="button"
               onClick={() => void handleAdd()}
               disabled={!word.trim()}
-              className="flex items-center justify-center gap-1.5 rounded-[8px] border-none bg-accent px-4 py-2.5 text-[13px] text-on-accent hover:bg-accent-hover disabled:opacity-40"
+              className="flex items-center justify-center gap-1.5 rounded-[8px] border-none bg-accent px-3.5 py-2 text-[12.5px] font-medium text-on-accent cursor-pointer hover:bg-accent-hover disabled:opacity-40"
             >
               <Plus size={14} />
               {t('dictionary.add')}
             </button>
           </div>
 
-          <div className="overflow-hidden rounded-[8px] border border-border">
-            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_64px] gap-2 bg-bg-secondary px-3 py-2.5 text-[11px] font-medium uppercase text-text-secondary">
+          <div>
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_64px] gap-2 bg-bg-secondary/60 px-3.5 py-2 text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">
               <span>{t('dictionary.word')}</span>
               <span>{t('dictionary.pronunciation')}</span>
               <span />
@@ -478,37 +483,37 @@ export function DictionaryPane() {
               )
             )}
           </div>
-        </>
+        </SettingCard>
       )}
 
       {activeSection === 'corrections' && (
-        <div className="space-y-3">
-          <div className="grid grid-cols-1 gap-2 min-[840px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+        <SettingCard>
+          <div className="p-3.5 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
             <input
               value={pattern}
               onChange={(event) => setPattern(event.target.value)}
               placeholder={t('dictionary.wrongPhrase')}
-              className="min-w-0 rounded-[8px] border border-border bg-bg-secondary px-3 py-2.5 text-[13px] text-text-primary outline-none focus:border-border-focus"
+              className="min-w-0 rounded-[8px] border border-border bg-bg-secondary px-3 py-2 text-[12.5px] text-text-primary outline-none focus:border-border-focus"
             />
             <input
               value={replacement}
               onChange={(event) => setReplacement(event.target.value)}
               placeholder={t('dictionary.correctPhrase')}
-              className="min-w-0 rounded-[8px] border border-border bg-bg-secondary px-3 py-2.5 text-[13px] text-text-primary outline-none focus:border-border-focus"
+              className="min-w-0 rounded-[8px] border border-border bg-bg-secondary px-3 py-2 text-[12.5px] text-text-primary outline-none focus:border-border-focus"
             />
             <button
               type="button"
               onClick={() => void handleAddCorrection()}
               disabled={!pattern.trim() || !replacement.trim()}
               aria-label={t('dictionary.addCorrection')}
-              className="flex items-center justify-center gap-1.5 rounded-[8px] border-none bg-accent px-4 py-2.5 text-[13px] text-on-accent hover:bg-accent-hover disabled:opacity-40"
+              className="flex items-center justify-center gap-1.5 rounded-[8px] border-none bg-accent px-3.5 py-2 text-[12.5px] font-medium text-on-accent cursor-pointer hover:bg-accent-hover disabled:opacity-40"
             >
               <Plus size={14} />
               {t('dictionary.add')}
             </button>
           </div>
 
-          <div className="overflow-hidden rounded-[8px] border border-border">
+          <div>
             {filteredCorrections.length === 0 ? (
               <div className="px-3 py-8 text-center text-[13px] text-text-tertiary">
                 {t('dictionary.noCorrections')}
@@ -607,7 +612,7 @@ export function DictionaryPane() {
               )
             )}
           </div>
-        </div>
+        </SettingCard>
       )}
 
       {pendingImport && (

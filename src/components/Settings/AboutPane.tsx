@@ -1,99 +1,52 @@
 import { useTranslation } from 'react-i18next'
-import { invoke } from '@tauri-apps/api/core'
-import i18n from '../../i18n'
 import { ExternalLink } from 'lucide-react'
 import { openUrl } from '@tauri-apps/plugin-opener'
-import { useAppStore } from '../../stores/appStore'
-import { APP_NAME, APP_VERSION, APP_REPO_URL, UI_LANGUAGES } from '../../lib/constants'
+import { APP_NAME, APP_VERSION, APP_REPO_URL } from '../../lib/constants'
 import { BrandMark } from '../BrandMark'
+import { SettingCard, SettingRow } from './shared/SettingPrimitives'
 
 export function AboutPane() {
   const { t } = useTranslation()
-  const config = useAppStore((s) => s.config)
-  const updateConfig = useAppStore((s) => s.updateConfig)
-
-  const currentLang = config.ui_language || i18n.language || 'en'
-
-  const handleSelectLanguage = (value: string) => {
-    i18n.changeLanguage(value)
-    localStorage.setItem('ui_language', value)
-    updateConfig({ ui_language: value })
-    invoke('refresh_tray_labels').catch(() => {})
-  }
 
   return (
     <div className="space-y-5 text-[13px]">
-      {/* Header */}
-      <div className="text-center py-6">
-        <BrandMark size={72} className="mx-auto mb-3" />
-        <h2 className="text-[22px] font-semibold text-text-primary">{APP_NAME}</h2>
-        <p className="text-text-secondary mt-1 text-[13px]">{APP_VERSION}</p>
-      </div>
-
-      <p className="text-text-secondary leading-relaxed">{t('settings.aboutDescription')}</p>
-      <p className="text-text-secondary leading-relaxed">
-        基于 OpenTypeless（MIT）二次开发。原作者版权声明和第三方许可请参阅随应用附带的许可文件。
-      </p>
-
-      {/* Language */}
-      <SectionCard title={t('settings.language')}>
-        <div className="grid grid-cols-2 gap-3 p-3">
-          {UI_LANGUAGES.map((lang) => (
-            <button
-              key={lang.value}
-              onClick={() => handleSelectLanguage(lang.value)}
-              className={`px-4 py-3 rounded-[8px] text-[13px] border cursor-pointer transition-all ${
-                currentLang === lang.value
-                  ? 'bg-accent/10 border-accent text-accent font-medium'
-                  : 'bg-bg-secondary border-border text-text-primary hover:border-text-tertiary'
-              }`}
-            >
-              <div className="font-medium">{lang.label}</div>
-            </button>
-          ))}
+      <SettingCard>
+        <div className="px-5 py-6 flex items-center gap-4">
+          <BrandMark size={52} className="shrink-0" />
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-2">
+              <h3 className="text-[18px] font-semibold text-text-primary tracking-tight">
+                {APP_NAME}
+              </h3>
+              <span className="text-[12px] font-mono text-text-tertiary">{APP_VERSION}</span>
+            </div>
+            <p className="text-[12.5px] text-text-secondary mt-1 leading-relaxed">
+              {t('settings.aboutDescription')}
+            </p>
+          </div>
         </div>
-      </SectionCard>
+        <div className="px-5 py-3 bg-bg-secondary/35 text-[12px] text-text-tertiary leading-relaxed">
+          基于 OpenTypeless（MIT）二次开发。原作者版权声明和第三方许可请参阅随应用附带的许可文件。
+        </div>
+      </SettingCard>
 
-      {/* Open Source */}
-      <SectionCard title={t('settings.openSource')}>
-        <InfoRow label={t('settings.license')} value={t('settings.mit')} />
-        <LinkRow label={t('settings.github')} url={APP_REPO_URL} linkText={t('settings.view')} />
-        <InfoRow label={t('settings.framework')} value={t('settings.tauriReact')} />
-      </SectionCard>
+      <SettingCard title={t('settings.openSource')}>
+        <SettingRow title={t('settings.license')}>
+          <span className="text-[12.5px] text-text-secondary">{t('settings.mit')}</span>
+        </SettingRow>
+        <SettingRow title={t('settings.github')}>
+          <button
+            type="button"
+            onClick={() => openUrl(APP_REPO_URL)}
+            className="inline-flex items-center gap-1 border-none bg-transparent p-0 text-[12.5px] font-medium text-text-primary hover:underline cursor-pointer"
+          >
+            {t('settings.view')} <ExternalLink size={12} />
+          </button>
+        </SettingRow>
+        <SettingRow title={t('settings.framework')}>
+          <span className="text-[12.5px] text-text-secondary">{t('settings.tauriReact')}</span>
+        </SettingRow>
+      </SettingCard>
     </div>
-  )
-}
-
-function SectionCard({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="border border-border rounded-[10px] overflow-hidden">
-      <div className="px-3 py-2.5 bg-bg-secondary/50 border-b border-border">
-        <h3 className="text-[13px] font-medium text-text-primary">{title}</h3>
-      </div>
-      {children}
-    </div>
-  )
-}
-
-function InfoRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex justify-between px-3 py-2.5 border-b border-border last:border-b-0">
-      <span className="text-text-secondary">{label}</span>
-      <span className="text-text-primary">{value}</span>
-    </div>
-  )
-}
-
-function LinkRow({ label, url, linkText }: { label: string; url: string; linkText: string }) {
-  return (
-    <button
-      onClick={() => openUrl(url)}
-      className="flex justify-between items-center w-full px-3 py-2.5 border-b border-border last:border-b-0 bg-transparent border-x-0 border-t-0 cursor-pointer text-[13px]"
-    >
-      <span className="text-text-secondary">{label}</span>
-      <span className="text-accent flex items-center gap-1">
-        {linkText} <ExternalLink size={12} />
-      </span>
-    </button>
   )
 }
