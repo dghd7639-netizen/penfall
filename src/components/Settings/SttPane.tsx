@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { isMacPlatform, useAppStore } from '../../stores/appStore'
+import { isMacPlatform, useAppStore, type AppConfig } from '../../stores/appStore'
 import { hasManagedCloudAccess, useAuthStore } from '../../stores/authStore'
+import { useEngineConfig } from './shared/EngineConfigContext'
 import {
   STT_PROVIDERS,
   LANGUAGES,
@@ -67,9 +68,23 @@ function formatRecordingDuration(
   return t('recordingLimits.durationSeconds', { count: seconds })
 }
 
-export function SttPane() {
-  const config = useAppStore((s) => s.config)
-  const updateConfig = useAppStore((s) => s.updateConfig)
+export function SttPane({
+  section = 'all',
+  onPreferenceCommit,
+}: {
+  section?: 'all' | 'engine' | 'preferences'
+  onPreferenceCommit?: (patch: Partial<AppConfig>) => void
+} = {}) {
+  const { config, updateConfig } = useEngineConfig()
+  const commitPreference = (patch: Partial<AppConfig>) => {
+    if (onPreferenceCommit) {
+      onPreferenceCommit(patch)
+    } else {
+      updateConfig(patch)
+    }
+  }
+  const showEngine = section === 'all' || section === 'engine'
+  const showPreferences = section === 'all' || section === 'preferences'
   const sttTestStatus = useAppStore((s) => s.sttTestStatus)
   const setSttTestStatus = useAppStore((s) => s.setSttTestStatus)
   const sttLatencyMs = useAppStore((s) => s.sttLatencyMs)
@@ -468,7 +483,8 @@ export function SttPane() {
   }
 
   useEffect(() => {
-    if (isCloud || isAppleSpeech) {
+    if (!showEngine) return
+    if (isCloud || isAppleSpeech || isLocal) {
       setApiKeyDraft('')
       setCredentialErrorMessage(null)
       return
@@ -486,10 +502,10 @@ export function SttPane() {
     return () => {
       cancelled = true
     }
-  }, [credentialProvider, isAppleSpeech, isCloud, legacyApiKey])
+  }, [credentialProvider, isAppleSpeech, isCloud, isLocal, legacyApiKey, showEngine])
 
   useEffect(() => {
-    if (!isCustomWhisper && !isAppleSpeech) {
+    if (!showEngine || (!isCustomWhisper && !isAppleSpeech)) {
       setSttDiagnostics(null)
       return
     }
@@ -519,9 +535,11 @@ export function SttPane() {
     config.stt_provider,
     isAppleSpeech,
     isCustomWhisper,
+    showEngine,
   ])
 
   useEffect(() => {
+    if (!showPreferences) return
     let cancelled = false
     setRecordingLimit(null)
     getSttRecordingCapability(
@@ -545,6 +563,7 @@ export function SttPane() {
     config.max_recording_seconds,
     config.recording_limit_mode,
     config.stt_provider,
+    showPreferences,
   ])
 
   useEffect(() => {
@@ -677,19 +696,19 @@ export function SttPane() {
   const handleRecordingDurationChange = (value: string) => {
     if (value === 'auto') {
       setCustomDurationEntryRequested(false)
-      updateConfig({ recording_limit_mode: 'auto' })
+      commitPreference({ recording_limit_mode: 'auto' })
       return
     }
     if (value === 'custom') {
       setCustomDurationEntryRequested(true)
-      updateConfig({ recording_limit_mode: 'custom' })
+      commitPreference({ recording_limit_mode: 'custom' })
       return
     }
 
     const seconds = Number(value)
     if (!Number.isFinite(seconds)) return
     setCustomDurationEntryRequested(false)
-    updateConfig({
+    commitPreference({
       recording_limit_mode: 'custom',
       custom_recording_limit_seconds: seconds,
     })
@@ -697,7 +716,9 @@ export function SttPane() {
 
   return (
     <div className="space-y-5">
-      <FormField label={t('settings.provider')}>
+      {showEngine && (
+        <>
+          <FormField label={t('settings.provider')}>
         <select
           // Both Alibaba Cloud models sit under the single "Alibaba Cloud" entry.
           value={isAliyunQwenAudio ? 'aliyun-qwen3-asr' : config.stt_provider}
@@ -1078,22 +1099,32 @@ export function SttPane() {
           </FormField>
         </>
       )}
+        </>
+      )}
 
-      <FormField label={t('settings.sttLanguage')}>
-        <select
-          value={config.stt_language}
-          onChange={(e) => updateConfig({ stt_language: e.target.value })}
-          className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
-        >
-          {LANGUAGES.map((l) => (
-            <option key={l.value} value={l.value}>
-              {l.labelKey ? t(l.labelKey) : l.label}
-            </option>
-          ))}
-        </select>
-      </FormField>
+      {showPreferences && (
+        <>
+          <FormField label={t('settings.sttLanguage')}>
+            <select
+              aria-label={t('settings.sttLanguage')}
+              value={config.stt_language}
+              onChange={(e) => commitPreference({ stt_language: e.target.value })}
+              className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+            >
+              {LANGUAGES.map((l) => (
+                <option key={l.value} value={l.value}>
+                  {l.labelKey ? t(l.labelKey) : l.label}
+                </option>
+              ))}
+            </select>
+            {section === 'preferences' && (
+              <p className="mt-1.5 text-[11.5px] text-text-tertiary">
+                {t('settings.sttLanguageDesc')}
+              </p>
+            )}
+          </FormField>
 
-      <FormField label={t('settings.maxRecordingDuration')}>
+          <FormField label={t('settings.maxRecordingDuration')}>
         {recordingLimit ? (
           <div className="space-y-2">
             <select
@@ -1140,7 +1171,7 @@ export function SttPane() {
                     onChange={(event) => {
                       const seconds = Number(event.target.value)
                       if (Number.isFinite(seconds) && seconds >= 0) {
-                        updateConfig({ custom_recording_limit_seconds: Math.floor(seconds) })
+                        commitPreference({ custom_recording_limit_seconds: Math.floor(seconds) })
                       }
                     }}
                     className="min-w-0 flex-1 bg-transparent px-3 py-2.5 text-[13px] text-text-primary outline-none"
@@ -1167,7 +1198,9 @@ export function SttPane() {
         ) : (
           <p className="text-[12px] text-text-tertiary">{t('recordingLimits.loading')}</p>
         )}
-      </FormField>
+          </FormField>
+        </>
+      )}
     </div>
   )
 }

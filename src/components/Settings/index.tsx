@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useAppStore } from '../../stores/appStore'
 import { useRoute, type SettingsPaneId } from '../../lib/router'
 import { GeneralPane } from './GeneralPane'
-import { SttPane } from './SttPane'
+import { SpeechRecognitionPage } from './SpeechRecognitionPage'
 import { LlmPane } from './LlmPane'
 import { DictionaryPane } from './DictionaryPane'
 import { AboutPane } from './AboutPane'
@@ -69,7 +69,7 @@ export function Settings() {
           transition={{ duration: 0.12, ease: 'easeOut' }}
         >
           {settingsPane === 'general' && <GeneralPane />}
-          {settingsPane === 'stt' && <SttPane />}
+          {settingsPane === 'stt' && <SpeechRecognitionPage />}
           {settingsPane === 'polish' && <LlmPane />}
           {settingsPane === 'dictionary' && <DictionaryPane />}
           {settingsPane === 'about' && <AboutPane />}
