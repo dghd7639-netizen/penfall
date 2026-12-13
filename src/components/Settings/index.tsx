@@ -5,7 +5,7 @@ import { useAppStore } from '../../stores/appStore'
 import { useRoute, type SettingsPaneId } from '../../lib/router'
 import { GeneralPane } from './GeneralPane'
 import { SpeechRecognitionPage } from './SpeechRecognitionPage'
-import { LlmPane } from './LlmPane'
+import { PolishAndTranslatePage } from './PolishAndTranslatePage'
 import { DictionaryPane } from './DictionaryPane'
 import { AboutPane } from './AboutPane'
 import { PageHeader } from './shared/SettingPrimitives'
@@ -70,7 +70,7 @@ export function Settings() {
         >
           {settingsPane === 'general' && <GeneralPane />}
           {settingsPane === 'stt' && <SpeechRecognitionPage />}
-          {settingsPane === 'polish' && <LlmPane />}
+          {settingsPane === 'polish' && <PolishAndTranslatePage />}
           {settingsPane === 'dictionary' && <DictionaryPane />}
           {settingsPane === 'about' && <AboutPane />}
         </motion.div>

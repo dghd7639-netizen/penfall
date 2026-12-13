@@ -1,28 +1,37 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useAppStore } from '../../stores/appStore'
+import { useAppStore, type AppConfig } from '../../stores/appStore'
 import { Toggle } from './shared/Toggle'
 
 const MIN_CHARS = 4
 const MAX_CHARS = 100
 
 /** Lets clean short dictations skip AI polish, up to a length the user picks. */
-export function SkipPolishSetting() {
+export function SkipPolishSetting({
+  onCommit,
+}: {
+  onCommit?: (patch: Partial<AppConfig>) => void
+} = {}) {
   const { t } = useTranslation()
   const polishEnabled = useAppStore((s) => s.config.polish_enabled)
   const enabled = useAppStore((s) => s.config.skip_polish_when_clean)
   const maxChars = useAppStore((s) => s.config.skip_polish_max_chars)
   const updateConfig = useAppStore((s) => s.updateConfig)
-  // Edited as text. A value in range goes into the unsaved settings as it is
-  // typed, so switching panes mid-edit keeps it ("45" passes through 4 on the
-  // way, harmlessly: nothing takes effect until the settings are saved).
   const [draft, setDraft] = useState<string | null>(null)
+
+  const applyPatch = (patch: Partial<AppConfig>) => {
+    if (onCommit) {
+      onCommit(patch)
+    } else {
+      updateConfig(patch)
+    }
+  }
 
   const handleChange = (value: string) => {
     setDraft(value)
     const parsed = Number.parseInt(value, 10)
     if (parsed >= MIN_CHARS && parsed <= MAX_CHARS) {
-      updateConfig({ skip_polish_max_chars: parsed })
+      applyPatch({ skip_polish_max_chars: parsed })
     }
   }
 
@@ -31,7 +40,7 @@ export function SkipPolishSetting() {
     if (draft === null) return
     const parsed = Number.parseInt(draft, 10)
     if (Number.isFinite(parsed)) {
-      updateConfig({
+      applyPatch({
         skip_polish_max_chars: Math.min(MAX_CHARS, Math.max(MIN_CHARS, parsed)),
       })
     }
@@ -44,10 +53,10 @@ export function SkipPolishSetting() {
       <Toggle
         checked={enabled}
         disabled={!polishEnabled}
-        onChange={(checked) => updateConfig({ skip_polish_when_clean: checked })}
+        onChange={(checked) => applyPatch({ skip_polish_when_clean: checked })}
         label={t('settings.skipPolishWhenClean')}
       />
-      <div className="mt-2 ml-[52px] min-w-0 space-y-1">
+      <div className="mt-2 ml-[48px] min-w-0 space-y-1">
         <label
           className={`flex items-center gap-2 text-[12px] text-text-secondary ${
             disabled ? 'opacity-50' : ''

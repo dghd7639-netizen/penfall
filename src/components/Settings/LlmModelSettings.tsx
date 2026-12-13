@@ -4,6 +4,7 @@ import { CheckCircle2, XCircle, Loader2, Search, Crown, ChevronDown } from 'luci
 import { useAppStore } from '../../stores/appStore'
 import type { LlmProvider } from '../../stores/appStore'
 import { hasManagedCloudAccess, useAuthStore } from '../../stores/authStore'
+import { useEngineConfig } from './shared/EngineConfigContext'
 import {
   LLM_DEFAULT_CONFIG,
   ONBOARDING_LLM_PROVIDERS,
@@ -36,8 +37,7 @@ export function LlmModelSettings({
   backup?: boolean
   preparingKey?: boolean
 }) {
-  const config = useAppStore((s) => s.config)
-  const updateConfig = useAppStore((s) => s.updateConfig)
+  const { config, updateConfig } = useEngineConfig()
   const llmTestStatus = useAppStore((s) => s.llmTestStatus)
   const setLlmTestStatus = useAppStore((s) => s.setLlmTestStatus)
   const llmLatencyMs = useAppStore((s) => s.llmLatencyMs)

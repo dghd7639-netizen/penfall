@@ -4,10 +4,11 @@ interface Props {
   checked: boolean
   onChange: (checked: boolean) => void
   label?: string
+  ariaLabel?: string
   disabled?: boolean
 }
 
-export function Toggle({ checked, onChange, label, disabled = false }: Props) {
+export function Toggle({ checked, onChange, label, ariaLabel, disabled = false }: Props) {
   return (
     <label
       className={`flex items-center gap-2.5 ${disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
@@ -15,6 +16,7 @@ export function Toggle({ checked, onChange, label, disabled = false }: Props) {
       <button
         type="button"
         role="switch"
+        aria-label={ariaLabel}
         aria-checked={checked}
         disabled={disabled}
         onClick={() => onChange(!checked)}
