@@ -98,7 +98,7 @@ export function TranslateTargetMenu() {
       <div
         role="menu"
         aria-label={t('capsule.translationTargets')}
-        className="absolute left-[216px] top-1/2 z-50 w-[148px] -translate-y-1/2 py-1 rounded-[14px] jelly-card shadow-float"
+        className="absolute left-[216px] top-1/2 z-50 w-[148px] -translate-y-1/2 p-1 capsule-popover"
       >
         {targets.map((code) => (
           <button
@@ -108,7 +108,7 @@ export function TranslateTargetMenu() {
             aria-checked={activeTarget === code}
             disabled={pendingTarget !== null}
             onClick={() => void selectTarget(code)}
-            className="flex h-8 w-full items-center gap-2 bg-transparent px-3 text-left text-[12px] text-text-primary transition-colors hover:bg-bg-tertiary disabled:opacity-60"
+            className="flex h-7 w-full items-center gap-2 rounded-[7px] bg-transparent px-2.5 text-left text-[12px] text-text-primary transition-colors hover:bg-bg-secondary disabled:opacity-60"
           >
             <span className="flex h-4 w-4 items-center justify-center">
               {activeTarget === code && <Check size={13} />}

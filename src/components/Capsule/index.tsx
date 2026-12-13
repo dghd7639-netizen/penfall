@@ -157,9 +157,9 @@ export function Capsule() {
         transition={{ layout: { duration: 0.2, ease: [0.2, 0, 0, 1] } }}
         className={`absolute left-3 rounded-full pointer-events-auto shrink-0 ${
           capsuleState === 'error'
-            ? 'jelly-capsule-error'
+            ? 'jelly-capsule-error text-white'
             : capsuleState === 'idle'
-              ? 'jelly-capsule text-neutral-700'
+              ? 'jelly-capsule text-text-primary'
               : 'jelly-capsule-active text-white'
         }`}
         style={capsuleShellSize}

@@ -1,27 +1,30 @@
 @import 'tailwindcss';
 
 @theme {
-  /* Black-and-white palette; red is kept only for errors */
+  /* Swiss/macOS native palette with restrained micro-semantic indicators */
+  --color-bg-canvas: #f7f7f8;
+  --color-bg-sidebar: #f0f0f2;
   --color-bg-primary: #ffffff;
-  --color-bg-secondary: #f4f4f4;
-  --color-bg-tertiary: #e8e8e8;
+  --color-bg-secondary: #f3f3f5;
+  --color-bg-tertiary: #e7e7eb;
   --color-bg-elevated: #ffffff;
 
-  --color-text-primary: #0a0a0a;
-  --color-text-secondary: #5c5c5c;
-  --color-text-tertiary: #8f8f8f;
+  --color-text-primary: #111113;
+  --color-text-secondary: #5a5a62;
+  --color-text-tertiary: #8c8c96;
 
-  --color-accent: #0a0a0a;
-  --color-accent-hover: #333333;
-  --color-accent-light: #efefef;
+  --color-accent: #141416;
+  --color-accent-hover: #2c2c30;
+  --color-accent-light: #ededf0;
   --color-on-accent: #ffffff;
 
-  --color-success: #0a0a0a;
-  --color-warning: #0a0a0a;
+  --color-success: #10b981;
+  --color-warning: #d97706;
   --color-error: #ff3b30;
 
-  --color-border: rgba(0, 0, 0, 0.1);
-  --color-border-focus: #0a0a0a;
+  --color-border: rgba(0, 0, 0, 0.08);
+  --color-border-strong: rgba(0, 0, 0, 0.16);
+  --color-border-focus: #141416;
 
   /* Jelly palette tokens */
   --color-jelly-primary: rgba(0, 0, 0, 0.12);
@@ -87,26 +90,29 @@ body,
 
 /* ─── Dark Mode ─── */
 .dark {
-  --color-bg-primary: #0f0f0f;
-  --color-bg-secondary: #1a1a1a;
-  --color-bg-tertiary: #262626;
-  --color-bg-elevated: #171717;
+  --color-bg-canvas: #121214;
+  --color-bg-sidebar: #18181b;
+  --color-bg-primary: #1c1c20;
+  --color-bg-secondary: #25252a;
+  --color-bg-tertiary: #303036;
+  --color-bg-elevated: #202025;
 
-  --color-text-primary: #f5f5f5;
-  --color-text-secondary: #a3a3a3;
-  --color-text-tertiary: #737373;
+  --color-text-primary: #f2f2f5;
+  --color-text-secondary: #a1a1aa;
+  --color-text-tertiary: #71717a;
 
-  --color-accent: #f5f5f5;
-  --color-accent-hover: #d4d4d4;
-  --color-accent-light: #262626;
-  --color-on-accent: #0a0a0a;
+  --color-accent: #f4f4f6;
+  --color-accent-hover: #dcdce2;
+  --color-accent-light: #27272c;
+  --color-on-accent: #111113;
 
-  --color-success: #f5f5f5;
-  --color-warning: #f5f5f5;
+  --color-success: #34d399;
+  --color-warning: #fbbf24;
   --color-error: #ff453a;
 
-  --color-border: rgba(255, 255, 255, 0.1);
-  --color-border-focus: #f5f5f5;
+  --color-border: rgba(255, 255, 255, 0.08);
+  --color-border-strong: rgba(255, 255, 255, 0.18);
+  --color-border-focus: #f4f4f6;
 
   --color-jelly-primary: rgba(255, 255, 255, 0.14);
   --color-jelly-glow: rgba(255, 255, 255, 0.2);
@@ -189,38 +195,20 @@ body,
 }
 
 .dark .jelly-capsule {
-  background: linear-gradient(160deg, #2e2e2e 0%, #262626 50%, #1e1e1e 100%);
+  background: rgba(28, 28, 32, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow:
-    inset 0 2px 6px rgba(255, 255, 255, 0.04),
-    inset 0 -2px 4px rgba(0, 0, 0, 0.3),
-    0 4px 16px rgba(0, 0, 0, 0.3);
-}
-.dark .jelly-capsule::before {
-  background: radial-gradient(
-    ellipse at 35% 25%,
-    rgba(255, 255, 255, 0.04) 0%,
-    rgba(255, 255, 255, 0.01) 40%,
-    transparent 70%
-  );
-}
-.dark .jelly-capsule::after {
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.2), transparent);
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 3px 8px rgba(0, 0, 0, 0.34),
+    0 1px 2px rgba(0, 0, 0, 0.22);
 }
 
 .dark .jelly-capsule-error {
-  background: linear-gradient(160deg, #4a2020 0%, #3a1818 50%, #2e1212 100%);
+  background: linear-gradient(180deg, rgba(34, 17, 19, 0.97) 0%, rgba(20, 12, 13, 0.98) 100%);
+  border: 1px solid rgba(255, 69, 58, 0.42);
   box-shadow:
-    inset 0 2px 6px rgba(255, 255, 255, 0.04),
-    inset 0 -2px 4px rgba(0, 0, 0, 0.3),
-    0 4px 16px rgba(0, 0, 0, 0.3);
-}
-.dark .jelly-capsule-error::before {
-  background: radial-gradient(
-    ellipse at 40% 30%,
-    rgba(255, 255, 255, 0.05) 0%,
-    rgba(255, 255, 255, 0.01) 40%,
-    transparent 70%
-  );
+    inset 0 1px 0 rgba(255, 110, 100, 0.14),
+    0 3px 8px rgba(0, 0, 0, 0.34);
 }
 
 .dark .capsule-shimmer::after {
@@ -353,127 +341,60 @@ body,
   color: var(--color-on-accent) !important;
 }
 
-/* ─── Jelly Capsule — minimal white/grey gel orb ─── */
+/* ─── Capsule — refined porcelain / graphite idle orb (shadow <= 11px for 12px window margin) ─── */
 .jelly-capsule {
   position: relative;
-  background: linear-gradient(160deg, #fafafa 0%, #f0f0f0 50%, #e8e8e8 100%);
+  background: rgba(255, 255, 255, 0.94);
   border-radius: 9999px;
-  border: none;
+  border: 1px solid rgba(0, 0, 0, 0.09);
   box-shadow:
-    inset 0 1px 4px rgba(255, 255, 255, 0.8),
-    inset 0 -1px 3px rgba(0, 0, 0, 0.05),
-    0 2px 8px rgba(0, 0, 0, 0.08),
-    0 4px 16px rgba(0, 0, 0, 0.04);
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 3px 8px rgba(0, 0, 0, 0.1),
+    0 1px 2px rgba(0, 0, 0, 0.06);
   overflow: hidden;
 }
-/* Capsule specular highlight — subtle top-left reflection */
-.jelly-capsule::before {
-  content: '';
-  position: absolute;
-  top: 8%;
-  left: 12%;
-  width: 55%;
-  height: 40%;
-  background: radial-gradient(
-    ellipse at 40% 30%,
-    rgba(255, 255, 255, 0.15) 0%,
-    rgba(255, 255, 255, 0.05) 40%,
-    transparent 70%
-  );
-  border-radius: 50%;
-  pointer-events: none;
-  z-index: 1;
-}
-/* Capsule bottom depth gradient */
-.jelly-capsule::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 50%;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.08), transparent);
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: 1;
-}
 
-/* ─── Jelly Capsule — recording active (dark grey/black gel) ─── */
+/* ─── Capsule — recording / processing active (obsidian pill) ─── */
 .jelly-capsule-active {
   position: relative;
-  background: rgba(22, 22, 24, 0.94);
+  background: linear-gradient(180deg, rgba(24, 24, 27, 0.97) 0%, rgba(15, 15, 18, 0.98) 100%);
   border-radius: 9999px;
-  border: none;
+  border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow:
-    inset 0 1px 4px rgba(255, 255, 255, 0.12),
-    inset 0 -1px 3px rgba(0, 0, 0, 0.2),
-    0 2px 8px rgba(0, 0, 0, 0.15),
-    0 4px 16px rgba(0, 0, 0, 0.08);
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 3px 8px rgba(0, 0, 0, 0.24),
+    0 1px 3px rgba(0, 0, 0, 0.16);
   overflow: hidden;
-}
-.jelly-capsule-active::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: 1;
-}
-.jelly-capsule-active::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 50%;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.15), transparent);
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: 1;
 }
 
-/* ─── Jelly Capsule — error state (mid-grey gel) ─── */
+/* ─── Capsule — unified obsidian-crimson error state ─── */
 .jelly-capsule-error {
   position: relative;
-  background: linear-gradient(160deg, #666 0%, #555 50%, #444 100%);
+  background: linear-gradient(180deg, rgba(34, 17, 19, 0.97) 0%, rgba(20, 12, 13, 0.98) 100%);
   border-radius: 9999px;
-  border: none;
+  border: 1px solid rgba(255, 69, 58, 0.42);
   box-shadow:
-    inset 0 1px 4px rgba(255, 255, 255, 0.1),
-    inset 0 -1px 3px rgba(0, 0, 0, 0.15),
-    0 2px 8px rgba(0, 0, 0, 0.12),
-    0 4px 16px rgba(0, 0, 0, 0.06);
+    inset 0 1px 0 rgba(255, 110, 100, 0.14),
+    0 3px 8px rgba(0, 0, 0, 0.25),
+    0 1px 3px rgba(0, 0, 0, 0.14);
   overflow: hidden;
 }
-.jelly-capsule-error::before {
-  content: '';
-  position: absolute;
-  top: 8%;
-  left: 12%;
-  width: 55%;
-  height: 40%;
-  background: radial-gradient(
-    ellipse at 40% 30%,
-    rgba(255, 255, 255, 0.08) 0%,
-    rgba(255, 255, 255, 0.02) 40%,
-    transparent 70%
-  );
-  border-radius: 50%;
-  pointer-events: none;
-  z-index: 1;
+
+/* ─── Capsule Popover — crisp native floating menu (shadow <= 11px) ─── */
+.capsule-popover {
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(0, 0, 0, 0.09);
+  border-radius: 11px;
+  box-shadow:
+    0 4px 7px rgba(0, 0, 0, 0.12),
+    0 1px 2px rgba(0, 0, 0, 0.06);
 }
-.jelly-capsule-error::after {
-  content: '';
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 50%;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.12), transparent);
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: 1;
+.dark .capsule-popover {
+  background: rgba(28, 28, 32, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 4px 7px rgba(0, 0, 0, 0.4),
+    0 1px 2px rgba(0, 0, 0, 0.25);
 }
 
 /* ─── Jelly Surface Flat — no border-radius, for sidebars ─── */

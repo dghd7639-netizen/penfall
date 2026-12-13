@@ -10,7 +10,7 @@ export function CapsuleProgressFill({ done }: { done: boolean }) {
     <motion.div
       aria-hidden="true"
       data-testid="capsule-progress"
-      className="absolute inset-y-0 left-0 z-0 pointer-events-none bg-white/25"
+      className="absolute inset-y-0 left-0 z-0 pointer-events-none bg-gradient-to-r from-white/5 to-white/15 border-r border-white/20"
       initial={{ width: '0%' }}
       animate={{ width: done ? '100%' : ESTIMATE_CEILING }}
       transition={

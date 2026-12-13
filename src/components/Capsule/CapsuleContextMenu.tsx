@@ -77,7 +77,7 @@ export function CapsuleContextMenu({ onClose }: Props) {
     <>
       <div className="fixed inset-0 z-40" onClick={onClose} />
       <div
-        className="relative z-50 min-w-[140px] py-1 rounded-[14px] jelly-card shadow-float"
+        className="relative z-50 min-w-[152px] p-1 capsule-popover"
         role="menu"
       >
         {items.map((item, i) => {
@@ -94,9 +94,9 @@ export function CapsuleContextMenu({ onClose }: Props) {
               key={label}
               onClick={onClick}
               role="menuitem"
-              className="flex items-center gap-2.5 w-full px-3 py-1.5 text-[13px] text-text-primary hover:bg-bg-tertiary transition-colors bg-transparent border-none cursor-pointer text-left"
+              className="flex items-center gap-2.5 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-bg-secondary transition-colors bg-transparent border-none cursor-pointer text-left"
             >
-              <Icon size={14} />
+              <Icon size={13.5} className="text-text-secondary shrink-0" />
               {label}
             </button>
           )

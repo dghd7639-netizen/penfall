@@ -11,22 +11,23 @@ export function SegmentedControl({ options, value, onChange }: Props) {
   const id = useId()
 
   return (
-    <div className="flex bg-bg-tertiary/50 rounded-[10px] p-0.5 gap-0.5">
+    <div className="flex bg-bg-secondary border border-border rounded-[9px] p-0.5 gap-0.5">
       {options.map((opt) => (
         <button
           key={opt.value}
+          type="button"
           onClick={() => onChange(opt.value)}
-          className={`relative flex-1 px-3 py-1.5 text-[13px] rounded-[8px] border-none cursor-pointer transition-colors ${
+          className={`relative flex-1 px-3 py-1.5 text-[12.5px] rounded-[7px] border-none cursor-pointer transition-colors ${
             value === opt.value
-              ? 'text-on-accent font-medium'
+              ? 'text-text-primary font-medium'
               : 'text-text-secondary hover:text-text-primary bg-transparent'
           }`}
         >
           {value === opt.value && (
             <motion.div
               layoutId={`segment-bg-${id}`}
-              className="absolute inset-0 rounded-[8px] jelly-nav-active"
-              transition={{ type: 'spring', stiffness: 400, damping: 18 }}
+              className="absolute inset-0 rounded-[7px] bg-bg-primary shadow-sm border border-border"
+              transition={{ type: 'spring', stiffness: 450, damping: 28 }}
             />
           )}
           <span className="relative z-10">{opt.label}</span>
