@@ -97,8 +97,8 @@ export function GeneralPane() {
       : null
   const registrationErrorCoveredByAccessibilityBanner = Boolean(
     isMac &&
-      !accessibilityTrusted &&
-      hotkeyRegistrationError?.includes('Accessibility permission may be denied'),
+    !accessibilityTrusted &&
+    hotkeyRegistrationError?.includes('Accessibility permission may be denied'),
   )
   const dictationSpecialOptions = isMac ? [{ value: 'Fn', label: 'Fn' }] : []
   const translateSpecialOptions = isMac ? [{ value: 'Fn+LeftShift', label: 'Fn + Left Shift' }] : []
@@ -353,7 +353,11 @@ export function CueSoundSection({ embedded = false }: { embedded?: boolean }) {
         <span className="text-[12.5px] font-medium text-text-primary">提示音</span>
         <span className="text-[11px] text-text-tertiary">开始与结束录音时播放，点选即试听</span>
       </div>
-      <div role="radiogroup" aria-label="提示音" className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+      <div
+        role="radiogroup"
+        aria-label="提示音"
+        className="grid grid-cols-1 sm:grid-cols-2 gap-1.5"
+      >
         {CUE_SOUNDS.map((sound) => (
           <div
             key={sound.id}
@@ -400,7 +404,11 @@ export function CueSoundSection({ embedded = false }: { embedded?: boolean }) {
   )
 
   if (embedded) return content
-  return <SettingCard title="提示音"><div className="p-4">{content}</div></SettingCard>
+  return (
+    <SettingCard title="提示音">
+      <div className="p-4">{content}</div>
+    </SettingCard>
+  )
 }
 
 function mouseButtonLabel(button: number) {

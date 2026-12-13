@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
 import { useTranslation } from 'react-i18next'
 import { Search, Copy, Trash2, MoreHorizontal } from 'lucide-react'
-import { spring } from '../../lib/animations'
 import { useAppStore, type HistoryEntry } from '../../stores/appStore'
 import { addCorrectionRule, clearHistory, getCorrectionRules } from '../../lib/tauri'
 import { toast } from '../toast-service'
+import { PageHeader, SettingCard } from '../Settings/shared/SettingPrimitives'
 import { AppContextMeta } from './AppContextMeta'
 import { CreateCorrectionDialog } from './CreateCorrectionDialog'
 
@@ -103,7 +102,6 @@ export function History() {
     }
   }
 
-  // Group by date
   const grouped = useMemo(() => {
     const map = new Map<string, typeof filtered>()
     for (const entry of filtered) {
@@ -119,197 +117,187 @@ export function History() {
   }, [filtered, t])
 
   return (
-    <div className="w-full h-full bg-bg-primary text-text-primary flex flex-col">
-      {/* Header */}
-      <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-border">
-        <h2 className="text-[15px] font-medium">{t('history.title')}</h2>
-      </div>
+    <div className="w-full min-h-full text-text-primary">
+      <div className="max-w-[620px] mx-auto px-7 pt-2 pb-10 space-y-4">
+        <PageHeader
+          title={t('history.title')}
+          right={
+            history.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setConfirmingClear(true)}
+                className="inline-flex items-center gap-1.5 rounded-[8px] border border-border bg-bg-primary px-2.5 py-1.5 text-[12px] text-text-secondary cursor-pointer transition-colors hover:border-error/40 hover:text-error"
+              >
+                <Trash2 size={12.5} />
+                {t('history.clearAll')}
+              </button>
+            ) : null
+          }
+        />
 
-      {/* Search — jelly focus */}
-      <div className="px-5 py-3">
+        {confirmingClear && history.length > 0 && (
+          <div className="rounded-[10px] border border-error/25 bg-error/10 px-3.5 py-2.5">
+            <p className="text-[12.5px] leading-relaxed text-text-primary">
+              {t('history.clearConfirm')}
+            </p>
+            <div className="mt-2 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmingClear(false)}
+                className="rounded-[7px] border border-border bg-bg-primary px-2.5 py-1 text-[11.5px] text-text-secondary cursor-pointer hover:text-text-primary"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleClear()}
+                className="rounded-[7px] border border-error/30 bg-error/15 px-2.5 py-1 text-[11.5px] font-medium text-error cursor-pointer hover:bg-error/25"
+              >
+                {t('history.confirmClear')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Search input */}
         <div className="relative">
           <Search
             size={14}
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary"
+            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-tertiary"
           />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t('history.searchPlaceholder')}
-            className="w-full pl-8 pr-3 py-2.5 bg-bg-secondary border border-border rounded-[14px] text-[13px] text-text-primary outline-none focus:ring-2 focus:ring-jelly-primary focus:border-jelly-primary transition-all jelly-btn"
-            style={{ transform: 'none' }}
+            className="w-full pl-9 pr-3.5 py-2 bg-bg-primary border border-border rounded-[10px] text-[13px] text-text-primary shadow-[0_1px_2px_rgba(0,0,0,0.02)] outline-none focus:border-border-focus transition-colors"
           />
         </div>
-      </div>
 
-      {/* List */}
-      <div className="flex-1 overflow-y-auto px-5 pb-4">
+        {/* Grouped entries */}
         {filtered.length === 0 ? (
-          <p className="text-center text-text-tertiary text-[13px] py-12">
-            {search ? (
-              t('history.noResults')
-            ) : (
-              <>
-                {t('history.noHistory')}
-                <br />
-                <span className="text-[12px]">{t('history.noHistoryHint')}</span>
-              </>
-            )}
-          </p>
+          <div className="rounded-[12px] border border-border bg-bg-primary py-14 px-4 text-center">
+            <p className="text-text-tertiary text-[13px]">
+              {search ? (
+                t('history.noResults')
+              ) : (
+                <>
+                  {t('history.noHistory')}
+                  <br />
+                  <span className="text-[12px]">{t('history.noHistoryHint')}</span>
+                </>
+              )}
+            </p>
+          </div>
         ) : (
-          <AnimatePresence>
+          <div className="space-y-5">
             {Array.from(grouped.entries()).map(([label, entries]) => (
-              <div key={label} className="mb-4">
-                <h3 className="text-[11px] font-medium text-text-tertiary uppercase tracking-wider mb-2 px-1 pb-1 border-b border-border">
-                  {label}
-                </h3>
-                <div className="space-y-0.5">
-                  {entries.map((entry) => (
-                    <motion.div
-                      key={entry.id}
-                      whileHover={{ scale: 1.01 }}
-                      transition={spring.jellyGentle}
-                      className="group flex items-start gap-3 px-3 py-2.5 rounded-[10px] hover:bg-bg-secondary transition-colors"
-                    >
-                      <div className="flex-1 min-w-0">
-                        <p className="whitespace-pre-wrap break-words text-[13px] text-text-primary leading-relaxed">
-                          {entry.polished_text}
+              <SettingCard key={label} title={label}>
+                {entries.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="group flex items-start gap-3 px-4 py-3 hover:bg-bg-secondary/40 transition-colors"
+                  >
+                    <div className="flex-1 min-w-0">
+                      <p className="whitespace-pre-wrap break-words text-[13px] text-text-primary leading-relaxed">
+                        {entry.polished_text}
+                      </p>
+                      <AppContextMeta
+                        iconKey={entry.context_icon_key}
+                        family={entry.context_family}
+                        label={entry.context_label}
+                        time={entry.created_at.split('T')[1]?.slice(0, 5) || ''}
+                        providerKind={entry.provider_kind}
+                        browserAccessStatus={entry.browser_access_status}
+                      />
+                      {entry.raw_text.trim() !== '' && entry.raw_text !== entry.polished_text && (
+                        <details className="mt-1.5 text-[12px]">
+                          <summary className="w-fit cursor-pointer text-text-secondary hover:text-text-primary">
+                            {t('history.viewOriginal')}
+                          </summary>
+                          <div className="mt-1.5 border-l-2 border-border pl-3">
+                            <p className="whitespace-pre-wrap break-words leading-relaxed text-text-secondary">
+                              {entry.raw_text}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(entry.id, entry.raw_text)}
+                              className="mt-1 inline-flex items-center gap-1 bg-transparent border-none p-0 text-[11.5px] text-text-secondary cursor-pointer hover:text-text-primary"
+                            >
+                              <Copy size={12} aria-hidden="true" />
+                              {t('history.copyOriginal')}
+                            </button>
+                          </div>
+                        </details>
+                      )}
+                      {entry.output_status && outputStatusLabel(entry.output_status) && (
+                        <p className="text-[11px] text-warning mt-1 leading-snug break-words">
+                          {outputStatusLabel(entry.output_status)}
+                          {entry.output_error ? ` · ${entry.output_error}` : ''}
                         </p>
-                        <AppContextMeta
-                          iconKey={entry.context_icon_key}
-                          family={entry.context_family}
-                          label={entry.context_label}
-                          time={entry.created_at.split('T')[1]?.slice(0, 5) || ''}
-                          providerKind={entry.provider_kind}
-                          browserAccessStatus={entry.browser_access_status}
-                        />
-                        {entry.raw_text.trim() !== '' && entry.raw_text !== entry.polished_text && (
-                          <details className="mt-1 text-[12px]">
-                            <summary className="w-fit cursor-pointer text-text-secondary hover:text-accent">
-                              {t('history.viewOriginal')}
-                            </summary>
-                            <div className="mt-1 border-l border-border pl-3">
-                              <p className="whitespace-pre-wrap break-words leading-relaxed text-text-secondary">
-                                {entry.raw_text}
-                              </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-shrink-0 items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(entry.id, entry.polished_text)}
+                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-1.5 rounded-[6px] hover:bg-bg-tertiary transition-opacity bg-transparent border-none cursor-pointer text-text-tertiary hover:text-text-primary flex-shrink-0"
+                        aria-label={`Copy text: ${entry.polished_text.slice(0, 30)}`}
+                      >
+                        <Copy size={13} />
+                      </button>
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            menuTriggerEntryId.current = entry.id
+                            setMenuEntryId((current) => (current === entry.id ? null : entry.id))
+                          }}
+                          data-history-menu-trigger={entry.id}
+                          aria-label={t('history.moreActions')}
+                          aria-haspopup="menu"
+                          aria-expanded={menuEntryId === entry.id}
+                          className="p-1.5 rounded-[6px] hover:bg-bg-tertiary transition-colors bg-transparent border-none cursor-pointer text-text-tertiary hover:text-text-primary flex-shrink-0"
+                        >
+                          <MoreHorizontal size={13} />
+                        </button>
+                        {menuEntryId === entry.id && (
+                          <>
+                            <div className="fixed inset-0 z-30" onClick={closeEntryMenu} />
+                            <div
+                              role="menu"
+                              className="absolute right-0 top-7 z-40 min-w-40 rounded-[9px] border border-border bg-bg-primary p-1 shadow-md"
+                            >
                               <button
                                 type="button"
-                                onClick={() => handleCopy(entry.id, entry.raw_text)}
-                                className="mt-1 inline-flex items-center gap-1 text-text-secondary hover:text-accent"
+                                role="menuitem"
+                                onClick={() => {
+                                  setMenuEntryId(null)
+                                  setCorrectionEntry(entry)
+                                }}
+                                className="h-8 w-full rounded-[6px] bg-transparent border-none px-2.5 text-left text-[12px] text-text-primary cursor-pointer hover:bg-bg-secondary"
                               >
-                                <Copy size={12} aria-hidden="true" />
-                                {t('history.copyOriginal')}
+                                {t('history.createCorrection')}
                               </button>
                             </div>
-                          </details>
-                        )}
-                        {entry.output_status && outputStatusLabel(entry.output_status) && (
-                          <p className="text-[11px] text-warning mt-1 leading-snug break-words">
-                            {outputStatusLabel(entry.output_status)}
-                            {entry.output_error ? ` · ${entry.output_error}` : ''}
-                          </p>
+                          </>
                         )}
                       </div>
-                      <div className="flex flex-shrink-0 items-center">
-                        <motion.button
-                          onClick={() => handleCopy(entry.id, entry.polished_text)}
-                          whileTap={{ scaleX: 1.1, scaleY: 0.9 }}
-                          transition={spring.jelly}
-                          className="opacity-0 scale-95 group-hover:opacity-100 group-hover:scale-100 p-1.5 rounded-[6px] hover:bg-bg-tertiary transition-all duration-200 bg-transparent border-none cursor-pointer text-text-tertiary hover:text-accent flex-shrink-0"
-                          aria-label={`Copy text: ${entry.polished_text.slice(0, 30)}`}
-                        >
-                          <Copy size={13} />
-                        </motion.button>
-                        <div className="relative">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              menuTriggerEntryId.current = entry.id
-                              setMenuEntryId((current) => (current === entry.id ? null : entry.id))
-                            }}
-                            data-history-menu-trigger={entry.id}
-                            aria-label={t('history.moreActions')}
-                            aria-haspopup="menu"
-                            aria-expanded={menuEntryId === entry.id}
-                            className="p-1.5 rounded-[6px] hover:bg-bg-tertiary transition-all bg-transparent border-none cursor-pointer text-text-tertiary hover:text-text-primary flex-shrink-0"
-                          >
-                            <MoreHorizontal size={13} />
-                          </button>
-                          {menuEntryId === entry.id && (
-                            <>
-                              <div className="fixed inset-0 z-30" onClick={closeEntryMenu} />
-                              <div
-                                role="menu"
-                                className="absolute right-0 top-7 z-40 min-w-40 rounded-[8px] border border-border bg-bg-primary py-1 shadow-float"
-                              >
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  onClick={() => {
-                                    setMenuEntryId(null)
-                                    setCorrectionEntry(entry)
-                                  }}
-                                  className="h-8 w-full bg-transparent px-3 text-left text-[12px] text-text-primary hover:bg-bg-secondary"
-                                >
-                                  {t('history.createCorrection')}
-                                </button>
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                      {copiedId === entry.id && (
-                        <span className="text-[11px] text-success flex-shrink-0 self-center">
-                          {t('history.copied')}
-                        </span>
-                      )}
-                    </motion.div>
-                  ))}
-                </div>
-              </div>
+                    </div>
+
+                    {copiedId === entry.id && (
+                      <span className="text-[11px] font-medium text-success flex-shrink-0 self-center">
+                        {t('history.copied')}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </SettingCard>
             ))}
-          </AnimatePresence>
+          </div>
         )}
       </div>
 
-      {/* Clear button — jelly */}
-      {history.length > 0 && (
-        <div className="space-y-2 border-t border-border px-5 py-3">
-          {confirmingClear && (
-            <div className="rounded-[10px] border border-error/20 bg-error/10 px-3 py-2">
-              <p className="text-[12px] leading-relaxed text-text-secondary">
-                {t('history.clearConfirm')}
-              </p>
-              <div className="mt-2 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setConfirmingClear(false)}
-                  className="rounded-[7px] border border-border bg-transparent px-2.5 py-1 text-[11px] text-text-secondary hover:text-text-primary"
-                >
-                  {t('common.cancel')}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClear}
-                  className="rounded-[7px] border border-error/30 bg-error/15 px-2.5 py-1 text-[11px] font-medium text-error hover:bg-error/20"
-                >
-                  {t('history.confirmClear')}
-                </button>
-              </div>
-            </div>
-          )}
-          <motion.button
-            onClick={() => setConfirmingClear(true)}
-            whileHover={{ scale: 1.04 }}
-            whileTap={{ scaleX: 1.06, scaleY: 0.94 }}
-            transition={spring.jellyGentle}
-            className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-[10px] py-2 text-[12px] text-text-tertiary transition-colors hover:text-error jelly-btn"
-          >
-            <Trash2 size={12} />
-            {t('history.clearAll')}
-          </motion.button>
-        </div>
-      )}
       {correctionEntry && (
         <CreateCorrectionDialog
           entry={correctionEntry}

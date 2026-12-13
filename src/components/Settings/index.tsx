@@ -58,7 +58,9 @@ export function Settings() {
         <PageHeader
           title={t(meta.titleKey)}
           description={t(meta.descKey)}
-          right={settingsPane !== 'about' && settingsPane !== 'dictionary' ? <AutoSaveBadge /> : null}
+          right={
+            settingsPane !== 'about' && settingsPane !== 'dictionary' ? <AutoSaveBadge /> : null
+          }
         />
 
         <motion.div

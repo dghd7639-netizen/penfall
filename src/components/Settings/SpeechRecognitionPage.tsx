@@ -164,9 +164,7 @@ export function SpeechRecognitionPage() {
               {engineReady !== null && (
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                    engineReady
-                      ? 'bg-success/10 text-success'
-                      : 'bg-warning/10 text-warning'
+                    engineReady ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning'
                   }`}
                 >
                   <StatusDot tone={engineReady ? 'ok' : 'warning'} />
@@ -194,9 +192,7 @@ export function SpeechRecognitionPage() {
           <div className="px-4 py-4 bg-bg-secondary/30 space-y-4">
             <EngineConfigProvider
               config={draftConfig}
-              updateConfig={(partial) =>
-                setDraftConfig((prev) => ({ ...prev, ...partial }))
-              }
+              updateConfig={(partial) => setDraftConfig((prev) => ({ ...prev, ...partial }))}
             >
               <SttPane section="engine" />
             </EngineConfigProvider>

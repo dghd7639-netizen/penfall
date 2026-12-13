@@ -20,6 +20,7 @@ export function EngineConfigProvider({
   )
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useEngineConfig(): EngineConfigScope & { isStaged: boolean } {
   const scoped = useContext(EngineConfigContext)
   const storeConfig = useAppStore((s) => s.config)

@@ -56,9 +56,7 @@ describe('PolishAndTranslatePage', () => {
     for (const styleName of ['轻改', '清爽', '结构化', '专业']) {
       expect(screen.getByRole('radio', { name: new RegExp(styleName) })).toBeInTheDocument()
     }
-    expect(
-      screen.getByText('输出：“我们今天下午三点先把前端的设置页改一下吧”'),
-    ).toBeInTheDocument()
+    expect(screen.getByText('输出：“我们今天下午三点先把前端的设置页改一下吧”')).toBeInTheDocument()
     expect(screen.queryByPlaceholderText('输入 API 密钥...')).not.toBeInTheDocument()
   })
 
@@ -67,9 +65,7 @@ describe('PolishAndTranslatePage', () => {
 
     fireEvent.click(screen.getByRole('radio', { name: /结构化/ }))
 
-    expect(
-      screen.getByText('输出：“今日 15:00 计划：优先推进前端设置页优化”'),
-    ).toBeInTheDocument()
+    expect(screen.getByText('输出：“今日 15:00 计划：优先推进前端设置页优化”')).toBeInTheDocument()
     await waitFor(() => {
       expect(tauri.updateConfig).toHaveBeenCalledWith(
         expect.objectContaining({ polish_style: 'structured' }),

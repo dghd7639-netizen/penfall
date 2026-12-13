@@ -48,6 +48,7 @@ async function refreshHotkeyRegistrationError() {
   }
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function saveImmediateConfigPatch(patch: Partial<AppConfig>): Promise<boolean> {
   if (typeof useAppStore.getState !== 'function') {
     return Promise.resolve(false)
@@ -120,6 +121,7 @@ export function saveImmediateConfigPatch(patch: Partial<AppConfig>): Promise<boo
   return job
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function useAutoSaveConfig() {
   const status = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
   return {

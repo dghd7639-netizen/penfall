@@ -719,337 +719,143 @@ export function SttPane({
       {showEngine && (
         <>
           <FormField label={t('settings.provider')}>
-        <select
-          // Both Alibaba Cloud models sit under the single "Alibaba Cloud" entry.
-          value={isAliyunQwenAudio ? 'aliyun-qwen3-asr' : config.stt_provider}
-          onChange={(e) => {
-            const provider = e.target.value as typeof config.stt_provider
-            updateConfig({
-              stt_provider: provider,
-              ...(provider === CUSTOM_WHISPER_PROVIDER
-                ? {
-                    stt_custom_preset: config.stt_custom_preset || CUSTOM_STT_DEFAULTS.preset,
-                    stt_custom_base_url: config.stt_custom_base_url || CUSTOM_STT_DEFAULTS.baseUrl,
-                    stt_custom_model: config.stt_custom_model || CUSTOM_STT_DEFAULTS.model,
-                  }
-                : provider === 'volcengine-doubao' && !config.stt_volcengine_resource_id
-                  ? {
-                      stt_volcengine_resource_id: VOLCENGINE_STT_RESOURCES[0].value,
-                    }
-                  : {}),
-            })
-            setSttTestStatus('idle')
-            setSttLatencyMs(null)
-            setTestErrorMessage(null)
-          }}
-          className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
-        >
-          {visibleSttProviders.map((p) => (
-            <option key={p.value} value={p.value}>
-              {t(p.labelKey)}
-            </option>
-          ))}
-        </select>
-      </FormField>
-
-      {isCloud ? (
-        <div className="border border-border rounded-[10px] px-3 py-3 space-y-2">
-          <div className="flex items-center gap-2 text-[13px]">
-            <Crown size={14} className="text-accent" />
-            <span className="text-text-primary font-medium">{t('settings.cloudSttPro')}</span>
-          </div>
-          {!user ? (
-            <p className="text-[12px] text-text-secondary">{t('settings.sttSignInHint')}</p>
-          ) : !hasCloudAccess ? (
-            <div className="space-y-2">
-              <p className="text-[12px] text-text-secondary">{t('settings.sttUpgradeHint')}</p>
-              <button
-                type="button"
-                onClick={goUpgrade}
-                className="rounded-[8px] border border-accent bg-accent px-3 py-1.5 text-[12px] font-medium text-on-accent hover:bg-accent-hover"
-              >
-                {t('nav.upgrade')}
-              </button>
-            </div>
-          ) : (
-            <p className="text-[12px] text-text-primary">{t('settings.sttProActive')}</p>
-          )}
-        </div>
-      ) : isLocal ? (
-        <div className="space-y-3">
-          <LocalModelCard
-            model={qwen3Model}
-            beforeStart={beforeLocalDownload}
-            selected={selectedLocalModel === LOCAL_MODEL_QWEN3}
-            onSelect={() => selectLocalModel(LOCAL_MODEL_QWEN3)}
-          />
-          <LocalModelCard
-            variant="firered"
-            model={fireRedModel}
-            beforeStart={beforeLocalDownload}
-            selected={selectedLocalModel === LOCAL_MODEL_FIRERED}
-            onSelect={() => selectLocalModel(LOCAL_MODEL_FIRERED)}
-          />
-          <details className="text-[13px]">
-            <summary className="cursor-pointer">{t('localModel.advanced')}</summary>
-            <label className="block mt-2 space-y-1">
-              <span>{t('localModel.mirror')}</span>
-              <input
-                value={config.stt_local_model_mirror}
-                onChange={(e) => updateConfig({ stt_local_model_mirror: e.target.value })}
-                aria-invalid={mirrorInvalid}
-                className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-text-primary"
-              />
-            </label>
-            {mirrorInvalid && (
-              <p role="alert" className="text-error">
-                {t('localModel.errors.invalidMirror')}
-              </p>
-            )}
-          </details>
-          <button
-            type="button"
-            onClick={handleTest}
-            disabled={!canTest || sttTestStatus === 'testing'}
-            className="px-4 py-2.5 bg-accent text-on-accent rounded-[10px] disabled:opacity-40"
-          >
-            {t('settings.test')}
-          </button>
-          {sttTestStatus === 'success' && sttLatencyMs !== null && (
-            <p role="status" className="text-success text-[12px]">
-              {t('localModel.testSuccess', { ms: sttLatencyMs })}
-            </p>
-          )}
-          {(sttTestStatus === 'error' || testErrorMessage) && (
-            <p role="alert" className="text-error text-[12px]">
-              {testErrorMessage || t('settings.connectionFailed')}
-            </p>
-          )}
-        </div>
-      ) : isAppleSpeech ? (
-        <FormField label={t('providers.stt.appleSpeech')}>
-          <div className="flex gap-2">
-            <div className="flex-1 px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary">
-              <p
-                className={`flex items-center gap-1.5 ${
-                  appleSpeechReady
-                    ? 'text-success'
-                    : appleSpeechUnavailable
-                      ? 'text-text-tertiary'
-                      : 'text-text-secondary'
-                }`}
-              >
-                {appleSpeechReady ? (
-                  <CheckCircle2 size={13} className="flex-shrink-0" />
-                ) : appleSpeechUnavailable ? (
-                  <XCircle size={13} className="flex-shrink-0" />
-                ) : (
-                  <Loader2 size={13} className="flex-shrink-0 animate-spin" />
-                )}
-                <span>
-                  {appleSpeechReady
-                    ? t('settings.appleSpeechReady')
-                    : appleSpeechUnavailable
-                      ? t('settings.appleSpeechUnavailable')
-                      : t('settings.healthChecking')}
-                </span>
-              </p>
-            </div>
-            <button
-              onClick={handleTest}
-              disabled={!canTest || sttTestStatus === 'testing'}
-              className="px-4 py-2.5 bg-accent text-on-accent rounded-[10px] text-[13px] border-none cursor-pointer hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5"
+            <select
+              // Both Alibaba Cloud models sit under the single "Alibaba Cloud" entry.
+              value={isAliyunQwenAudio ? 'aliyun-qwen3-asr' : config.stt_provider}
+              onChange={(e) => {
+                const provider = e.target.value as typeof config.stt_provider
+                updateConfig({
+                  stt_provider: provider,
+                  ...(provider === CUSTOM_WHISPER_PROVIDER
+                    ? {
+                        stt_custom_preset: config.stt_custom_preset || CUSTOM_STT_DEFAULTS.preset,
+                        stt_custom_base_url:
+                          config.stt_custom_base_url || CUSTOM_STT_DEFAULTS.baseUrl,
+                        stt_custom_model: config.stt_custom_model || CUSTOM_STT_DEFAULTS.model,
+                      }
+                    : provider === 'volcengine-doubao' && !config.stt_volcengine_resource_id
+                      ? {
+                          stt_volcengine_resource_id: VOLCENGINE_STT_RESOURCES[0].value,
+                        }
+                      : {}),
+                })
+                setSttTestStatus('idle')
+                setSttLatencyMs(null)
+                setTestErrorMessage(null)
+              }}
+              className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
             >
-              {sttTestStatus === 'testing' && <Loader2 size={14} className="animate-spin" />}
-              {t('settings.test')}
-            </button>
-          </div>
-          {sttTestStatus === 'success' && (
-            <p className="flex items-center gap-1 text-[12px] text-success mt-2">
-              <CheckCircle2 size={13} />{' '}
-              {sttLatencyMs !== null ? `${sttLatencyMs}ms` : t('settings.connectionSuccess')}
-            </p>
-          )}
-          {(sttTestStatus === 'error' || testErrorMessage) && (
-            <div className="flex items-start gap-1 text-[12px] text-error mt-2">
-              <XCircle size={13} className="mt-[1px] flex-shrink-0" />
-              <span>{testErrorMessage || t('settings.connectionFailed')}</span>
-            </div>
-          )}
-        </FormField>
-      ) : (
-        <>
-          {isCustomWhisper && (
-            <>
-              <FormField label={t('settings.customSttPreset')}>
-                <select
-                  value={config.stt_custom_preset}
-                  onChange={(e) => {
-                    const preset = e.target.value as typeof config.stt_custom_preset
-                    const selected = CUSTOM_STT_PRESETS.find((p) => p.value === preset)
-                    const hasDefaults = selected && 'baseUrl' in selected && 'model' in selected
-                    updateConfig({
-                      stt_custom_preset: preset,
-                      ...(hasDefaults
-                        ? {
-                            stt_custom_base_url: selected.baseUrl,
-                            stt_custom_model: selected.model,
-                          }
-                        : {}),
-                    })
-                    setSttTestStatus('idle')
-                    setSttLatencyMs(null)
-                    setTestErrorMessage(null)
-                  }}
-                  className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
-                >
-                  {CUSTOM_STT_PRESETS.map((preset) => (
-                    <option key={preset.value} value={preset.value}>
-                      {t(preset.labelKey)}
-                    </option>
-                  ))}
-                </select>
-              </FormField>
+              {visibleSttProviders.map((p) => (
+                <option key={p.value} value={p.value}>
+                  {t(p.labelKey)}
+                </option>
+              ))}
+            </select>
+          </FormField>
 
-              <FormField label={t('settings.customSttBaseUrl')}>
-                <input
-                  value={config.stt_custom_base_url}
-                  onChange={(e) => {
-                    updateConfig({ stt_custom_base_url: e.target.value })
-                    setSttTestStatus('idle')
-                    setSttLatencyMs(null)
-                    setTestErrorMessage(null)
-                  }}
-                  placeholder={t('settings.customSttBaseUrlPlaceholder')}
-                  className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
-                />
-              </FormField>
-
-              {modelField}
-              <div>
-                {sttDiagnostics && (
-                  <p
-                    className={`flex items-center gap-1.5 text-[11px] mt-1.5 min-w-0 ${
-                      sttDiagnostics.ready ? 'text-success' : 'text-text-tertiary'
-                    }`}
+          {isCloud ? (
+            <div className="border border-border rounded-[10px] px-3 py-3 space-y-2">
+              <div className="flex items-center gap-2 text-[13px]">
+                <Crown size={14} className="text-accent" />
+                <span className="text-text-primary font-medium">{t('settings.cloudSttPro')}</span>
+              </div>
+              {!user ? (
+                <p className="text-[12px] text-text-secondary">{t('settings.sttSignInHint')}</p>
+              ) : !hasCloudAccess ? (
+                <div className="space-y-2">
+                  <p className="text-[12px] text-text-secondary">{t('settings.sttUpgradeHint')}</p>
+                  <button
+                    type="button"
+                    onClick={goUpgrade}
+                    className="rounded-[8px] border border-accent bg-accent px-3 py-1.5 text-[12px] font-medium text-on-accent hover:bg-accent-hover"
                   >
-                    {sttDiagnostics.ready ? (
-                      <CheckCircle2 size={12} className="flex-shrink-0" />
-                    ) : (
-                      <XCircle size={12} className="flex-shrink-0" />
-                    )}
-                    <span className="flex-shrink-0">
-                      {sttDiagnostics.ready
-                        ? t('settings.localSttReady')
-                        : t('settings.localSttNeedsSetup')}
-                    </span>
-                    {sttDiagnostics.endpoint && (
-                      <>
-                        <span className="text-text-tertiary">·</span>
-                        <span className="truncate text-text-tertiary">
-                          {sttDiagnostics.endpoint}
-                        </span>
-                      </>
-                    )}
+                    {t('nav.upgrade')}
+                  </button>
+                </div>
+              ) : (
+                <p className="text-[12px] text-text-primary">{t('settings.sttProActive')}</p>
+              )}
+            </div>
+          ) : isLocal ? (
+            <div className="space-y-3">
+              <LocalModelCard
+                model={qwen3Model}
+                beforeStart={beforeLocalDownload}
+                selected={selectedLocalModel === LOCAL_MODEL_QWEN3}
+                onSelect={() => selectLocalModel(LOCAL_MODEL_QWEN3)}
+              />
+              <LocalModelCard
+                variant="firered"
+                model={fireRedModel}
+                beforeStart={beforeLocalDownload}
+                selected={selectedLocalModel === LOCAL_MODEL_FIRERED}
+                onSelect={() => selectLocalModel(LOCAL_MODEL_FIRERED)}
+              />
+              <details className="text-[13px]">
+                <summary className="cursor-pointer">{t('localModel.advanced')}</summary>
+                <label className="block mt-2 space-y-1">
+                  <span>{t('localModel.mirror')}</span>
+                  <input
+                    value={config.stt_local_model_mirror}
+                    onChange={(e) => updateConfig({ stt_local_model_mirror: e.target.value })}
+                    aria-invalid={mirrorInvalid}
+                    className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-text-primary"
+                  />
+                </label>
+                {mirrorInvalid && (
+                  <p role="alert" className="text-error">
+                    {t('localModel.errors.invalidMirror')}
                   </p>
                 )}
-              </div>
-            </>
-          )}
-
-          {!isCustomWhisper && !isAliyun && modelField}
-
-          {isVolcengineDoubao && (
-            <FormField label={t('settings.volcengineResourceId')}>
-              <select
-                aria-label={t('settings.volcengineResourceId')}
-                value={volcengineResourceId}
-                onChange={(e) => {
-                  updateConfig({ stt_volcengine_resource_id: e.target.value })
-                  setSttTestStatus('idle')
-                  setSttLatencyMs(null)
-                  setTestErrorMessage(null)
-                  setCredentialErrorMessage(null)
-                }}
-                className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+              </details>
+              <button
+                type="button"
+                onClick={handleTest}
+                disabled={!canTest || sttTestStatus === 'testing'}
+                className="px-4 py-2.5 bg-accent text-on-accent rounded-[10px] disabled:opacity-40"
               >
-                {VOLCENGINE_STT_RESOURCES.map((resource) => (
-                  <option key={resource.value} value={resource.value}>
-                    {t(resource.labelKey)}
-                  </option>
-                ))}
-              </select>
-            </FormField>
-          )}
-
-          {isAliyun && modelField}
-
-          {isAliyun && (
-            <FormField label={t('settings.aliyunQwenRegion')}>
-              <select
-                aria-label={t('settings.aliyunQwenRegion')}
-                value={config.stt_aliyun_qwen_region}
-                onChange={(e) => {
-                  updateConfig({
-                    stt_aliyun_qwen_region: e.target.value as typeof config.stt_aliyun_qwen_region,
-                  })
-                  setSttTestStatus('idle')
-                  setSttLatencyMs(null)
-                  setTestErrorMessage(null)
-                  setCredentialErrorMessage(null)
-                }}
-                className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
-              >
-                <option value="china-mainland">{t('settings.aliyunQwenRegionChina')}</option>
-                <option value="international">{t('settings.aliyunQwenRegionInternational')}</option>
-              </select>
-              <p className="text-[11px] text-text-tertiary mt-1.5">
-                {t('settings.aliyunQwenRegionHint')}
-              </p>
-            </FormField>
-          )}
-
-          {isAliyun && (
-            <FormField label={t('settings.aliyunWorkspaceId')}>
-              <input
-                aria-label={t('settings.aliyunWorkspaceId')}
-                value={config.stt_aliyun_workspace_id}
-                onChange={(e) => {
-                  updateConfig({ stt_aliyun_workspace_id: e.target.value })
-                  setSttTestStatus('idle')
-                  setSttLatencyMs(null)
-                  setTestErrorMessage(null)
-                }}
-                spellCheck={false}
-                autoComplete="off"
-                placeholder="llm-xxxxxxxx"
-                className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
-              />
-              <p className="text-[11px] text-text-tertiary mt-1.5">
-                {t('settings.aliyunWorkspaceIdHint')}
-              </p>
-            </FormField>
-          )}
-
-          <FormField
-            label={isCustomWhisper ? t('settings.customSttApiKeyOptional') : t('settings.apiKey')}
-          >
-            <div className="flex gap-2">
-              <input
-                type="password"
-                value={apiKeyDraft}
-                onChange={(e) => {
-                  setApiKeyDraft(e.target.value)
-                  persistSttCredential(e.target.value)
-                  setSttTestStatus('idle')
-                  setSttLatencyMs(null)
-                  setTestErrorMessage(null)
-                }}
-                onBlur={() => persistSttCredential(apiKeyDraft, 0)}
-                placeholder={t('settings.enterApiKey')}
-                className="flex-1 px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
-              />
-              {!searchable && (
+                {t('settings.test')}
+              </button>
+              {sttTestStatus === 'success' && sttLatencyMs !== null && (
+                <p role="status" className="text-success text-[12px]">
+                  {t('localModel.testSuccess', { ms: sttLatencyMs })}
+                </p>
+              )}
+              {(sttTestStatus === 'error' || testErrorMessage) && (
+                <p role="alert" className="text-error text-[12px]">
+                  {testErrorMessage || t('settings.connectionFailed')}
+                </p>
+              )}
+            </div>
+          ) : isAppleSpeech ? (
+            <FormField label={t('providers.stt.appleSpeech')}>
+              <div className="flex gap-2">
+                <div className="flex-1 px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary">
+                  <p
+                    className={`flex items-center gap-1.5 ${
+                      appleSpeechReady
+                        ? 'text-success'
+                        : appleSpeechUnavailable
+                          ? 'text-text-tertiary'
+                          : 'text-text-secondary'
+                    }`}
+                  >
+                    {appleSpeechReady ? (
+                      <CheckCircle2 size={13} className="flex-shrink-0" />
+                    ) : appleSpeechUnavailable ? (
+                      <XCircle size={13} className="flex-shrink-0" />
+                    ) : (
+                      <Loader2 size={13} className="flex-shrink-0 animate-spin" />
+                    )}
+                    <span>
+                      {appleSpeechReady
+                        ? t('settings.appleSpeechReady')
+                        : appleSpeechUnavailable
+                          ? t('settings.appleSpeechUnavailable')
+                          : t('settings.healthChecking')}
+                    </span>
+                  </p>
+                </div>
                 <button
                   onClick={handleTest}
                   disabled={!canTest || sttTestStatus === 'testing'}
@@ -1058,47 +864,251 @@ export function SttPane({
                   {sttTestStatus === 'testing' && <Loader2 size={14} className="animate-spin" />}
                   {t('settings.test')}
                 </button>
-              )}
-            </div>
-            {searchable && sttTestStatus === 'testing' && (
-              <p
-                className="flex items-center gap-1 text-[12px] text-text-secondary mt-2"
-                role="status"
-              >
-                <Loader2 size={13} className="animate-spin" /> {t('settings.healthChecking')}
-              </p>
-            )}
-            {sttTestStatus === 'success' && (
-              <p className="flex items-center gap-1 text-[12px] text-success mt-2">
-                <CheckCircle2 size={13} />{' '}
-                {searchable && searchedModelCount !== null
-                  ? t('settings.sttSearchTestSuccess', { count: searchedModelCount })
-                  : sttLatencyMs !== null
-                    ? `${sttLatencyMs}ms`
-                    : t('settings.connectionSuccess')}
-              </p>
-            )}
-            {(sttTestStatus === 'error' || testErrorMessage) && (
-              <div className="flex items-start gap-1 text-[12px] text-error mt-2">
-                <XCircle size={13} className="mt-[1px] flex-shrink-0" />
-                <span>{testErrorMessage || t('settings.connectionFailed')}</span>
               </div>
-            )}
-            {credentialErrorMessage ? (
-              <p className="text-[11px] text-error mt-1.5">
-                {t('settings.credentialSaveFailed', { details: credentialErrorMessage })}
-              </p>
-            ) : (
-              <p className="text-[11px] text-text-tertiary mt-1.5">{t('settings.storedLocally')}</p>
-            )}
-            {isVolcengineDoubao && (
-              <p className="text-[11px] text-text-tertiary mt-1.5">
-                {t('settings.volcengineSttKeyHint')}
-              </p>
-            )}
-          </FormField>
-        </>
-      )}
+              {sttTestStatus === 'success' && (
+                <p className="flex items-center gap-1 text-[12px] text-success mt-2">
+                  <CheckCircle2 size={13} />{' '}
+                  {sttLatencyMs !== null ? `${sttLatencyMs}ms` : t('settings.connectionSuccess')}
+                </p>
+              )}
+              {(sttTestStatus === 'error' || testErrorMessage) && (
+                <div className="flex items-start gap-1 text-[12px] text-error mt-2">
+                  <XCircle size={13} className="mt-[1px] flex-shrink-0" />
+                  <span>{testErrorMessage || t('settings.connectionFailed')}</span>
+                </div>
+              )}
+            </FormField>
+          ) : (
+            <>
+              {isCustomWhisper && (
+                <>
+                  <FormField label={t('settings.customSttPreset')}>
+                    <select
+                      value={config.stt_custom_preset}
+                      onChange={(e) => {
+                        const preset = e.target.value as typeof config.stt_custom_preset
+                        const selected = CUSTOM_STT_PRESETS.find((p) => p.value === preset)
+                        const hasDefaults = selected && 'baseUrl' in selected && 'model' in selected
+                        updateConfig({
+                          stt_custom_preset: preset,
+                          ...(hasDefaults
+                            ? {
+                                stt_custom_base_url: selected.baseUrl,
+                                stt_custom_model: selected.model,
+                              }
+                            : {}),
+                        })
+                        setSttTestStatus('idle')
+                        setSttLatencyMs(null)
+                        setTestErrorMessage(null)
+                      }}
+                      className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+                    >
+                      {CUSTOM_STT_PRESETS.map((preset) => (
+                        <option key={preset.value} value={preset.value}>
+                          {t(preset.labelKey)}
+                        </option>
+                      ))}
+                    </select>
+                  </FormField>
+
+                  <FormField label={t('settings.customSttBaseUrl')}>
+                    <input
+                      value={config.stt_custom_base_url}
+                      onChange={(e) => {
+                        updateConfig({ stt_custom_base_url: e.target.value })
+                        setSttTestStatus('idle')
+                        setSttLatencyMs(null)
+                        setTestErrorMessage(null)
+                      }}
+                      placeholder={t('settings.customSttBaseUrlPlaceholder')}
+                      className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+                    />
+                  </FormField>
+
+                  {modelField}
+                  <div>
+                    {sttDiagnostics && (
+                      <p
+                        className={`flex items-center gap-1.5 text-[11px] mt-1.5 min-w-0 ${
+                          sttDiagnostics.ready ? 'text-success' : 'text-text-tertiary'
+                        }`}
+                      >
+                        {sttDiagnostics.ready ? (
+                          <CheckCircle2 size={12} className="flex-shrink-0" />
+                        ) : (
+                          <XCircle size={12} className="flex-shrink-0" />
+                        )}
+                        <span className="flex-shrink-0">
+                          {sttDiagnostics.ready
+                            ? t('settings.localSttReady')
+                            : t('settings.localSttNeedsSetup')}
+                        </span>
+                        {sttDiagnostics.endpoint && (
+                          <>
+                            <span className="text-text-tertiary">·</span>
+                            <span className="truncate text-text-tertiary">
+                              {sttDiagnostics.endpoint}
+                            </span>
+                          </>
+                        )}
+                      </p>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {!isCustomWhisper && !isAliyun && modelField}
+
+              {isVolcengineDoubao && (
+                <FormField label={t('settings.volcengineResourceId')}>
+                  <select
+                    aria-label={t('settings.volcengineResourceId')}
+                    value={volcengineResourceId}
+                    onChange={(e) => {
+                      updateConfig({ stt_volcengine_resource_id: e.target.value })
+                      setSttTestStatus('idle')
+                      setSttLatencyMs(null)
+                      setTestErrorMessage(null)
+                      setCredentialErrorMessage(null)
+                    }}
+                    className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+                  >
+                    {VOLCENGINE_STT_RESOURCES.map((resource) => (
+                      <option key={resource.value} value={resource.value}>
+                        {t(resource.labelKey)}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+              )}
+
+              {isAliyun && modelField}
+
+              {isAliyun && (
+                <FormField label={t('settings.aliyunQwenRegion')}>
+                  <select
+                    aria-label={t('settings.aliyunQwenRegion')}
+                    value={config.stt_aliyun_qwen_region}
+                    onChange={(e) => {
+                      updateConfig({
+                        stt_aliyun_qwen_region: e.target
+                          .value as typeof config.stt_aliyun_qwen_region,
+                      })
+                      setSttTestStatus('idle')
+                      setSttLatencyMs(null)
+                      setTestErrorMessage(null)
+                      setCredentialErrorMessage(null)
+                    }}
+                    className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+                  >
+                    <option value="china-mainland">{t('settings.aliyunQwenRegionChina')}</option>
+                    <option value="international">
+                      {t('settings.aliyunQwenRegionInternational')}
+                    </option>
+                  </select>
+                  <p className="text-[11px] text-text-tertiary mt-1.5">
+                    {t('settings.aliyunQwenRegionHint')}
+                  </p>
+                </FormField>
+              )}
+
+              {isAliyun && (
+                <FormField label={t('settings.aliyunWorkspaceId')}>
+                  <input
+                    aria-label={t('settings.aliyunWorkspaceId')}
+                    value={config.stt_aliyun_workspace_id}
+                    onChange={(e) => {
+                      updateConfig({ stt_aliyun_workspace_id: e.target.value })
+                      setSttTestStatus('idle')
+                      setSttLatencyMs(null)
+                      setTestErrorMessage(null)
+                    }}
+                    spellCheck={false}
+                    autoComplete="off"
+                    placeholder="llm-xxxxxxxx"
+                    className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+                  />
+                  <p className="text-[11px] text-text-tertiary mt-1.5">
+                    {t('settings.aliyunWorkspaceIdHint')}
+                  </p>
+                </FormField>
+              )}
+
+              <FormField
+                label={
+                  isCustomWhisper ? t('settings.customSttApiKeyOptional') : t('settings.apiKey')
+                }
+              >
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    value={apiKeyDraft}
+                    onChange={(e) => {
+                      setApiKeyDraft(e.target.value)
+                      persistSttCredential(e.target.value)
+                      setSttTestStatus('idle')
+                      setSttLatencyMs(null)
+                      setTestErrorMessage(null)
+                    }}
+                    onBlur={() => persistSttCredential(apiKeyDraft, 0)}
+                    placeholder={t('settings.enterApiKey')}
+                    className="flex-1 px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+                  />
+                  {!searchable && (
+                    <button
+                      onClick={handleTest}
+                      disabled={!canTest || sttTestStatus === 'testing'}
+                      className="px-4 py-2.5 bg-accent text-on-accent rounded-[10px] text-[13px] border-none cursor-pointer hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5"
+                    >
+                      {sttTestStatus === 'testing' && (
+                        <Loader2 size={14} className="animate-spin" />
+                      )}
+                      {t('settings.test')}
+                    </button>
+                  )}
+                </div>
+                {searchable && sttTestStatus === 'testing' && (
+                  <p
+                    className="flex items-center gap-1 text-[12px] text-text-secondary mt-2"
+                    role="status"
+                  >
+                    <Loader2 size={13} className="animate-spin" /> {t('settings.healthChecking')}
+                  </p>
+                )}
+                {sttTestStatus === 'success' && (
+                  <p className="flex items-center gap-1 text-[12px] text-success mt-2">
+                    <CheckCircle2 size={13} />{' '}
+                    {searchable && searchedModelCount !== null
+                      ? t('settings.sttSearchTestSuccess', { count: searchedModelCount })
+                      : sttLatencyMs !== null
+                        ? `${sttLatencyMs}ms`
+                        : t('settings.connectionSuccess')}
+                  </p>
+                )}
+                {(sttTestStatus === 'error' || testErrorMessage) && (
+                  <div className="flex items-start gap-1 text-[12px] text-error mt-2">
+                    <XCircle size={13} className="mt-[1px] flex-shrink-0" />
+                    <span>{testErrorMessage || t('settings.connectionFailed')}</span>
+                  </div>
+                )}
+                {credentialErrorMessage ? (
+                  <p className="text-[11px] text-error mt-1.5">
+                    {t('settings.credentialSaveFailed', { details: credentialErrorMessage })}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-text-tertiary mt-1.5">
+                    {t('settings.storedLocally')}
+                  </p>
+                )}
+                {isVolcengineDoubao && (
+                  <p className="text-[11px] text-text-tertiary mt-1.5">
+                    {t('settings.volcengineSttKeyHint')}
+                  </p>
+                )}
+              </FormField>
+            </>
+          )}
         </>
       )}
 
@@ -1125,79 +1135,81 @@ export function SttPane({
           </FormField>
 
           <FormField label={t('settings.maxRecordingDuration')}>
-        {recordingLimit ? (
-          <div className="space-y-2">
-            <select
-              aria-label={t('settings.maxRecordingDuration')}
-              value={recordingDurationValue}
-              onChange={(event) => handleRecordingDurationChange(event.target.value)}
-              className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
-            >
-              <option value="auto">
-                {t('recordingLimits.auto', {
-                  duration: formatRecordingDuration(
-                    recordingLimit.capability.recommendedMaxSeconds,
-                    t,
-                  ),
-                })}
-              </option>
-              {availableRecordingPresets.map((seconds) => (
-                <option key={seconds} value={seconds}>
-                  {formatRecordingDuration(seconds, t)}
-                </option>
-              ))}
-              {canEnterCustomDuration && (
-                <option value="custom">{t('recordingLimits.numericEntry')}</option>
-              )}
-            </select>
-
-            {showCustomDurationEntry && (
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="custom-recording-duration"
-                  className="block text-[12px] font-medium text-text-secondary"
+            {recordingLimit ? (
+              <div className="space-y-2">
+                <select
+                  aria-label={t('settings.maxRecordingDuration')}
+                  value={recordingDurationValue}
+                  onChange={(event) => handleRecordingDurationChange(event.target.value)}
+                  className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
                 >
-                  {t('recordingLimits.customDuration')}
-                </label>
-                <div className="flex items-center rounded-[10px] border border-border bg-bg-secondary transition-colors focus-within:border-border-focus">
-                  <input
-                    id="custom-recording-duration"
-                    aria-label={t('recordingLimits.customDuration')}
-                    type="number"
-                    min={MIN_CUSTOM_RECORDING_SECONDS}
-                    max={recordingLimit.capability.hardMaxSeconds}
-                    step={1}
-                    value={config.custom_recording_limit_seconds}
-                    onChange={(event) => {
-                      const seconds = Number(event.target.value)
-                      if (Number.isFinite(seconds) && seconds >= 0) {
-                        commitPreference({ custom_recording_limit_seconds: Math.floor(seconds) })
-                      }
-                    }}
-                    className="min-w-0 flex-1 bg-transparent px-3 py-2.5 text-[13px] text-text-primary outline-none"
-                  />
-                  <span className="pr-3 text-[12px] text-text-secondary" aria-hidden="true">
-                    {t('recordingLimits.secondsUnit')}
-                  </span>
-                </div>
-              </div>
-            )}
+                  <option value="auto">
+                    {t('recordingLimits.auto', {
+                      duration: formatRecordingDuration(
+                        recordingLimit.capability.recommendedMaxSeconds,
+                        t,
+                      ),
+                    })}
+                  </option>
+                  {availableRecordingPresets.map((seconds) => (
+                    <option key={seconds} value={seconds}>
+                      {formatRecordingDuration(seconds, t)}
+                    </option>
+                  ))}
+                  {canEnterCustomDuration && (
+                    <option value="custom">{t('recordingLimits.numericEntry')}</option>
+                  )}
+                </select>
 
-            {recordingLimitHelper && (
-              <p className="text-[12px] text-text-secondary">{recordingLimitHelper}</p>
+                {showCustomDurationEntry && (
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="custom-recording-duration"
+                      className="block text-[12px] font-medium text-text-secondary"
+                    >
+                      {t('recordingLimits.customDuration')}
+                    </label>
+                    <div className="flex items-center rounded-[10px] border border-border bg-bg-secondary transition-colors focus-within:border-border-focus">
+                      <input
+                        id="custom-recording-duration"
+                        aria-label={t('recordingLimits.customDuration')}
+                        type="number"
+                        min={MIN_CUSTOM_RECORDING_SECONDS}
+                        max={recordingLimit.capability.hardMaxSeconds}
+                        step={1}
+                        value={config.custom_recording_limit_seconds}
+                        onChange={(event) => {
+                          const seconds = Number(event.target.value)
+                          if (Number.isFinite(seconds) && seconds >= 0) {
+                            commitPreference({
+                              custom_recording_limit_seconds: Math.floor(seconds),
+                            })
+                          }
+                        }}
+                        className="min-w-0 flex-1 bg-transparent px-3 py-2.5 text-[13px] text-text-primary outline-none"
+                      />
+                      <span className="pr-3 text-[12px] text-text-secondary" aria-hidden="true">
+                        {t('recordingLimits.secondsUnit')}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {recordingLimitHelper && (
+                  <p className="text-[12px] text-text-secondary">{recordingLimitHelper}</p>
+                )}
+                {config.recording_limit_mode === 'custom' &&
+                  recordingLimit.requestedSeconds !== recordingLimit.effectiveMaxSeconds && (
+                    <p className="text-[12px] text-text-primary">
+                      {t('recordingLimits.corrected', {
+                        duration: formatRecordingDuration(recordingLimit.effectiveMaxSeconds, t),
+                      })}
+                    </p>
+                  )}
+              </div>
+            ) : (
+              <p className="text-[12px] text-text-tertiary">{t('recordingLimits.loading')}</p>
             )}
-            {config.recording_limit_mode === 'custom' &&
-              recordingLimit.requestedSeconds !== recordingLimit.effectiveMaxSeconds && (
-                <p className="text-[12px] text-text-primary">
-                  {t('recordingLimits.corrected', {
-                    duration: formatRecordingDuration(recordingLimit.effectiveMaxSeconds, t),
-                  })}
-                </p>
-              )}
-          </div>
-        ) : (
-          <p className="text-[12px] text-text-tertiary">{t('recordingLimits.loading')}</p>
-        )}
           </FormField>
         </>
       )}

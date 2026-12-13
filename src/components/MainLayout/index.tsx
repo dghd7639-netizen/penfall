@@ -52,7 +52,10 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
           </div>
         </div>
 
-        <nav className="flex-1 px-2.5 space-y-4 overflow-y-auto" aria-label={t('nav.mainNavigation')}>
+        <nav
+          className="flex-1 px-2.5 space-y-4 overflow-y-auto"
+          aria-label={t('nav.mainNavigation')}
+        >
           <div className="space-y-0.5">
             <p className="px-2.5 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-text-tertiary">
               {t('nav.workspaceGroup')}

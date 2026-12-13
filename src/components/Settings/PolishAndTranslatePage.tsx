@@ -259,9 +259,9 @@ export function PolishAndTranslatePage() {
 
   const showBrowserAccessHint = Boolean(
     config.polish_enabled &&
-      config.context_adaptation_enabled &&
-      lastContext?.profileId === 'general.browser' &&
-      lastContext.browserAccessStatus === 'needs_permission',
+    config.context_adaptation_enabled &&
+    lastContext?.profileId === 'general.browser' &&
+    lastContext.browserAccessStatus === 'needs_permission',
   )
 
   const translateBindings =
@@ -269,15 +269,12 @@ export function PolishAndTranslatePage() {
   const primaryTranslateShortcut =
     translateBindings.length > 0 ? formatShortcutBinding(translateBindings[0]) : null
 
-  const mainLlmLabel =
-    LLM_PROVIDERS.find((item) => item.value === config.llm_provider)?.labelKey
+  const mainLlmLabel = LLM_PROVIDERS.find((item) => item.value === config.llm_provider)?.labelKey
   const mainProviderName = mainLlmLabel ? t(mainLlmLabel) : config.llm_provider
   const fallbackLlmLabel = config.llm_fallback_provider
     ? LLM_PROVIDERS.find((item) => item.value === config.llm_fallback_provider)?.labelKey
     : undefined
-  const fallbackProviderName = fallbackLlmLabel
-    ? t(fallbackLlmLabel)
-    : config.llm_fallback_provider
+  const fallbackProviderName = fallbackLlmLabel ? t(fallbackLlmLabel) : config.llm_fallback_provider
 
   return (
     <div className="space-y-6">
@@ -308,9 +305,7 @@ export function PolishAndTranslatePage() {
             </div>
 
             <div className="px-4 py-3.5">
-              <SkipPolishSetting
-                onCommit={(patch) => void saveImmediateConfigPatch(patch)}
-              />
+              <SkipPolishSetting onCommit={(patch) => void saveImmediateConfigPatch(patch)} />
             </div>
 
             <div>
@@ -526,9 +521,7 @@ export function PolishAndTranslatePage() {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[13.5px] font-semibold text-text-primary truncate">
-                {config.llm_model
-                  ? `${mainProviderName} · ${config.llm_model}`
-                  : mainProviderName}
+                {config.llm_model ? `${mainProviderName} · ${config.llm_model}` : mainProviderName}
               </span>
               {engineReady !== null && (
                 <span
