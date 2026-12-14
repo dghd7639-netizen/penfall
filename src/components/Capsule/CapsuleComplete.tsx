@@ -19,15 +19,18 @@ export function CapsuleComplete() {
   }, [resetRecording, setPipelineState])
 
   return (
-    <motion.div className="relative z-10 flex items-center gap-1.5 h-9 px-3">
+    <motion.div className="relative z-10 flex items-center justify-center gap-1.5 h-9 px-3">
       <motion.div
-        initial={{ scale: 0, opacity: 0 }}
+        initial={{ scale: 0.5, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
         transition={spring.smooth}
+        className="flex items-center justify-center"
       >
-        <Check size={14} className="text-white" />
+        <Check size={14} strokeWidth={2.5} className="text-success" />
       </motion.div>
-      <span className="text-[11px] text-white font-medium">{t('capsule.done')}</span>
+      <span className="text-[11.5px] text-white/95 font-medium tracking-tight">
+        {t('capsule.done')}
+      </span>
     </motion.div>
   )
 }

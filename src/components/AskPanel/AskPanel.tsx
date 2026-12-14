@@ -337,16 +337,16 @@ export function AskPanel({ embedded = false, showHeader = true, title = 'Ask' }:
             ? t('ask.searchOpened', { provider: result.searchProvider })
             : t('ask.questionLabel')
   const copyAction = canCopyAnswer ? (
-    <div className="flex shrink-0 items-center gap-2">
-      {copied && <span className="text-[11px] text-success">{t('ask.copied')}</span>}
+    <div className="flex shrink-0 items-center gap-1.5">
+      {copied && <span className="text-[11px] font-medium text-success">{t('ask.copied')}</span>}
       <button
         type="button"
         aria-label={t('ask.copyAnswer')}
         title={t('ask.copyAnswer')}
         onClick={copyAnswer}
-        className="flex h-7 w-7 items-center justify-center rounded-[6px] border border-border bg-bg-secondary text-text-tertiary transition-colors hover:border-border-focus hover:text-accent cursor-pointer"
+        className="flex h-7 w-7 items-center justify-center rounded-[7px] border-none bg-bg-secondary text-text-secondary transition-colors hover:bg-bg-tertiary hover:text-text-primary cursor-pointer"
       >
-        {copied ? <Check size={13} /> : <Copy size={13} />}
+        {copied ? <Check size={13} className="text-success" /> : <Copy size={13} />}
       </button>
     </div>
   ) : null
@@ -357,10 +357,10 @@ export function AskPanel({ embedded = false, showHeader = true, title = 'Ask' }:
       aria-label={dictationState === 'recording' ? t('ask.stopAndAsk') : t('ask.recordQuestion')}
       onClick={toggleDictation}
       disabled={loading && dictationState !== 'recording'}
-      className={`h-11 rounded-full border px-4 text-[13px] font-medium cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 flex items-center gap-2 transition-colors ${
+      className={`h-11 rounded-[10px] border-none px-3.5 text-[13px] font-medium cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 flex items-center gap-2.5 transition-colors ${
         capsuleActive
-          ? 'bg-accent text-on-accent border-accent shadow-sm'
-          : 'bg-bg-secondary text-text-primary border-border hover:border-border-focus'
+          ? 'bg-accent text-on-accent shadow-sm'
+          : 'bg-bg-secondary text-text-primary hover:bg-bg-tertiary'
       }`}
     >
       {dictationState === 'processing' ? (
@@ -371,16 +371,16 @@ export function AskPanel({ embedded = false, showHeader = true, title = 'Ask' }:
         <Mic size={14} />
       )}
       <span className="flex-1 text-left">
-        <span className="block text-[13px]">{t('ask.voiceQuestion')}</span>
+        <span className="block text-[13px] leading-snug">{t('ask.voiceQuestion')}</span>
         <span
           className={`block text-[11px] font-normal ${
-            capsuleActive ? 'text-white/70' : 'text-text-tertiary'
+            capsuleActive ? 'opacity-75' : 'text-text-tertiary'
           }`}
         >
           {capsuleLabel}
         </span>
       </span>
-      {dictationState === 'recording' && <Square size={13} />}
+      {dictationState === 'recording' && <Square size={12} />}
     </button>
   )
   const standaloneCloseButton = (
@@ -389,7 +389,7 @@ export function AskPanel({ embedded = false, showHeader = true, title = 'Ask' }:
       aria-label={t('onboarding.layout.close')}
       title={t('onboarding.layout.close')}
       onClick={() => dismissStandalone(true)}
-      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border/70 bg-bg-primary/80 text-text-tertiary transition-colors hover:border-border-focus hover:text-text-primary"
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border-none bg-transparent text-text-tertiary cursor-pointer transition-colors hover:bg-[var(--color-row-hover)] hover:text-text-primary"
     >
       <X size={14} />
     </button>
@@ -413,14 +413,14 @@ export function AskPanel({ embedded = false, showHeader = true, title = 'Ask' }:
         <section
           data-testid="ask-floating-note"
           onMouseDown={startStandaloneDrag}
-          className="flex max-h-[calc(100vh-24px)] w-full flex-col overflow-hidden rounded-[18px] border border-border/80 bg-bg-primary/95 shadow-[0_4px_14px_rgba(15,23,42,0.08)] backdrop-blur"
+          className="flex max-h-[calc(100vh-24px)] w-full flex-col overflow-hidden rounded-[14px] bg-[var(--color-popover)] backdrop-blur-xl shadow-[var(--shadow-popover)]"
         >
-          <div className="flex min-h-0 flex-col gap-2.5 p-3">
+          <div className="flex min-h-0 flex-col gap-2.5 p-3.5">
             {!resultText && (
-              <div className="flex items-center justify-between gap-2 px-1">
+              <div className="flex items-center justify-between gap-2 px-0.5">
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className="h-2 w-2 rounded-full bg-text-tertiary/50" />
-                  <span className="truncate text-[12px] font-medium text-text-primary">
+                  <span className="h-[5px] w-[5px] rounded-full bg-text-tertiary/45" />
+                  <span className="truncate text-[12.5px] font-semibold tracking-tight text-text-primary">
                     {displayTitle}
                   </span>
                 </div>
@@ -429,14 +429,14 @@ export function AskPanel({ embedded = false, showHeader = true, title = 'Ask' }:
             )}
             {resultText && (
               <>
-                <div className="flex items-center justify-between gap-2 px-1">
+                <div className="flex items-center justify-between gap-2 px-0.5">
                   <div className="flex min-w-0 items-center gap-2">
                     <span
-                      className={`h-2 w-2 rounded-full ${
-                        error ? 'bg-error' : 'bg-text-tertiary/50'
+                      className={`h-[5px] w-[5px] rounded-full shrink-0 ${
+                        error ? 'bg-error' : 'bg-success'
                       }`}
                     />
-                    <span className="truncate text-[12px] font-medium text-text-primary">
+                    <span className="truncate text-[12.5px] font-semibold tracking-tight text-text-primary">
                       {displayTitle}
                     </span>
                     {result && (
@@ -445,19 +445,19 @@ export function AskPanel({ embedded = false, showHeader = true, title = 'Ask' }:
                       </span>
                     )}
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-1">
                     {copyAction}
                     {standaloneCloseButton}
                   </div>
                 </div>
-                <div className="min-h-0 overflow-y-auto rounded-[12px] border border-border bg-bg-secondary/65 px-3 py-2">
+                <div className="min-h-0 overflow-y-auto rounded-[10px] bg-bg-secondary/75 px-3.5 py-2.5">
                   {result && !error && result.output !== 'openedSearch' && (
-                    <p className="mb-2 text-[12px] leading-5 text-text-secondary">
+                    <p className="mb-2 text-[12px] leading-relaxed text-text-tertiary">
                       {result.question}
                     </p>
                   )}
                   <p
-                    className={`whitespace-pre-wrap text-[13px] leading-5 ${
+                    className={`whitespace-pre-wrap text-[13px] leading-relaxed select-text ${
                       error ? 'text-error' : 'text-text-primary'
                     }`}
                   >
@@ -474,15 +474,15 @@ export function AskPanel({ embedded = false, showHeader = true, title = 'Ask' }:
 
   return (
     <div
-      className={`${embedded ? 'w-full' : 'h-screen w-screen'} bg-bg-primary text-text-primary flex flex-col`}
+      className={`${embedded ? 'w-full' : 'h-screen w-screen'} bg-[var(--color-bg-canvas)] text-text-primary flex flex-col`}
     >
       {showHeader && (
-        <div className="flex items-center justify-between border-b border-border px-3 py-2">
-          <span className="text-[13px] font-medium">{displayTitle}</span>
+        <div className="flex items-center justify-between border-b border-border px-3.5 py-2.5">
+          <span className="text-[13px] font-semibold tracking-tight">{displayTitle}</span>
         </div>
       )}
 
-      <div className={`${embedded ? 'p-3' : 'flex-1 min-h-0 p-3'} flex flex-col gap-3`}>
+      <div className={`${embedded ? 'p-3' : 'flex-1 min-h-0 p-3.5'} flex flex-col gap-3`}>
         {voiceButton}
 
         <p className="text-[11px] text-text-tertiary -mt-1">
@@ -490,7 +490,7 @@ export function AskPanel({ embedded = false, showHeader = true, title = 'Ask' }:
         </p>
 
         {resultText && (
-          <div className="min-h-0 flex-1 overflow-y-auto rounded-[8px] border border-border bg-bg-secondary px-3 py-2">
+          <div className="min-h-0 flex-1 overflow-y-auto rounded-[10px] bg-bg-secondary px-3.5 py-2.5">
             {canCopyAnswer && (
               <div className="mb-2 flex items-center justify-between gap-2">
                 {result && (
@@ -500,10 +500,12 @@ export function AskPanel({ embedded = false, showHeader = true, title = 'Ask' }:
               </div>
             )}
             {result && !error && result.output !== 'openedSearch' && (
-              <p className="mb-2 text-[12px] leading-5 text-text-secondary">{result.question}</p>
+              <p className="mb-2 text-[12px] leading-relaxed text-text-tertiary">
+                {result.question}
+              </p>
             )}
             <p
-              className={`text-[13px] leading-5 whitespace-pre-wrap ${
+              className={`text-[13px] leading-relaxed whitespace-pre-wrap select-text ${
                 error ? 'text-error' : 'text-text-primary'
               }`}
             >

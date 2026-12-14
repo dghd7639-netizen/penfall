@@ -240,20 +240,28 @@ html.macos-vibrancy.dark {
 }
 
 .dark .jelly-capsule {
-  background: rgba(28, 28, 32, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(30, 30, 32, 0.88);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 3px 8px rgba(0, 0, 0, 0.34),
-    0 1px 2px rgba(0, 0, 0, 0.22);
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.1),
+    0 3px 8px rgba(0, 0, 0, 0.36),
+    0 1px 2px rgba(0, 0, 0, 0.24);
+}
+.dark .jelly-capsule:hover {
+  background: rgba(38, 38, 41, 0.92);
+  border-color: rgba(255, 255, 255, 0.2);
 }
 
 .dark .jelly-capsule-error {
-  background: linear-gradient(180deg, rgba(34, 17, 19, 0.97) 0%, rgba(20, 12, 13, 0.98) 100%);
-  border: 1px solid rgba(255, 69, 58, 0.42);
+  background: rgba(28, 15, 17, 0.92);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  backdrop-filter: blur(22px) saturate(1.4);
+  border: 0.5px solid rgba(255, 69, 58, 0.42);
   box-shadow:
-    inset 0 1px 0 rgba(255, 110, 100, 0.14),
-    0 3px 8px rgba(0, 0, 0, 0.34);
+    inset 0 0.5px 0 rgba(255, 110, 100, 0.14),
+    0 3px 8px rgba(0, 0, 0, 0.36);
 }
 
 .dark .capsule-shimmer::after {
@@ -386,60 +394,76 @@ html.macos-vibrancy.dark {
   color: var(--color-on-accent) !important;
 }
 
-/* ─── Capsule — refined porcelain / graphite idle orb (shadow <= 11px for 12px window margin) ─── */
+/* ─── Capsule — quiet-luxury frosted porcelain / graphite orb (shadow <= 11px for 12px margin) ─── */
 .jelly-capsule {
   position: relative;
-  background: rgba(255, 255, 255, 0.94);
+  background: rgba(255, 255, 255, 0.88);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
   border-radius: 9999px;
-  border: 1px solid rgba(0, 0, 0, 0.09);
+  border: 0.5px solid rgba(0, 0, 0, 0.08);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.95),
     0 3px 8px rgba(0, 0, 0, 0.1),
-    0 1px 2px rgba(0, 0, 0, 0.06);
+    0 1px 2px rgba(0, 0, 0, 0.05);
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease;
   overflow: hidden;
 }
+.jelly-capsule:hover {
+  background: rgba(255, 255, 255, 0.95);
+  border-color: rgba(0, 0, 0, 0.13);
+}
 
-/* ─── Capsule — recording / processing active (obsidian pill) ─── */
+/* ─── Capsule — recording / processing active (frosted obsidian pill) ─── */
 .jelly-capsule-active {
   position: relative;
-  background: linear-gradient(180deg, rgba(24, 24, 27, 0.97) 0%, rgba(15, 15, 18, 0.98) 100%);
+  background: rgba(18, 18, 20, 0.91);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  backdrop-filter: blur(22px) saturate(1.5);
   border-radius: 9999px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 0.5px solid rgba(255, 255, 255, 0.14);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.14),
     0 3px 8px rgba(0, 0, 0, 0.24),
-    0 1px 3px rgba(0, 0, 0, 0.16);
+    0 1px 2px rgba(0, 0, 0, 0.14);
   overflow: hidden;
 }
 
 /* ─── Capsule — unified obsidian-crimson error state ─── */
 .jelly-capsule-error {
   position: relative;
-  background: linear-gradient(180deg, rgba(34, 17, 19, 0.97) 0%, rgba(20, 12, 13, 0.98) 100%);
+  background: rgba(28, 15, 17, 0.92);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  backdrop-filter: blur(22px) saturate(1.4);
   border-radius: 9999px;
-  border: 1px solid rgba(255, 69, 58, 0.42);
+  border: 0.5px solid rgba(255, 69, 58, 0.4);
   box-shadow:
-    inset 0 1px 0 rgba(255, 110, 100, 0.14),
-    0 3px 8px rgba(0, 0, 0, 0.25),
-    0 1px 3px rgba(0, 0, 0, 0.14);
+    inset 0 0.5px 0 rgba(255, 110, 100, 0.14),
+    0 3px 8px rgba(0, 0, 0, 0.24),
+    0 1px 2px rgba(0, 0, 0, 0.14);
   overflow: hidden;
 }
 
-/* ─── Capsule Popover — crisp native floating menu (shadow <= 11px) ─── */
+/* ─── Capsule Popover — crisp frosted native floating menu (shadow <= 11px) ─── */
 .capsule-popover {
-  background: rgba(255, 255, 255, 0.96);
-  border: 1px solid rgba(0, 0, 0, 0.09);
-  border-radius: 11px;
+  background: var(--color-popover);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  backdrop-filter: blur(24px) saturate(1.4);
+  border: 0.5px solid var(--color-border-strong);
+  border-radius: 12px;
   box-shadow:
-    0 4px 7px rgba(0, 0, 0, 0.12),
+    0 4px 8px rgba(0, 0, 0, 0.12),
     0 1px 2px rgba(0, 0, 0, 0.06);
 }
 .dark .capsule-popover {
-  background: rgba(47, 47, 47, 0.96);
-  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: var(--color-popover);
+  border: 0.5px solid rgba(255, 255, 255, 0.12);
   box-shadow:
-    0 4px 7px rgba(0, 0, 0, 0.42),
-    0 1px 2px rgba(0, 0, 0, 0.25);
+    0 4px 8px rgba(0, 0, 0, 0.44),
+    0 1px 2px rgba(0, 0, 0, 0.26);
 }
 
 /* ─── Jelly Surface Flat — no border-radius, for sidebars ─── */

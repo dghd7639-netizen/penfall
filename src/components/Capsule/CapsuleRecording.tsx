@@ -42,9 +42,9 @@ export function CapsuleRecording() {
         disabled={busy}
         aria-label={t('capsule.cancelRecording')}
         title={t('capsule.cancelRecording')}
-        className="flex items-center justify-center shrink-0 w-7 h-7 rounded-full text-white/80 hover:text-white bg-white/15 hover:bg-white/25 border-none cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-white"
+        className="flex items-center justify-center shrink-0 w-7 h-7 rounded-full text-white/75 hover:text-white bg-white/10 hover:bg-white/20 active:scale-90 border-none cursor-pointer transition-all disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-white"
       >
-        <X size={16} />
+        <X size={14} strokeWidth={2.2} />
       </button>
       <div
         className="flex-1 min-w-0 flex justify-center cursor-grab active:cursor-grabbing"
@@ -60,9 +60,9 @@ export function CapsuleRecording() {
         disabled={busy}
         aria-label={t('capsule.finishRecording')}
         title={t('capsule.finishRecording')}
-        className="flex items-center justify-center shrink-0 w-7 h-7 rounded-full text-neutral-950 bg-white/90 hover:bg-white border-none cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-white"
+        className="flex items-center justify-center shrink-0 w-7 h-7 rounded-full text-neutral-950 bg-white/95 hover:bg-white active:scale-90 border-none cursor-pointer transition-all disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-white"
       >
-        <Check size={18} />
+        <Check size={15} strokeWidth={2.4} />
       </button>
     </motion.div>
   )

@@ -84,7 +84,7 @@ export function CapsuleContextMenu({ onClose }: Props) {
             onClose()
           }}
           role="menuitem"
-          className="flex items-center gap-2.5 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-bg-secondary transition-colors bg-transparent border-none cursor-pointer text-left"
+          className="flex items-center gap-2.5 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-[var(--color-sidebar-hover)] transition-colors bg-transparent border-none cursor-pointer text-left"
         >
           <AppWindow size={13.5} className="text-text-secondary shrink-0" />
           {t('capsule.menu.openMainWindow')}
@@ -98,7 +98,7 @@ export function CapsuleContextMenu({ onClose }: Props) {
           role="menuitemcheckbox"
           aria-checked={config.polish_enabled}
           onClick={() => void persistPatch({ polish_enabled: !config.polish_enabled })}
-          className="flex items-center justify-between gap-2 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-bg-secondary transition-colors bg-transparent border-none cursor-pointer text-left"
+          className="flex items-center justify-between gap-2 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-[var(--color-sidebar-hover)] transition-colors bg-transparent border-none cursor-pointer text-left"
         >
           <span className="flex items-center gap-2.5 min-w-0">
             <Sparkles size={13.5} className="text-text-secondary shrink-0" />
@@ -148,7 +148,7 @@ export function CapsuleContextMenu({ onClose }: Props) {
           role="menuitemcheckbox"
           aria-checked={config.translate_enabled}
           onClick={() => void persistPatch({ translate_enabled: !config.translate_enabled })}
-          className="flex items-center justify-between gap-2 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-bg-secondary transition-colors bg-transparent border-none cursor-pointer text-left"
+          className="flex items-center justify-between gap-2 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-[var(--color-sidebar-hover)] transition-colors bg-transparent border-none cursor-pointer text-left"
         >
           <span className="flex items-center gap-2.5 min-w-0">
             <Languages size={13.5} className="text-text-secondary shrink-0" />
@@ -202,7 +202,7 @@ export function CapsuleContextMenu({ onClose }: Props) {
             onClose()
           }}
           role="menuitem"
-          className="flex items-center gap-2.5 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-bg-secondary transition-colors bg-transparent border-none cursor-pointer text-left"
+          className="flex items-center gap-2.5 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-[var(--color-sidebar-hover)] transition-colors bg-transparent border-none cursor-pointer text-left"
         >
           {capsuleAutoHide ? (
             <Eye size={13.5} className="text-text-secondary shrink-0" />
@@ -219,7 +219,7 @@ export function CapsuleContextMenu({ onClose }: Props) {
             onClose()
           }}
           role="menuitem"
-          className="flex items-center gap-2.5 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-bg-secondary transition-colors bg-transparent border-none cursor-pointer text-left"
+          className="flex items-center gap-2.5 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-[var(--color-sidebar-hover)] transition-colors bg-transparent border-none cursor-pointer text-left"
         >
           <Settings size={13.5} className="text-text-secondary shrink-0" />
           {t('capsule.menu.settings')}
@@ -232,7 +232,7 @@ export function CapsuleContextMenu({ onClose }: Props) {
             onClose()
           }}
           role="menuitem"
-          className="flex items-center gap-2.5 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-bg-secondary transition-colors bg-transparent border-none cursor-pointer text-left"
+          className="flex items-center gap-2.5 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-[var(--color-sidebar-hover)] transition-colors bg-transparent border-none cursor-pointer text-left"
         >
           <History size={13.5} className="text-text-secondary shrink-0" />
           {t('capsule.menu.history')}
@@ -249,7 +249,7 @@ export function CapsuleContextMenu({ onClose }: Props) {
             onClose()
           }}
           role="menuitem"
-          className="flex items-center gap-2.5 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-bg-secondary transition-colors bg-transparent border-none cursor-pointer text-left"
+          className="flex items-center gap-2.5 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-[var(--color-sidebar-hover)] transition-colors bg-transparent border-none cursor-pointer text-left"
         >
           <LogOut size={13.5} className="text-text-secondary shrink-0" />
           {t('capsule.menu.exit')}
