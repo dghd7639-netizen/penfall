@@ -2,7 +2,13 @@ import React from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAppStore, type HistoryEntry } from '../../../stores/appStore'
-import { addCorrectionRule, clearHistory, getCorrectionRules } from '../../../lib/tauri'
+import {
+  addCorrectionRule,
+  clearHistory,
+  deleteHistoryEntry,
+  getCorrectionRules,
+} from '../../../lib/tauri'
+import { FOCUS_SEARCH_EVENT } from '../../MainLayout'
 import { History } from '../index'
 
 vi.mock('framer-motion', () => ({
@@ -25,6 +31,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('../../../lib/tauri', () => ({
   addCorrectionRule: vi.fn().mockResolvedValue(undefined),
   clearHistory: vi.fn().mockResolvedValue(undefined),
+  deleteHistoryEntry: vi.fn().mockResolvedValue(true),
   getCorrectionRules: vi.fn().mockResolvedValue([]),
 }))
 
@@ -162,5 +169,48 @@ describe('History', () => {
       expect(useAppStore.getState().history).toEqual([])
     })
     confirmSpy.mockRestore()
+  })
+
+  it('filters entries by polished and issues tabs and deletes a single entry', async () => {
+    const plainEntry: HistoryEntry = {
+      ...entry,
+      id: 2,
+      raw_text: 'plain sentence',
+      polished_text: 'plain sentence',
+      output_status: null,
+    }
+    const issueEntry: HistoryEntry = {
+      ...entry,
+      id: 3,
+      raw_text: 'raw issue',
+      polished_text: 'issue sentence',
+      output_status: 'clipboard_fallback',
+      output_error: 'Accessibility unavailable',
+    }
+    useAppStore.setState({ history: [entry, plainEntry, issueEntry] })
+    render(<History />)
+
+    fireEvent.click(screen.getByRole('tab', { name: /history\.filterPolished/ }))
+    expect(screen.getByText('OpenTypeless')).toBeInTheDocument()
+    expect(screen.getByText('issue sentence')).toBeInTheDocument()
+    expect(screen.queryByText('plain sentence')).toBeNull()
+
+    fireEvent.click(screen.getByRole('tab', { name: /history\.filterIssues/ }))
+    expect(screen.getByText('issue sentence')).toBeInTheDocument()
+    expect(screen.queryByText('OpenTypeless')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'history.moreActions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'history.deleteEntry' }))
+
+    await waitFor(() => {
+      expect(deleteHistoryEntry).toHaveBeenCalledWith(3)
+      expect(useAppStore.getState().history.map((item) => item.id)).toEqual([1, 2])
+    })
+  })
+
+  it('focuses the search input when receiving the global focus-search event', () => {
+    render(<History />)
+    window.dispatchEvent(new CustomEvent(FOCUS_SEARCH_EVENT))
+    expect(screen.getByPlaceholderText('history.searchPlaceholder')).toHaveFocus()
   })
 })

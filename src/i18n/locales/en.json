@@ -125,7 +125,12 @@
     "aiPolish": "AI Polish",
     "enabled": "Enabled",
     "disabled": "Disabled",
-    "outputMode": "Text output"
+    "outputMode": "Text output",
+    "micTestTitle": "Microphone check",
+    "micTestSubtitle": "Inspect active input device and live audio level",
+    "micTestStart": "Test mic",
+    "micTestStop": "Stop",
+    "micTestLevel": "Microphone input level"
   },
   "onboarding": {
     "speakToWrite": "Speak to write — turn your voice into polished text in real time",
@@ -319,7 +324,12 @@
       "history": "History",
       "account": "Account",
       "upgrade": "Upgrade",
-      "exit": "Exit"
+      "exit": "Exit",
+      "aiPolish": "AI Polish",
+      "polishStyle": "Polish style",
+      "translate": "Translate",
+      "on": "On",
+      "off": "Off"
     },
     "learnedCorrection": "Added to dictionary",
     "undoLearnedCorrection": "Undo",
@@ -654,7 +664,12 @@
     "importTooLarge": "Dictionary file exceeds 1 MiB",
     "importFailed": "Failed to import dictionary",
     "importComplete": "Imported {{count}} entries",
-    "exportFailed": "Failed to export dictionary"
+    "exportFailed": "Failed to export dictionary",
+    "promoteSuggestionTitle": "Frequent corrections ready for hotwords",
+    "promoteSuggestionMeta": "Corrected {{count}} times ({{patterns}})",
+    "promoteAction": "Add hotword",
+    "dismissSuggestion": "Dismiss suggestion",
+    "promotedToHotword": "Added \"{{word}}\" to dictionary"
   },
   "scenes": {
     "signInToBrowse": "Sign in to browse scene packs.",
@@ -790,7 +805,13 @@
       "partial": "Partial result",
       "fallback": "Fallback output",
       "clipboardFallback": "Copied to clipboard"
-    }
+    },
+    "filterLabel": "Filter history",
+    "filterAll": "All",
+    "filterPolished": "Polished",
+    "filterIssues": "Issues",
+    "deleteEntry": "Delete entry",
+    "failedToDeleteEntry": "Failed to delete entry"
   },
   "upgrade": {
     "title": "Upgrade",

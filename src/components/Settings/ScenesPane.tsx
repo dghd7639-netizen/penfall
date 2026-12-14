@@ -430,14 +430,14 @@ export function ScenesPane() {
             <button
               onClick={handleExportCustomScenes}
               disabled={config.custom_scenes.length === 0}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] border border-border bg-transparent text-text-secondary text-[12px] cursor-pointer hover:text-text-primary hover:border-border-focus transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] border border-border bg-bg-primary text-text-secondary text-[12px] cursor-pointer hover:text-text-primary hover:border-[var(--color-border-strong)] transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <Download size={13} />
               {t('scenes.export')}
             </button>
             <button
               onClick={() => importInputRef.current?.click()}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] border border-border bg-transparent text-text-secondary text-[12px] cursor-pointer hover:text-text-primary hover:border-border-focus transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] border border-border bg-bg-primary text-text-secondary text-[12px] cursor-pointer hover:text-text-primary hover:border-[var(--color-border-strong)] transition-colors"
             >
               <Upload size={13} />
               {t('scenes.import')}
@@ -456,7 +456,7 @@ export function ScenesPane() {
             />
             <button
               onClick={handleStartCreate}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] border border-border bg-bg-secondary text-text-primary text-[12px] cursor-pointer hover:border-border-focus transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] border border-border bg-bg-primary text-text-primary text-[12px] font-medium cursor-pointer hover:border-[var(--color-border-strong)] transition-colors"
             >
               <Plus size={13} />
               {t('scenes.newScene')}
@@ -590,7 +590,7 @@ function AppWritingModes({
                 aria-label={selectLabel}
                 value={selectedSceneId}
                 onChange={(event) => onChange(mode.family, event.target.value)}
-                className="w-full rounded-[8px] border border-border bg-bg-secondary px-3 py-2 text-[12px] text-text-primary outline-none focus:border-border-focus"
+                className="w-full rounded-[8px] border border-border bg-bg-primary px-2.5 py-1.5 text-[12px] text-text-primary outline-none transition-all focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08]"
               >
                 <option value="">{t(`scenes.systemModes.${mode.family}`)}</option>
                 {sceneOptions.map((scene) => (
@@ -622,7 +622,7 @@ function SceneEditor({
   const canSave = editor.name.trim().length > 0 && editor.promptTemplate.trim().length > 0
 
   return (
-    <div className="space-y-3 rounded-[8px] border border-border bg-bg-secondary px-3 py-3">
+    <div className="space-y-3 rounded-[10px] border border-border bg-bg-primary px-3.5 py-3.5">
       {editor.mode === 'system' ? (
         <p className="text-[13px] font-medium text-text-primary">{editor.name}</p>
       ) : (
@@ -633,7 +633,7 @@ function SceneEditor({
               value={editor.name}
               onChange={(e) => onChange({ ...editor, name: e.target.value })}
               maxLength={80}
-              className="w-full px-3 py-2 rounded-[8px] border border-border bg-bg-primary text-[13px] text-text-primary outline-none focus:border-border-focus"
+              className="w-full px-3 py-2 rounded-[8px] border border-border bg-bg-secondary/75 text-[13px] text-text-primary outline-none transition-all focus:bg-bg-primary focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08]"
             />
           </label>
           <label className="block text-[12px] text-text-secondary">
@@ -642,7 +642,7 @@ function SceneEditor({
               value={editor.description}
               onChange={(e) => onChange({ ...editor, description: e.target.value })}
               maxLength={240}
-              className="w-full px-3 py-2 rounded-[8px] border border-border bg-bg-primary text-[13px] text-text-primary outline-none focus:border-border-focus"
+              className="w-full px-3 py-2 rounded-[8px] border border-border bg-bg-secondary/75 text-[13px] text-text-primary outline-none transition-all focus:bg-bg-primary focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08]"
             />
           </label>
         </>
@@ -654,20 +654,20 @@ function SceneEditor({
           onChange={(e) => onChange({ ...editor, promptTemplate: e.target.value })}
           maxLength={4000}
           rows={5}
-          className="w-full resize-y px-3 py-2 rounded-[8px] border border-border bg-bg-primary text-[13px] text-text-primary outline-none focus:border-border-focus"
+          className="w-full resize-y px-3 py-2 rounded-[8px] border border-border bg-bg-secondary/75 text-[13px] text-text-primary outline-none transition-all focus:bg-bg-primary focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08]"
         />
       </label>
       <div className="flex items-center justify-end gap-2">
         <button
           onClick={onCancel}
-          className="px-3 py-1.5 rounded-[8px] border border-border bg-transparent text-[12px] text-text-secondary cursor-pointer hover:text-text-primary transition-colors"
+          className="px-3 py-1.5 rounded-[8px] border-none bg-bg-secondary text-[12px] font-medium text-text-secondary cursor-pointer hover:bg-bg-tertiary hover:text-text-primary transition-colors"
         >
           {t('common.cancel')}
         </button>
         <button
           onClick={onSave}
           disabled={!canSave}
-          className="px-3 py-1.5 rounded-[8px] border border-border bg-bg-primary text-[12px] text-text-primary cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          className="px-3.5 py-1.5 rounded-[8px] border-none bg-accent text-[12px] font-medium text-on-accent cursor-pointer hover:bg-accent-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
         >
           {t('common.save')}
         </button>

@@ -125,7 +125,12 @@
     "disabled": "Deaktiviert",
     "outputMode": "Ausgabemodus",
     "wordsRemaining": "Verbleibende Wörter",
-    "wordsReset": "Wird am {{date}} zurückgesetzt"
+    "wordsReset": "Wird am {{date}} zurückgesetzt",
+    "micTestTitle": "Mikrofontest",
+    "micTestSubtitle": "Aktives Eingabegerät und Live-Pegel prüfen",
+    "micTestStart": "Mikro testen",
+    "micTestStop": "Stoppen",
+    "micTestLevel": "Mikrofon-Eingangspegel"
   },
   "onboarding": {
     "speakToWrite": "Sprechen Sie, um zu schreiben — verwandeln Sie Ihre Stimme in Echtzeit in geglätteten Text",
@@ -319,7 +324,12 @@
       "history": "Verlauf",
       "account": "Konto",
       "upgrade": "Upgrade",
-      "exit": "Beenden"
+      "exit": "Beenden",
+      "aiPolish": "KI-Feinschliff",
+      "polishStyle": "Stil",
+      "translate": "Übersetzen",
+      "on": "Ein",
+      "off": "Aus"
     },
     "learnedCorrection": "Zum Wörterbuch hinzugefügt",
     "undoLearnedCorrection": "Rückgängig",
@@ -654,7 +664,12 @@
     "importTooLarge": "Wörterbuchdatei überschreitet 1 MiB",
     "importFailed": "Wörterbuch konnte nicht importiert werden",
     "importComplete": "{{count}} Einträge importiert",
-    "exportFailed": "Wörterbuch konnte nicht exportiert werden"
+    "exportFailed": "Wörterbuch konnte nicht exportiert werden",
+    "promoteSuggestionTitle": "Häufige Korrekturen als Fachbegriffe hinzufügen",
+    "promoteSuggestionMeta": "{{count}}× korrigiert ({{patterns}})",
+    "promoteAction": "Hinzufügen",
+    "dismissSuggestion": "Vorschlag ausblenden",
+    "promotedToHotword": "„{{word}}“ zum Wörterbuch hinzugefügt"
   },
   "scenes": {
     "signInToBrowse": "Melden Sie sich an, um Szenen-Pakete zu durchsuchen.",
@@ -790,7 +805,13 @@
       "partial": "Partial result",
       "fallback": "Fallback output",
       "clipboardFallback": "Copied to clipboard"
-    }
+    },
+    "filterLabel": "Verlauf filtern",
+    "filterAll": "Alle",
+    "filterPolished": "Überarbeitet",
+    "filterIssues": "Probleme",
+    "deleteEntry": "Eintrag löschen",
+    "failedToDeleteEntry": "Eintrag konnte nicht gelöscht werden"
   },
   "upgrade": {
     "title": "Upgrade",

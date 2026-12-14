@@ -1572,6 +1572,12 @@ impl HistoryStore {
         Ok(())
     }
 
+    pub async fn delete(&self, id: i64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let affected = conn.execute("DELETE FROM history WHERE id = ?1", rusqlite::params![id])?;
+        Ok(affected > 0)
+    }
+
     /// Restores cloud backup sections in one SQLite transaction. Dictionary and
     /// correction rows live in the same database, so using the history
     /// connection here prevents a partially restored local data set.
@@ -3866,5 +3872,44 @@ mod tests {
         assert_eq!(updated[0].pattern, "open type less");
         assert_eq!(updated[0].replacement, "OpenTypeless");
         assert!(!updated[0].enabled);
+    }
+
+    #[tokio::test]
+    async fn history_store_deletes_single_entry_by_id() {
+        let store = temp_history_store("delete-single");
+        let make_entry = |text: &str| HistoryEntry {
+            id: 0,
+            created_at: "2026-12-14T12:00:00".to_string(),
+            context_profile_id: "general.native".to_string(),
+            context_label: "General".to_string(),
+            context_icon_key: "general".to_string(),
+            context_family: ContextFamily::General,
+            browser_access_status: BrowserAccessStatus::NotApplicable,
+            provider_kind: HistoryProviderKind::Local,
+            raw_text: text.to_string(),
+            polished_text: text.to_string(),
+            language: Some("zh".to_string()),
+            duration_ms: Some(1000),
+            active_scene_id: None,
+            active_scene_source: None,
+            active_scene_name: None,
+            active_scene_prompt_chars: None,
+            active_scene_prompt_truncated: false,
+            output_status: None,
+            output_error: None,
+        };
+
+        store.add(make_entry("first")).await.unwrap();
+        store.add(make_entry("second")).await.unwrap();
+        let initial = store.list(10, 0).await.unwrap();
+        assert_eq!(initial.len(), 2);
+
+        let target_id = initial[0].id;
+        assert!(store.delete(target_id).await.unwrap());
+        assert!(!store.delete(target_id).await.unwrap());
+
+        let remaining = store.list(10, 0).await.unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].polished_text, "first");
     }
 }

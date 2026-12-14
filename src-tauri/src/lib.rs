@@ -945,6 +945,16 @@ pub fn run() {
             }
 
             #[cfg(target_os = "macos")]
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_effects(
+                    tauri::window::EffectsBuilder::new()
+                        .effect(tauri::window::Effect::Sidebar)
+                        .state(tauri::window::EffectState::FollowsWindowActiveState)
+                        .build(),
+                );
+            }
+
+            #[cfg(target_os = "macos")]
             if let Some(window) = app.get_webview_window("capsule") {
                 prevent_capsule_activation(&window);
             }
@@ -1007,6 +1017,7 @@ pub fn run() {
             app.manage(shared_client);
             app.manage(context_detector);
             app.manage(pipeline_handle);
+            app.manage(audio::monitor::MicMonitorState::default());
             app.manage(commands::ask::AskDictationState::default());
             app.manage(stt::aliyun_vocabulary::AliyunVocabularySync::default());
             app.manage(HotkeyModeCache(Arc::new(Mutex::new(
@@ -1184,6 +1195,10 @@ pub fn run() {
                 let handle = app.handle().clone();
                 main_window.on_window_event(move |event| {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        if let Some(monitor) = handle.try_state::<audio::monitor::MicMonitorState>()
+                        {
+                            monitor.stop();
+                        }
                         let close_to_tray = *handle
                             .state::<CloseToTrayCache>()
                             .0
@@ -1322,6 +1337,7 @@ pub fn run() {
             commands::llm::fetch_llm_models,
             commands::history::get_history,
             commands::history::clear_history,
+            commands::history::delete_history_entry,
             commands::backup::restore_backup_data,
             commands::dictionary::get_dictionary,
             commands::dictionary::add_dictionary_entry,
@@ -1344,6 +1360,8 @@ pub fn run() {
             commands::misc::capture_mouse_button,
             commands::misc::preview_cue_sound,
             commands::misc::open_recordings_dir,
+            commands::misc::start_mic_level_monitor,
+            commands::misc::stop_mic_level_monitor,
             commands::misc::get_platform_capabilities,
             commands::misc::get_hotkey_registration_error,
             commands::misc::get_hotkey_status,

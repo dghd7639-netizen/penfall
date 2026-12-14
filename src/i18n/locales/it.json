@@ -125,7 +125,12 @@
     "disabled": "Disabilitato",
     "outputMode": "Modalità di output",
     "wordsRemaining": "Parole rimanenti",
-    "wordsReset": "Si reimposta il {{date}}"
+    "wordsReset": "Si reimposta il {{date}}",
+    "micTestTitle": "Test microfono",
+    "micTestSubtitle": "Controlla il dispositivo attivo e il livello audio",
+    "micTestStart": "Testa microfono",
+    "micTestStop": "Ferma",
+    "micTestLevel": "Livello di ingresso microfono"
   },
   "onboarding": {
     "speakToWrite": "Parla per scrivere — trasforma la tua voce in testo rifinito in tempo reale",
@@ -319,7 +324,12 @@
       "history": "Cronologia",
       "account": "Account",
       "upgrade": "Aggiorna",
-      "exit": "Esci"
+      "exit": "Esci",
+      "aiPolish": "Rifinitura IA",
+      "polishStyle": "Stile di rifinitura",
+      "translate": "Traduci",
+      "on": "Attivo",
+      "off": "Disattivo"
     },
     "learnedCorrection": "Aggiunto al dizionario",
     "undoLearnedCorrection": "Annulla",
@@ -654,7 +664,12 @@
     "importTooLarge": "Il file supera 1 MiB",
     "importFailed": "Impossibile importare il dizionario",
     "importComplete": "Importate {{count}} voci",
-    "exportFailed": "Impossibile esportare il dizionario"
+    "exportFailed": "Impossibile esportare il dizionario",
+    "promoteSuggestionTitle": "Correzioni frequenti da aggiungere al dizionario",
+    "promoteSuggestionMeta": "Corretto {{count}} volte ({{patterns}})",
+    "promoteAction": "Aggiungi",
+    "dismissSuggestion": "Ignora suggerimento",
+    "promotedToHotword": "\"{{word}}\" aggiunto al dizionario"
   },
   "scenes": {
     "signInToBrowse": "Accedi per sfogliare i pacchetti di scene.",
@@ -790,7 +805,13 @@
       "partial": "Partial result",
       "fallback": "Fallback output",
       "clipboardFallback": "Copied to clipboard"
-    }
+    },
+    "filterLabel": "Filtra cronologia",
+    "filterAll": "Tutti",
+    "filterPolished": "Rifiniti",
+    "filterIssues": "Problemi",
+    "deleteEntry": "Elimina voce",
+    "failedToDeleteEntry": "Impossibile eliminare la voce"
   },
   "upgrade": {
     "title": "Aggiorna",

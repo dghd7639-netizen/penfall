@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { useTranslation } from 'react-i18next'
 import { useAppStore } from '../../stores/appStore'
@@ -29,6 +29,7 @@ const polishStyleLabelKey: Record<string, string> = {
 export function Settings() {
   const { settingsPane } = useRoute()
   const contentRef = useRef<HTMLDivElement | null>(null)
+  const [scrolled, setScrolled] = useState(false)
   const config = useAppStore((s) => s.config)
   const setSavedConfig = useAppStore((s) => s.setSavedConfig)
   const { t } = useTranslation()
@@ -40,6 +41,7 @@ export function Settings() {
 
   useEffect(() => {
     contentRef.current?.scrollTo?.({ top: 0 })
+    setScrolled(false)
   }, [settingsPane])
 
   const topMeta =
@@ -55,10 +57,15 @@ export function Settings() {
       <UnifiedTopBar
         title={t(paneTitleKey[settingsPane])}
         meta={topMeta}
+        scrolled={scrolled}
         right={settingsPane !== 'about' && settingsPane !== 'dictionary' ? <AutoSaveBadge /> : null}
       />
 
-      <div ref={contentRef} className="flex-1 min-h-0 overflow-y-auto">
+      <div
+        ref={contentRef}
+        onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}
+        className="flex-1 min-h-0 overflow-y-auto"
+      >
         <div className="max-w-[580px] mx-auto px-6 pt-4 pb-6">
           <motion.div
             key={settingsPane}

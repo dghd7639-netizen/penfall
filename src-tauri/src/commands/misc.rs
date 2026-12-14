@@ -1150,6 +1150,26 @@ pub async fn resume_hotkey(
     }
 }
 
+#[tauri::command]
+pub fn start_mic_level_monitor(
+    app: tauri::AppHandle,
+    pipeline: tauri::State<'_, crate::pipeline::PipelineHandle>,
+    monitor: tauri::State<'_, crate::audio::monitor::MicMonitorState>,
+) -> Result<String, String> {
+    if pipeline.current_state() != crate::pipeline::PipelineState::Idle {
+        return Err("recording_in_progress".to_string());
+    }
+    monitor.start(app)
+}
+
+#[tauri::command]
+pub fn stop_mic_level_monitor(
+    monitor: tauri::State<'_, crate::audio::monitor::MicMonitorState>,
+) -> Result<(), String> {
+    monitor.stop();
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

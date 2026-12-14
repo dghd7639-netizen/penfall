@@ -141,6 +141,15 @@ body,
   --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.48), 0 0 0 0.5px rgba(255, 255, 255, 0.11);
 }
 
+/* Native macOS NSVisualEffectView sidebar vibrancy (only activated inside macOS Tauri main window) */
+html.macos-vibrancy {
+  --color-bg-sidebar: rgba(249, 249, 249, 0.54);
+}
+
+html.macos-vibrancy.dark {
+  --color-bg-sidebar: rgba(23, 23, 23, 0.58);
+}
+
 /* Drag region */
 [data-tauri-drag-region] {
   cursor: move;

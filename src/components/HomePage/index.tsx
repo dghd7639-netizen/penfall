@@ -1,12 +1,160 @@
-import { ChevronRight, Mic } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { listen } from '@tauri-apps/api/event'
+import { ChevronRight, Mic, Square } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useAppStore } from '../../stores/appStore'
 import type { DictationTiming } from '../../stores/appStore'
 import { useRoute } from '../../lib/router'
 import { LLM_PROVIDERS, STT_PROVIDERS } from '../../lib/constants'
+import { startMicLevelMonitor, stopMicLevelMonitor, type MicLevelReading } from '../../lib/tauri'
 import { Kbd, StatusDot, UnifiedTopBar } from '../Settings/shared/SettingPrimitives'
 
 const ALIYUN_STT = new Set(['aliyun-qwen3-asr', 'aliyun-qwen-audio'])
+const MIC_METER_BARS = 18
+
+function MicLevelTestSection() {
+  const { t } = useTranslation()
+  const pipelineState = useAppStore((s) => s.pipelineState)
+  const [testing, setTesting] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [deviceName, setDeviceName] = useState<string | null>(null)
+  const [level, setLevel] = useState(0)
+  const [dbfs, setDbfs] = useState(-60)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!testing) return
+    let cancelled = false
+    let unlisten: (() => void) | undefined
+
+    listen<MicLevelReading>('mic:level', (event) => {
+      if (cancelled) return
+      setLevel(event.payload.level)
+      setDbfs(event.payload.dbfs)
+      if (event.payload.deviceName) {
+        setDeviceName(event.payload.deviceName)
+      }
+    })
+      .then((fn) => {
+        if (cancelled) {
+          fn()
+        } else {
+          unlisten = fn
+        }
+      })
+      .catch(() => {})
+
+    return () => {
+      cancelled = true
+      unlisten?.()
+      void stopMicLevelMonitor().catch(() => {})
+    }
+  }, [testing])
+
+  // Immediately yield microphone if real dictation or Ask starts.
+  useEffect(() => {
+    if (testing && pipelineState !== 'idle') {
+      setTesting(false)
+      setLevel(0)
+      setDbfs(-60)
+      void stopMicLevelMonitor().catch(() => {})
+    }
+  }, [pipelineState, testing])
+
+  const toggleMicTest = async () => {
+    if (busy) return
+    setError(null)
+    if (testing) {
+      setTesting(false)
+      setLevel(0)
+      setDbfs(-60)
+      await stopMicLevelMonitor().catch(() => {})
+      return
+    }
+    setBusy(true)
+    try {
+      const name = await startMicLevelMonitor()
+      setDeviceName(name)
+      setTesting(true)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const litBars = Math.round(level * MIC_METER_BARS)
+
+  return (
+    <section
+      data-testid="home-mic-test"
+      className="mt-2.5 rounded-[10px] bg-bg-secondary px-3.5 py-2.5"
+    >
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <StatusDot tone={testing ? 'ok' : 'muted'} />
+          <div className="min-w-0">
+            <span className="text-[12px] font-medium text-text-primary">
+              {testing && deviceName ? deviceName : t('home.micTestTitle')}
+            </span>
+            {!testing && (
+              <p className="text-[11px] text-text-tertiary truncate">{t('home.micTestSubtitle')}</p>
+            )}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => void toggleMicTest()}
+          disabled={busy || pipelineState !== 'idle'}
+          className={`inline-flex items-center gap-1.5 h-[26px] shrink-0 rounded-[7px] border-none px-2.5 text-[11.5px] font-medium cursor-pointer transition-colors disabled:opacity-40 ${
+            testing
+              ? 'bg-accent text-on-accent hover:bg-accent-hover'
+              : 'bg-bg-elevated text-text-primary shadow-[var(--shadow-segment)] hover:bg-bg-tertiary'
+          }`}
+        >
+          {testing ? <Square size={10} /> : <Mic size={11.5} />}
+          {testing ? t('home.micTestStop') : t('home.micTestStart')}
+        </button>
+      </div>
+
+      {testing && (
+        <div className="mt-2.5 flex items-center gap-3">
+          <div
+            role="meter"
+            aria-label={t('home.micTestLevel')}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(level * 100)}
+            className="flex flex-1 items-center gap-[3px] h-[14px]"
+          >
+            {Array.from({ length: MIC_METER_BARS }, (_, index) => {
+              const active = index < litBars
+              const toneClass =
+                index >= MIC_METER_BARS - 3
+                  ? 'bg-warning'
+                  : index >= MIC_METER_BARS - 6
+                    ? 'bg-success'
+                    : 'bg-success/85'
+              return (
+                <span
+                  key={index}
+                  className={`flex-1 h-[8px] rounded-[2px] transition-colors duration-75 ${
+                    active ? toneClass : 'bg-black/[0.08] dark:bg-white/[0.10]'
+                  }`}
+                />
+              )
+            })}
+          </div>
+          <span className="w-[46px] text-right font-mono text-[11px] text-text-tertiary tabular-nums shrink-0">
+            {Math.round(dbfs)} dB
+          </span>
+        </div>
+      )}
+
+      {error && <p className="mt-1.5 text-[11px] text-error">{error}</p>}
+    </section>
+  )
+}
 
 function seconds(ms: number) {
   return `${(ms / 1000).toFixed(1)} 秒`
@@ -126,6 +274,7 @@ export function HomePage() {
   const history = useAppStore((s) => s.history)
   const accessibilityTrusted = useAppStore((s) => s.accessibilityTrusted)
   const { navigate, navigateToSettings } = useRoute()
+  const [scrolled, setScrolled] = useState(false)
 
   const sttLabel = ALIYUN_STT.has(config.stt_provider)
     ? `${t('providers.stt.aliyun')} · ${
@@ -141,6 +290,7 @@ export function HomePage() {
     <div className="h-full min-h-0 flex flex-col text-text-primary">
       <UnifiedTopBar
         title={t('nav.home')}
+        scrolled={scrolled}
         meta={
           <>
             <StatusDot tone={accessibilityTrusted ? 'ok' : 'warning'} />
@@ -158,7 +308,10 @@ export function HomePage() {
         }
       />
 
-      <div className="flex-1 min-h-0 overflow-y-auto">
+      <div
+        onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}
+        className="flex-1 min-h-0 overflow-y-auto"
+      >
         <div className="max-w-[580px] mx-auto px-6 pt-4 pb-6">
           {/* Borderless Tonal Hero Strip */}
           <section className="rounded-[10px] bg-bg-secondary px-4 py-3.5 flex items-center justify-between gap-4">
@@ -244,6 +397,8 @@ export function HomePage() {
               />
             </button>
           </div>
+
+          <MicLevelTestSection />
 
           <TimingSection />
 

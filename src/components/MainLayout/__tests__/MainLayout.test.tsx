@@ -74,4 +74,41 @@ describe('unified single-sidebar navigation', () => {
     }
     expect(screen.queryByTestId('cloud-service-banner')).not.toBeInTheDocument()
   })
+
+  it('supports Cmd+1..6 and Cmd+, keyboard navigation while respecting editable inputs', () => {
+    render(
+      <MainLayout>
+        <input aria-label="Sample input" />
+      </MainLayout>,
+    )
+
+    fireEvent.keyDown(window, { key: '2', metaKey: true })
+    expect(window.location.hash).toBe('#/history')
+
+    fireEvent.keyDown(window, { key: '5', metaKey: true })
+    expect(window.location.hash).toBe('#/settings?pane=polish')
+
+    fireEvent.keyDown(window, { key: ',', metaKey: true })
+    expect(window.location.hash).toBe('#/settings')
+
+    fireEvent.keyDown(window, { key: '1', metaKey: true })
+    expect(window.location.hash).toBe('#/')
+
+    const input = screen.getByLabelText('Sample input')
+    fireEvent.keyDown(input, { key: '4', metaKey: true })
+    expect(window.location.hash).toBe('#/')
+  })
+
+  it('tracks window focus state for subtle inactive dimming', () => {
+    const { container } = render(
+      <MainLayout>
+        <div>content</div>
+      </MainLayout>,
+    )
+    const root = container.firstElementChild as HTMLElement
+    fireEvent.blur(window)
+    expect(root.dataset.windowFocused).toBe('false')
+    fireEvent.focus(window)
+    expect(root.dataset.windowFocused).toBe('true')
+  })
 })

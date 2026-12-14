@@ -69,6 +69,18 @@ function MainApp() {
   const { route } = useRoute()
 
   useEffect(() => {
+    const isMacTauri =
+      typeof window !== 'undefined' &&
+      '__TAURI_INTERNALS__' in window &&
+      /mac/i.test(navigator.platform)
+    if (!isMacTauri) return
+    document.documentElement.classList.add('macos-vibrancy')
+    return () => {
+      document.documentElement.classList.remove('macos-vibrancy')
+    }
+  }, [])
+
+  useEffect(() => {
     loadOnboardingCompleted()
       .then(async (done) => {
         setOnboardingCompleted(done)
@@ -130,13 +142,13 @@ function MainApp() {
 
   if (!loaded)
     return (
-      <div className="flex items-center justify-center h-screen">
+      <div className="flex items-center justify-center h-screen bg-[var(--color-bg-canvas)]">
         <span className="text-text-tertiary text-[13px]">正在加载…</span>
       </div>
     )
   if (loadError)
     return (
-      <div className="flex flex-col items-center justify-center h-screen gap-3">
+      <div className="flex flex-col items-center justify-center h-screen gap-3 bg-[var(--color-bg-canvas)]">
         <span className="text-error text-[13px]">无法读取本地数据，请重试。</span>
         <button
           onClick={() => window.location.reload()}

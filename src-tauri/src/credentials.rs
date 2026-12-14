@@ -1,11 +1,55 @@
 use anyhow::{anyhow, Context, Result};
 use chrono::SecondsFormat;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 use crate::storage::AppConfig;
 
 #[cfg(target_os = "macos")]
 mod macos;
+
+static SYSTEM_SECRET_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+
+fn secret_cache() -> &'static Mutex<HashMap<String, String>> {
+    SYSTEM_SECRET_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cached_system_secret(account: &str) -> Option<String> {
+    secret_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(account)
+        .cloned()
+}
+
+fn cache_system_secret(account: &str, secret: &str) {
+    secret_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(account.to_string(), secret.to_string());
+}
+
+fn evict_system_secret(account: &str) {
+    secret_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(account);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WarmSecretResult {
+    Warmed,
+    Missing,
+    DeferredAuthorization,
+}
+
+fn is_non_interactive_keychain_error(error: &anyhow::Error) -> bool {
+    let message = error.to_string().to_ascii_lowercase();
+    message.contains("user interaction is not allowed")
+        || message.contains("user name or passphrase you entered is not correct")
+        || message.contains("interaction not allowed")
+}
 
 // Keychain service name. It predates the rename to Penfall and must not change: the saved API
 // keys live under it, so a new value would make them unreadable and force re-entering every key.
@@ -105,13 +149,27 @@ impl SystemCredentialVault {
         Ok(self.get_secret(namespace, provider)?.is_some())
     }
 
-    pub(crate) fn warm_secret(&self, namespace: &str, provider: &str) -> Result<bool> {
+    pub(crate) fn warm_secret(&self, namespace: &str, provider: &str) -> Result<WarmSecretResult> {
         let account = Self::account(namespace, provider);
+        if cached_system_secret(&account).is_some() {
+            return Ok(WarmSecretResult::Warmed);
+        }
         #[cfg(target_os = "macos")]
-        let stored = macos::read_without_prompt(|| read_system_secret_inner(&account))?;
+        let read = macos::read_without_prompt(|| read_system_secret_inner(&account));
         #[cfg(not(target_os = "macos"))]
-        let stored = read_system_secret(&account)?;
-        Ok(stored.is_some())
+        let read = read_system_secret(&account);
+
+        match read {
+            Ok(Some(secret)) => {
+                cache_system_secret(&account, &secret);
+                Ok(WarmSecretResult::Warmed)
+            }
+            Ok(None) => Ok(WarmSecretResult::Missing),
+            Err(error) if is_non_interactive_keychain_error(&error) => {
+                Ok(WarmSecretResult::DeferredAuthorization)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub fn remove_secret(&self, namespace: &str, provider: &str) -> Result<()> {
@@ -202,7 +260,9 @@ fn write_system_secret(account: &str, secret: &str) -> Result<()> {
     let _access = macos::regular_access();
     system_entry(account)?
         .set_password(secret)
-        .with_context(|| format!("write system credential vault {account}"))
+        .with_context(|| format!("write system credential vault {account}"))?;
+    cache_system_secret(account, secret);
+    Ok(())
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
@@ -214,9 +274,16 @@ fn write_system_secret(_account: &str, _secret: &str) -> Result<()> {
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn read_system_secret(account: &str) -> Result<Option<String>> {
+    if let Some(cached) = cached_system_secret(account) {
+        return Ok(Some(cached));
+    }
     #[cfg(target_os = "macos")]
     let _access = macos::regular_access();
-    read_system_secret_inner(account)
+    let secret = read_system_secret_inner(account)?;
+    if let Some(value) = &secret {
+        cache_system_secret(account, value);
+    }
+    Ok(secret)
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -240,7 +307,10 @@ fn delete_system_secret(account: &str) -> Result<()> {
     #[cfg(target_os = "macos")]
     let _access = macos::regular_access();
     match system_entry(account)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Ok(()) | Err(keyring::Error::NoEntry) => {
+            evict_system_secret(account);
+            Ok(())
+        }
         Err(error) => Err(anyhow!("delete system credential vault {account}: {error}")),
     }
 }
@@ -691,5 +761,34 @@ mod tests {
         let secret = resolve_llm_config_secret(&config, &vault).unwrap();
 
         assert_eq!(secret, "llm-secret");
+    }
+
+    #[test]
+    fn secret_cache_stores_and_evicts_by_account() {
+        let account = "test.secret_cache_stores_and_evicts.api_key";
+        evict_system_secret(account);
+        assert_eq!(cached_system_secret(account), None);
+
+        cache_system_secret(account, "cached-payload");
+        assert_eq!(
+            cached_system_secret(account).as_deref(),
+            Some("cached-payload")
+        );
+
+        evict_system_secret(account);
+        assert_eq!(cached_system_secret(account), None);
+    }
+
+    #[test]
+    fn detects_non_interactive_keychain_errors() {
+        assert!(is_non_interactive_keychain_error(&anyhow!(
+            "read system credential vault llm.openai.api_key: Platform secure storage failure: The user name or passphrase you entered is not correct."
+        )));
+        assert!(is_non_interactive_keychain_error(&anyhow!(
+            "User interaction is not allowed."
+        )));
+        assert!(!is_non_interactive_keychain_error(&anyhow!(
+            "unexpected I/O error"
+        )));
     }
 }

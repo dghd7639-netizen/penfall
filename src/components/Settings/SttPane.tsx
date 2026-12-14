@@ -359,7 +359,7 @@ export function SttPane({
           }
           onChange={(e) => selectModel(e.target.value)}
           placeholder={t('settings.customSttModelPlaceholder')}
-          className="min-w-0 flex-1 px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+          className="min-w-0 flex-1 px-3 py-2 bg-bg-primary border border-border rounded-[8px] text-[13px] text-text-primary outline-none focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08] transition-all"
         />
         {displayedModels.length > 0 && (
           <button
@@ -367,7 +367,7 @@ export function SttPane({
             aria-label={t('settings.modelsAvailable', { count: displayedModels.length })}
             aria-expanded={modelMenuOpen}
             onClick={() => setModelMenuOpen(!modelMenuOpen)}
-            className="px-3 bg-bg-secondary border border-border rounded-[10px] text-text-secondary"
+            className="px-2.5 bg-bg-primary border border-border rounded-[8px] text-text-secondary cursor-pointer hover:border-[var(--color-border-strong)] hover:text-text-primary transition-colors"
           >
             <ChevronDown size={14} />
           </button>
@@ -382,7 +382,7 @@ export function SttPane({
             probingModels ||
             (isCustomWhisper ? !config.stt_custom_base_url.trim() : !apiKeyDraft.trim())
           }
-          className="px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-text-secondary disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5 whitespace-nowrap"
+          className="px-3 py-2 bg-bg-primary border border-border rounded-[8px] text-[12.5px] text-text-secondary cursor-pointer hover:border-[var(--color-border-strong)] hover:text-text-primary disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5 whitespace-nowrap"
         >
           {fetchingModels || probingModels ? (
             <Loader2 size={14} className="animate-spin" />
@@ -396,7 +396,7 @@ export function SttPane({
         <ul
           id="stt-model-list"
           role="listbox"
-          className="mt-2 max-h-60 overflow-y-auto rounded-[10px] border border-border bg-bg-secondary py-1"
+          className="mt-2 max-h-60 overflow-y-auto rounded-[10px] bg-[var(--color-popover)] p-1 shadow-[var(--shadow-popover)]"
         >
           {displayedModels.map((model) => {
             const probe = modelProbes[model]
@@ -745,7 +745,7 @@ export function SttPane({
                 setSttLatencyMs(null)
                 setTestErrorMessage(null)
               }}
-              className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+              className="w-full px-3 py-2 bg-bg-primary border border-border rounded-[8px] text-[13px] text-text-primary outline-none focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08] transition-all"
             >
               {visibleSttProviders.map((p) => (
                 <option key={p.value} value={p.value}>
@@ -801,7 +801,7 @@ export function SttPane({
                     value={config.stt_local_model_mirror}
                     onChange={(e) => updateConfig({ stt_local_model_mirror: e.target.value })}
                     aria-invalid={mirrorInvalid}
-                    className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-text-primary"
+                    className="w-full px-3 py-2 bg-bg-primary border border-border rounded-[8px] text-[13px] text-text-primary outline-none focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08] transition-all"
                   />
                 </label>
                 {mirrorInvalid && (
@@ -832,7 +832,7 @@ export function SttPane({
           ) : isAppleSpeech ? (
             <FormField label={t('providers.stt.appleSpeech')}>
               <div className="flex gap-2">
-                <div className="flex-1 px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary">
+                <div className="flex-1 px-3 py-2 bg-bg-primary border border-border rounded-[8px] text-[13px] text-text-primary">
                   <p
                     className={`flex items-center gap-1.5 ${
                       appleSpeechReady
@@ -904,7 +904,7 @@ export function SttPane({
                         setSttLatencyMs(null)
                         setTestErrorMessage(null)
                       }}
-                      className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+                      className="w-full px-3 py-2 bg-bg-primary border border-border rounded-[8px] text-[13px] text-text-primary outline-none focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08] transition-all"
                     >
                       {CUSTOM_STT_PRESETS.map((preset) => (
                         <option key={preset.value} value={preset.value}>
@@ -924,7 +924,7 @@ export function SttPane({
                         setTestErrorMessage(null)
                       }}
                       placeholder={t('settings.customSttBaseUrlPlaceholder')}
-                      className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+                      className="w-full px-3 py-2 bg-bg-primary border border-border rounded-[8px] text-[13px] text-text-primary outline-none focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08] transition-all"
                     />
                   </FormField>
 
@@ -974,7 +974,7 @@ export function SttPane({
                       setTestErrorMessage(null)
                       setCredentialErrorMessage(null)
                     }}
-                    className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+                    className="w-full px-3 py-2 bg-bg-primary border border-border rounded-[8px] text-[13px] text-text-primary outline-none focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08] transition-all"
                   >
                     {VOLCENGINE_STT_RESOURCES.map((resource) => (
                       <option key={resource.value} value={resource.value}>
@@ -1002,7 +1002,7 @@ export function SttPane({
                       setTestErrorMessage(null)
                       setCredentialErrorMessage(null)
                     }}
-                    className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+                    className="w-full px-3 py-2 bg-bg-primary border border-border rounded-[8px] text-[13px] text-text-primary outline-none focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08] transition-all"
                   >
                     <option value="china-mainland">{t('settings.aliyunQwenRegionChina')}</option>
                     <option value="international">
@@ -1029,7 +1029,7 @@ export function SttPane({
                     spellCheck={false}
                     autoComplete="off"
                     placeholder="llm-xxxxxxxx"
-                    className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+                    className="w-full px-3 py-2 bg-bg-primary border border-border rounded-[8px] text-[13px] text-text-primary outline-none focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08] transition-all"
                   />
                   <p className="text-[11px] text-text-tertiary mt-1.5">
                     {t('settings.aliyunWorkspaceIdHint')}
@@ -1055,13 +1055,13 @@ export function SttPane({
                     }}
                     onBlur={() => persistSttCredential(apiKeyDraft, 0)}
                     placeholder={t('settings.enterApiKey')}
-                    className="flex-1 px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+                    className="flex-1 px-3 py-2 bg-bg-primary border border-border rounded-[8px] text-[13px] text-text-primary outline-none focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08] transition-all"
                   />
                   {!searchable && (
                     <button
                       onClick={handleTest}
                       disabled={!canTest || sttTestStatus === 'testing'}
-                      className="px-4 py-2.5 bg-accent text-on-accent rounded-[10px] text-[13px] border-none cursor-pointer hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5"
+                      className="px-4 py-2 bg-accent text-on-accent rounded-[8px] text-[12.5px] font-medium border-none cursor-pointer hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5"
                     >
                       {sttTestStatus === 'testing' && (
                         <Loader2 size={14} className="animate-spin" />

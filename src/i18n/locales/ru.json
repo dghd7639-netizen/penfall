@@ -125,7 +125,12 @@
     "disabled": "Отключено",
     "outputMode": "Режим вывода",
     "wordsRemaining": "Осталось слов",
-    "wordsReset": "Сброс {{date}}"
+    "wordsReset": "Сброс {{date}}",
+    "micTestTitle": "Проверка микрофона",
+    "micTestSubtitle": "Проверка активного устройства и уровня звука",
+    "micTestStart": "Проверить",
+    "micTestStop": "Стоп",
+    "micTestLevel": "Уровень сигнала микрофона"
   },
   "onboarding": {
     "speakToWrite": "Говорите, чтобы писать — превращайте голос в обработанный текст в реальном времени",
@@ -319,7 +324,12 @@
       "history": "История",
       "account": "Аккаунт",
       "upgrade": "Обновить",
-      "exit": "Выход"
+      "exit": "Выход",
+      "aiPolish": "ИИ-редактура",
+      "polishStyle": "Стиль редактуры",
+      "translate": "Перевод",
+      "on": "Вкл",
+      "off": "Выкл"
     },
     "learnedCorrection": "Добавлено в словарь",
     "undoLearnedCorrection": "Отменить",
@@ -654,7 +664,12 @@
     "importTooLarge": "Файл словаря превышает 1 МиБ",
     "importFailed": "Не удалось импортировать словарь",
     "importComplete": "Импортировано записей: {{count}}",
-    "exportFailed": "Не удалось экспортировать словарь"
+    "exportFailed": "Не удалось экспортировать словарь",
+    "promoteSuggestionTitle": "Частые исправления для добавления в словарь",
+    "promoteSuggestionMeta": "Исправлено {{count}} раз ({{patterns}})",
+    "promoteAction": "В словарь",
+    "dismissSuggestion": "Скрыть",
+    "promotedToHotword": "«{{word}}» добавлено в словарь"
   },
   "scenes": {
     "signInToBrowse": "Войдите, чтобы просмотреть наборы сцен.",
@@ -790,7 +805,13 @@
       "partial": "Partial result",
       "fallback": "Fallback output",
       "clipboardFallback": "Copied to clipboard"
-    }
+    },
+    "filterLabel": "Фильтр истории",
+    "filterAll": "Все",
+    "filterPolished": "С редактурой",
+    "filterIssues": "Ошибки",
+    "deleteEntry": "Удалить запись",
+    "failedToDeleteEntry": "Не удалось удалить запись"
   },
   "upgrade": {
     "title": "Обновить",

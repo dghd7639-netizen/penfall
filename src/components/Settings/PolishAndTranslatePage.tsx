@@ -358,7 +358,7 @@ export function PolishAndTranslatePage() {
                       maxLength={2000}
                       rows={3}
                       placeholder={t('settings.customPolishInstructionsPlaceholder')}
-                      className="w-full resize-y px-3 py-2 bg-bg-primary border border-[var(--color-border-strong)] rounded-[8px] text-[12.5px] text-text-primary outline-none focus:border-border-focus transition-colors"
+                      className="w-full resize-y px-3 py-2 bg-bg-primary border border-border rounded-[8px] text-[12.5px] text-text-primary outline-none transition-all focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08]"
                     />
                     <p className="text-[11px] text-text-tertiary mt-1">
                       {t('settings.customPolishInstructionsCount', { count: promptDraft.length })}

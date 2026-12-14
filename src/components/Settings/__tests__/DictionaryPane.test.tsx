@@ -283,4 +283,30 @@ describe('DictionaryPane', () => {
     click.mockRestore()
     vi.unstubAllGlobals()
   })
+
+  it('suggests promoting frequent correction targets to dictionary hotwords', async () => {
+    mockAppStore.dictionary = [{ id: 1, word: 'ExistingTerm', pronunciation: null }]
+    mockAppStore.correctionRules = [
+      { id: 10, pattern: 'pen fall', replacement: 'Penfall', enabled: true },
+      { id: 11, pattern: '喷佛', replacement: 'Penfall', enabled: true },
+      { id: 12, pattern: 'existing term', replacement: 'ExistingTerm', enabled: true },
+      { id: 13, pattern: 'ex term', replacement: 'ExistingTerm', enabled: true },
+      { id: 14, pattern: 'only once', replacement: 'SingleRule', enabled: true },
+      { id: 15, pattern: 'disabled one', replacement: 'DisabledWord', enabled: false },
+      { id: 16, pattern: 'disabled two', replacement: 'DisabledWord', enabled: false },
+    ]
+    render(<DictionaryPane />)
+
+    const banner = screen.getByTestId('hotword-promotion-banner')
+    expect(banner).toHaveTextContent('Penfall')
+    expect(banner).not.toHaveTextContent('ExistingTerm')
+    expect(banner).not.toHaveTextContent('SingleRule')
+    expect(banner).not.toHaveTextContent('DisabledWord')
+
+    fireEvent.click(screen.getByRole('button', { name: 'dictionary.promoteAction' }))
+    await waitFor(() => {
+      expect(tauri.addDictionaryEntry).toHaveBeenCalledWith('Penfall', 'pen fall, 喷佛')
+      expect(tauri.getDictionary).toHaveBeenCalled()
+    })
+  })
 })

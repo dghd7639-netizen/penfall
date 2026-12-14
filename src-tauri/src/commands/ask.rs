@@ -1037,6 +1037,9 @@ pub(crate) async fn start_reserved_ask_dictation(
     include_selected_text: bool,
 ) -> Result<AskDictationStartResult, String> {
     let result = async {
+        if let Some(monitor) = app.try_state::<crate::audio::monitor::MicMonitorState>() {
+            monitor.stop();
+        }
         let config = config_state.load().await.map_err(|e| e.to_string())?;
         let recording_context = app
             .state::<crate::app_detector::ContextDetectorHandle>()

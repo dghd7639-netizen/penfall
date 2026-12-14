@@ -125,7 +125,12 @@
     "disabled": "Désactivé",
     "outputMode": "Mode de sortie",
     "wordsRemaining": "Mots restants",
-    "wordsReset": "Réinitialisation le {{date}}"
+    "wordsReset": "Réinitialisation le {{date}}",
+    "micTestTitle": "Test du microphone",
+    "micTestSubtitle": "Vérifier le périphérique actif et le niveau sonore",
+    "micTestStart": "Tester le micro",
+    "micTestStop": "Arrêter",
+    "micTestLevel": "Niveau d'entrée du microphone"
   },
   "onboarding": {
     "speakToWrite": "Parlez pour écrire — transformez votre voix en texte amélioré en temps réel",
@@ -319,7 +324,12 @@
       "history": "Historique",
       "account": "Compte",
       "upgrade": "Passer à Pro",
-      "exit": "Quitter"
+      "exit": "Quitter",
+      "aiPolish": "Retouche IA",
+      "polishStyle": "Style de retouche",
+      "translate": "Traduire",
+      "on": "Activé",
+      "off": "Désactivé"
     },
     "learnedCorrection": "Ajouté au dictionnaire",
     "undoLearnedCorrection": "Annuler",
@@ -654,7 +664,12 @@
     "importTooLarge": "Le fichier dépasse 1 Mio",
     "importFailed": "Impossible d'importer le dictionnaire",
     "importComplete": "{{count}} entrées importées",
-    "exportFailed": "Impossible d'exporter le dictionnaire"
+    "exportFailed": "Impossible d'exporter le dictionnaire",
+    "promoteSuggestionTitle": "Corrections fréquentes à ajouter au dictionnaire",
+    "promoteSuggestionMeta": "Corrigé {{count}} fois ({{patterns}})",
+    "promoteAction": "Ajouter",
+    "dismissSuggestion": "Ignorer la suggestion",
+    "promotedToHotword": "« {{word}} » ajouté au dictionnaire"
   },
   "scenes": {
     "signInToBrowse": "Connectez-vous pour parcourir les packs de scènes.",
@@ -790,7 +805,13 @@
       "partial": "Partial result",
       "fallback": "Fallback output",
       "clipboardFallback": "Copied to clipboard"
-    }
+    },
+    "filterLabel": "Filtrer l'historique",
+    "filterAll": "Tout",
+    "filterPolished": "Retouché",
+    "filterIssues": "Incidents",
+    "deleteEntry": "Supprimer l'entrée",
+    "failedToDeleteEntry": "Impossible de supprimer l'entrée"
   },
   "upgrade": {
     "title": "Upgrade",

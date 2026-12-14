@@ -2,11 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Search, Copy, Trash2, MoreHorizontal } from 'lucide-react'
 import { useAppStore, type HistoryEntry } from '../../stores/appStore'
-import { addCorrectionRule, clearHistory, getCorrectionRules } from '../../lib/tauri'
+import {
+  addCorrectionRule,
+  clearHistory,
+  deleteHistoryEntry,
+  getCorrectionRules,
+} from '../../lib/tauri'
 import { toast } from '../toast-service'
+import { FOCUS_SEARCH_EVENT } from '../MainLayout'
 import { UnifiedTopBar } from '../Settings/shared/SettingPrimitives'
 import { AppContextMeta } from './AppContextMeta'
 import { CreateCorrectionDialog } from './CreateCorrectionDialog'
+
+type HistoryFilter = 'all' | 'polished' | 'issues'
 
 export function History() {
   const history = useAppStore((s) => s.history)
@@ -14,11 +22,23 @@ export function History() {
   const setCorrectionRules = useAppStore((s) => s.setCorrectionRules)
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState<HistoryFilter>('all')
+  const [scrolled, setScrolled] = useState(false)
   const [copiedId, setCopiedId] = useState<number | null>(null)
   const [menuEntryId, setMenuEntryId] = useState<number | null>(null)
   const [correctionEntry, setCorrectionEntry] = useState<HistoryEntry | null>(null)
   const [confirmingClear, setConfirmingClear] = useState(false)
   const menuTriggerEntryId = useRef<number | null>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const onFocusSearch = () => {
+      searchInputRef.current?.focus()
+      searchInputRef.current?.select()
+    }
+    window.addEventListener(FOCUS_SEARCH_EVENT, onFocusSearch)
+    return () => window.removeEventListener(FOCUS_SEARCH_EVENT, onFocusSearch)
+  }, [])
 
   const closeEntryMenu = useCallback(() => {
     setMenuEntryId(null)
@@ -40,18 +60,52 @@ export function History() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [closeEntryMenu, menuEntryId])
 
-  const filtered = useMemo(
-    () =>
-      search
-        ? history.filter(
-            (h) =>
-              h.polished_text.includes(search) ||
-              h.raw_text.includes(search) ||
-              h.context_label.includes(search),
-          )
-        : history,
-    [history, search],
-  )
+  const filterCounts = useMemo(() => {
+    let polished = 0
+    let issues = 0
+    for (const entry of history) {
+      if (entry.raw_text.trim() !== '' && entry.raw_text !== entry.polished_text) {
+        polished += 1
+      }
+      if (entry.output_status) {
+        issues += 1
+      }
+    }
+    return { all: history.length, polished, issues }
+  }, [history])
+
+  const filtered = useMemo(() => {
+    const byFilter = history.filter((entry) => {
+      if (filter === 'polished') {
+        return entry.raw_text.trim() !== '' && entry.raw_text !== entry.polished_text
+      }
+      if (filter === 'issues') {
+        return Boolean(entry.output_status)
+      }
+      return true
+    })
+    if (!search) return byFilter
+    const q = search.toLocaleLowerCase()
+    return byFilter.filter(
+      (h) =>
+        h.polished_text.toLocaleLowerCase().includes(q) ||
+        h.raw_text.toLocaleLowerCase().includes(q) ||
+        h.context_label.toLocaleLowerCase().includes(q),
+    )
+  }, [filter, history, search])
+
+  const handleDeleteEntry = async (id: number) => {
+    const previous = useAppStore.getState().history
+    setHistory(previous.filter((item) => item.id !== id))
+    setMenuEntryId(null)
+    try {
+      await deleteHistoryEntry(id)
+    } catch (error) {
+      console.error('Failed to delete history entry:', error)
+      setHistory(previous)
+      toast.error(t('history.failedToDeleteEntry'))
+    }
+  }
 
   const handleCopy = (id: number, text: string) => {
     navigator.clipboard
@@ -120,11 +174,13 @@ export function History() {
     <div className="h-full min-h-0 flex flex-col text-text-primary">
       <UnifiedTopBar
         title={t('history.title')}
+        scrolled={scrolled}
         right={
           <>
             <label className="flex items-center gap-1.5 h-[28px] w-[196px] px-2.5 rounded-[7px] bg-bg-secondary text-text-tertiary focus-within:bg-bg-primary focus-within:ring-1 focus-within:ring-[var(--color-border-strong)] focus-within:text-text-primary transition-all">
               <Search size={13} className="shrink-0" />
               <input
+                ref={searchInputRef}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t('history.searchPlaceholder')}
@@ -145,8 +201,49 @@ export function History() {
         }
       />
 
-      <div className="flex-1 min-h-0 overflow-y-auto">
+      <div
+        onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}
+        className="flex-1 min-h-0 overflow-y-auto"
+      >
         <div className="max-w-[580px] mx-auto px-6 pt-4 pb-6 space-y-3">
+          {history.length > 0 && (
+            <div
+              role="tablist"
+              aria-label={t('history.filterLabel')}
+              className="flex items-center gap-1.5"
+            >
+              {(
+                [
+                  { id: 'all', label: t('history.filterAll'), count: filterCounts.all },
+                  {
+                    id: 'polished',
+                    label: t('history.filterPolished'),
+                    count: filterCounts.polished,
+                  },
+                  { id: 'issues', label: t('history.filterIssues'), count: filterCounts.issues },
+                ] as const
+              ).map((tab) => {
+                const active = filter === tab.id
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setFilter(tab.id)}
+                    className={`inline-flex items-center gap-1.5 h-[26px] rounded-[7px] border-none px-2.5 text-[12px] cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[var(--color-sidebar-active)] text-text-primary font-medium'
+                        : 'bg-transparent text-text-secondary hover:bg-[var(--color-row-hover)] hover:text-text-primary'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span className="text-[11px] text-text-tertiary tabular-nums">{tab.count}</span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
           {confirmingClear && history.length > 0 && (
             <div className="rounded-[10px] bg-error/10 px-3.5 py-2.5">
               <p className="text-[12.5px] leading-relaxed text-text-primary">
@@ -175,7 +272,7 @@ export function History() {
           {filtered.length === 0 ? (
             <div className="py-16 px-4 text-center">
               <p className="text-text-tertiary text-[12.5px]">
-                {search ? (
+                {search || filter !== 'all' ? (
                   t('history.noResults')
                 ) : (
                   <>
@@ -281,6 +378,14 @@ export function History() {
                                     className="h-7 w-full rounded-[6px] bg-transparent border-none px-2.5 text-left text-[12px] text-text-primary cursor-pointer hover:bg-bg-secondary"
                                   >
                                     {t('history.createCorrection')}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => void handleDeleteEntry(entry.id)}
+                                    className="h-7 w-full rounded-[6px] bg-transparent border-none px-2.5 text-left text-[12px] text-error cursor-pointer hover:bg-error/10"
+                                  >
+                                    {t('history.deleteEntry')}
                                   </button>
                                 </div>
                               </>

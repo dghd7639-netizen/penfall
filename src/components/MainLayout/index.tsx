@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { Home, History, SlidersHorizontal, Mic, Sparkles, BookOpen } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { useTranslation } from 'react-i18next'
@@ -9,6 +10,13 @@ import { BrandMark } from '../BrandMark'
 import { StatusDot } from '../Settings/shared/SettingPrimitives'
 
 const SIDEBAR_PILL_TRANSITION = { type: 'spring' as const, stiffness: 520, damping: 38 }
+export const FOCUS_SEARCH_EVENT = 'penfall:focus-search'
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  const tag = target.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
+}
 
 export function MainLayout({ children }: { children: React.ReactNode }) {
   const { route, settingsPane, navigate, navigateToSettings } = useRoute()
@@ -16,6 +24,77 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
   const historyCount = useAppStore((s) => s.history.length)
   const polishEnabled = useAppStore((s) => s.config.polish_enabled)
   const translateEnabled = useAppStore((s) => s.config.translate_enabled)
+  const [windowFocused, setWindowFocused] = useState(
+    () => typeof document === 'undefined' || document.hasFocus(),
+  )
+
+  useEffect(() => {
+    const onFocus = () => setWindowFocused(true)
+    const onBlur = () => setWindowFocused(false)
+    window.addEventListener('focus', onFocus)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.shiftKey) return
+      if (!(event.metaKey || event.ctrlKey)) return
+      if (document.querySelector('[data-hotkey-recording="true"]')) return
+      if (document.querySelector('[role="dialog"]')) return
+
+      const key = event.key.toLowerCase()
+      if (key === 'k' || key === 'f') {
+        event.preventDefault()
+        if (route === 'history' || (route === 'settings' && settingsPane === 'dictionary')) {
+          window.dispatchEvent(new CustomEvent(FOCUS_SEARCH_EVENT))
+        } else {
+          navigate('history')
+          window.setTimeout(() => {
+            window.dispatchEvent(new CustomEvent(FOCUS_SEARCH_EVENT))
+          }, 0)
+        }
+        return
+      }
+
+      if (isEditableElement(event.target)) return
+
+      switch (key) {
+        case '1':
+          event.preventDefault()
+          navigate('home')
+          break
+        case '2':
+          event.preventDefault()
+          navigate('history')
+          break
+        case '3':
+        case ',':
+          event.preventDefault()
+          navigateToSettings('general')
+          break
+        case '4':
+          event.preventDefault()
+          navigateToSettings('stt')
+          break
+        case '5':
+          event.preventDefault()
+          navigateToSettings('polish')
+          break
+        case '6':
+          event.preventDefault()
+          navigateToSettings('dictionary')
+          break
+        default:
+          break
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [navigate, navigateToSettings, route, settingsPane])
 
   const preferenceItems: Array<{
     pane: SettingsPaneId
@@ -42,8 +121,15 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
     }`
 
   return (
-    <div className="w-full h-full flex bg-[var(--color-bg-canvas)] text-text-primary">
-      <aside className="w-[196px] flex flex-col border-r border-border bg-[var(--color-bg-sidebar)] shrink-0">
+    <div
+      data-window-focused={windowFocused ? 'true' : 'false'}
+      className="w-full h-full flex bg-transparent text-text-primary"
+    >
+      <aside
+        className={`w-[196px] flex flex-col border-r border-border bg-[var(--color-bg-sidebar)] shrink-0 transition-opacity duration-200 ${
+          windowFocused ? 'opacity-100' : 'opacity-75'
+        }`}
+      >
         {/* Aligned 44px strip matching right UnifiedTopBar; leaves left clearance for macOS traffic lights */}
         <div
           className="h-[44px] px-3.5 flex items-center justify-end gap-1.5 shrink-0"

@@ -363,7 +363,10 @@ fn polish_api_key<V: CredentialSecretReader>(
 }
 
 fn uses_vault_polish_key(config: &storage::AppConfig) -> bool {
-    config.polish_enabled && config.llm_provider != "cloud" && config.llm_api_key.trim().is_empty()
+    config.polish_enabled
+        && config.llm_provider != "cloud"
+        && crate::llm::provider_requires_api_key(&config.llm_provider)
+        && config.llm_api_key.trim().is_empty()
 }
 
 /// Where to open a connection ahead of the next dictation, if anywhere.
@@ -1407,6 +1410,12 @@ impl PipelineHandle {
 
         // Reset abort flag for new recording
         self.abort_flag.store(false, Ordering::SeqCst);
+        if let Some(monitor) = self
+            .app_handle
+            .try_state::<crate::audio::monitor::MicMonitorState>()
+        {
+            monitor.stop();
+        }
         crate::correction_learning::stop_watching();
         crate::correction_learning::prepare_frontmost_app();
 
@@ -3646,11 +3655,18 @@ impl PipelineHandle {
             })
             .await;
             match read {
-                Ok(Ok(true)) => tracing::debug!(
+                Ok(Ok(crate::credentials::WarmSecretResult::Warmed)) => tracing::debug!(
                     "Polish credential warm-up finished in {}ms",
                     started.elapsed().as_millis()
                 ),
-                Ok(Ok(false)) => tracing::debug!("Polish credential warm-up skipped"),
+                Ok(Ok(crate::credentials::WarmSecretResult::Missing)) => {
+                    tracing::debug!("Polish credential warm-up skipped: no stored credential")
+                }
+                Ok(Ok(crate::credentials::WarmSecretResult::DeferredAuthorization)) => {
+                    tracing::debug!(
+                        "Polish credential warm-up deferred until first authorized read"
+                    )
+                }
                 Ok(Err(error)) => tracing::debug!("Polish credential warm-up deferred: {error}"),
                 Err(error) => tracing::debug!("Polish credential warm-up failed: {error}"),
             }
@@ -4329,6 +4345,7 @@ mod tests {
         assert!(!uses_vault_polish_key(&config(false, "qwen")));
         assert!(!uses_vault_polish_key(&config(true, "cloud")));
         assert!(!uses_vault_polish_key(&config(false, "cloud")));
+        assert!(!uses_vault_polish_key(&config(true, "ollama")));
         let legacy_config = storage::AppConfig {
             llm_api_key: "legacy-key".to_string(),
             ..config(true, "qwen")

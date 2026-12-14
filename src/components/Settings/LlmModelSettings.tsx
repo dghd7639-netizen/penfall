@@ -367,7 +367,7 @@ export function LlmModelSettings({
             setModelMenuOpen(false)
             setModelsError(null)
           }}
-          className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+          className="w-full px-3 py-2 bg-bg-primary border border-border rounded-[8px] text-[13px] text-text-primary outline-none focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08] transition-all"
         >
           {backup && provider === '' && (
             <option value="" disabled>
@@ -428,7 +428,7 @@ export function LlmModelSettings({
                     if (credentialEdited.current) persistLlmCredential(llmApiKey, 0)
                   }}
                   placeholder={t('settings.enterApiKey')}
-                  className="flex-1 px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+                  className="flex-1 px-3 py-2 bg-bg-primary border border-border rounded-[8px] text-[13px] text-text-primary outline-none focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08] transition-all"
                 />
               </div>
               {credentialErrorMessage ? (
@@ -455,7 +455,7 @@ export function LlmModelSettings({
                   value={model}
                   onChange={(e) => updateModel(e.target.value)}
                   placeholder={t('settings.llmModelPlaceholder')}
-                  className="w-full px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+                  className="w-full px-3 py-2 bg-bg-primary border border-border rounded-[8px] text-[13px] text-text-primary outline-none focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08] transition-all"
                 />
               </div>
               {models.length > 0 && (
@@ -463,7 +463,7 @@ export function LlmModelSettings({
                   type="button"
                   aria-expanded={modelMenuOpen}
                   onClick={() => setModelMenuOpen((open) => !open)}
-                  className="px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-secondary cursor-pointer hover:border-border-focus transition-colors flex items-center gap-1.5"
+                  className="px-3 py-2 bg-bg-primary border border-border rounded-[8px] text-[12.5px] text-text-secondary cursor-pointer hover:border-[var(--color-border-strong)] hover:text-text-primary transition-colors flex items-center gap-1.5"
                 >
                   {t('settings.modelsAvailable', { count: models.length })}
                   <ChevronDown
@@ -482,7 +482,7 @@ export function LlmModelSettings({
                   !baseUrl ||
                   (requiresApiKey && !llmApiKey.trim())
                 }
-                className="px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-secondary cursor-pointer hover:border-border-focus disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5 whitespace-nowrap"
+                className="px-3 py-2 bg-bg-primary border border-border rounded-[8px] text-[12.5px] text-text-secondary cursor-pointer hover:border-[var(--color-border-strong)] hover:text-text-primary disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5 whitespace-nowrap"
                 title={t('settings.fetchModels')}
               >
                 {fetchingModels || probingModels ? (
@@ -496,7 +496,7 @@ export function LlmModelSettings({
             {modelMenuOpen && models.length > 0 && (
               <ul
                 role="listbox"
-                className="mt-2 max-h-60 overflow-y-auto rounded-[10px] border border-border bg-bg-secondary py-1"
+                className="mt-2 max-h-60 overflow-y-auto rounded-[10px] bg-[var(--color-popover)] p-1 shadow-[var(--shadow-popover)]"
               >
                 {models.map((m) => {
                   const probe = modelProbes[m]
@@ -577,7 +577,7 @@ export function LlmModelSettings({
                   resetConnectionTest()
                 }}
                 placeholder={LLM_DEFAULT_CONFIG[provider]?.baseUrl ?? 'https://api.openai.com/v1'}
-                className="min-w-0 flex-1 px-3 py-2.5 bg-bg-secondary border border-border rounded-[10px] text-[13px] text-text-primary outline-none focus:border-border-focus transition-colors"
+                className="min-w-0 flex-1 px-3 py-2 bg-bg-primary border border-border rounded-[8px] text-[13px] text-text-primary outline-none focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08] transition-all"
               />
             </div>
           </FormField>
@@ -588,7 +588,7 @@ export function LlmModelSettings({
                 type="button"
                 onClick={handleTest}
                 disabled={!canTestConnection || llmTestStatus === 'testing'}
-                className="px-4 py-2.5 bg-accent text-on-accent rounded-[10px] text-[13px] border-none cursor-pointer hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5"
+                className="px-4 py-2 bg-accent text-on-accent rounded-[8px] text-[12.5px] font-medium border-none cursor-pointer hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center gap-1.5"
               >
                 {llmTestStatus === 'testing' && <Loader2 size={14} className="animate-spin" />}
                 {t('settings.connectionTest')}

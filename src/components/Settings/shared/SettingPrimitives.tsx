@@ -8,15 +8,20 @@ export function UnifiedTopBar({
   title,
   meta,
   right,
+  scrolled = false,
 }: {
   title: string
   meta?: React.ReactNode
   right?: React.ReactNode
+  scrolled?: boolean
 }) {
   return (
     <header
       data-tauri-drag-region
-      className="h-[44px] shrink-0 border-b border-border px-6 flex items-center justify-between gap-3 bg-[var(--color-bg-canvas)]"
+      data-scrolled={scrolled ? 'true' : 'false'}
+      className={`h-[44px] shrink-0 border-b px-6 flex items-center justify-between gap-3 bg-[var(--color-bg-canvas)] transition-colors duration-150 ${
+        scrolled ? 'border-border' : 'border-transparent'
+      }`}
     >
       <div className="flex items-center gap-2 min-w-0 pointer-events-none">
         <h2 className="text-[13.5px] font-semibold tracking-tight text-text-primary truncate">

@@ -125,7 +125,12 @@
     "disabled": "Desativado",
     "outputMode": "Modo de Saída",
     "wordsRemaining": "Palavras restantes",
-    "wordsReset": "Reinicia em {{date}}"
+    "wordsReset": "Reinicia em {{date}}",
+    "micTestTitle": "Teste de microfone",
+    "micTestSubtitle": "Verifique o dispositivo ativo e o nível de áudio",
+    "micTestStart": "Testar mic",
+    "micTestStop": "Parar",
+    "micTestLevel": "Nível de entrada do microfone"
   },
   "onboarding": {
     "speakToWrite": "Fale para escrever — transforme sua voz em texto polido em tempo real",
@@ -319,7 +324,12 @@
       "history": "Histórico",
       "account": "Conta",
       "upgrade": "Atualizar",
-      "exit": "Sair"
+      "exit": "Sair",
+      "aiPolish": "Polimento IA",
+      "polishStyle": "Estilo de polimento",
+      "translate": "Traduzir",
+      "on": "Ativo",
+      "off": "Inativo"
     },
     "learnedCorrection": "Adicionado ao dicionário",
     "undoLearnedCorrection": "Desfazer",
@@ -654,7 +664,12 @@
     "importTooLarge": "O arquivo excede 1 MiB",
     "importFailed": "Falha ao importar dicionário",
     "importComplete": "{{count}} entradas importadas",
-    "exportFailed": "Falha ao exportar dicionário"
+    "exportFailed": "Falha ao exportar dicionário",
+    "promoteSuggestionTitle": "Correções frequentes prontas para o dicionário",
+    "promoteSuggestionMeta": "Corrigido {{count}} vezes ({{patterns}})",
+    "promoteAction": "Adicionar",
+    "dismissSuggestion": "Dispensar sugestão",
+    "promotedToHotword": "\"{{word}}\" adicionado ao dicionário"
   },
   "scenes": {
     "signInToBrowse": "Entre para navegar pelos pacotes de cenas.",
@@ -790,7 +805,13 @@
       "partial": "Partial result",
       "fallback": "Fallback output",
       "clipboardFallback": "Copied to clipboard"
-    }
+    },
+    "filterLabel": "Filtrar histórico",
+    "filterAll": "Tudo",
+    "filterPolished": "Polido",
+    "filterIssues": "Problemas",
+    "deleteEntry": "Excluir entrada",
+    "failedToDeleteEntry": "Falha ao excluir entrada"
   },
   "upgrade": {
     "title": "Atualizar",

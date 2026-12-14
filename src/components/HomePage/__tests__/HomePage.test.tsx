@@ -1,8 +1,23 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { listen } from '@tauri-apps/api/event'
 import { HomePage } from '../index'
 import { MAX_RECENT_TIMINGS, useAppStore } from '../../../stores/appStore'
 import type { DictationTiming } from '../../../stores/appStore'
+import { startMicLevelMonitor, stopMicLevelMonitor } from '../../../lib/tauri'
+
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn(),
+}))
+
+vi.mock('../../../lib/tauri', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../lib/tauri')>()
+  return {
+    ...actual,
+    startMicLevelMonitor: vi.fn().mockResolvedValue('USB PnP Sound Device'),
+    stopMicLevelMonitor: vi.fn().mockResolvedValue(undefined),
+  }
+})
 
 function timing(partial: Partial<DictationTiming>): DictationTiming {
   return {
@@ -18,8 +33,12 @@ function timing(partial: Partial<DictationTiming>): DictationTiming {
 
 describe('HomePage dictation timing & pipeline overview', () => {
   beforeEach(() => {
-    useAppStore.setState({ recentTimings: [] })
+    useAppStore.setState({ recentTimings: [], pipelineState: 'idle' })
     window.location.hash = ''
+    vi.clearAllMocks()
+    vi.mocked(listen).mockResolvedValue(() => {})
+    vi.mocked(startMicLevelMonitor).mockResolvedValue('USB PnP Sound Device')
+    vi.mocked(stopMicLevelMonitor).mockResolvedValue(undefined)
   })
   afterEach(() => {
     cleanup()
@@ -79,5 +98,39 @@ describe('HomePage dictation timing & pipeline overview', () => {
 
     fireEvent.click(screen.getByTestId('home-card-polish'))
     expect(window.location.hash).toBe('#/settings?pane=polish')
+  })
+
+  it('starts live microphone check, updates meter from mic:level, and stops on dictation', async () => {
+    let levelHandler:
+      | ((event: { payload: { level: number; dbfs: number; deviceName: string } }) => void)
+      | null = null
+    vi.mocked(listen).mockImplementation(async (_event, handler) => {
+      levelHandler = handler as typeof levelHandler
+      return () => {}
+    })
+
+    const { unmount } = render(<HomePage />)
+    fireEvent.click(screen.getByRole('button', { name: /home\.micTestStart|测试麦克风|Test mic/ }))
+
+    await waitFor(() => {
+      expect(startMicLevelMonitor).toHaveBeenCalledTimes(1)
+      expect(screen.getByText('USB PnP Sound Device')).toBeInTheDocument()
+      expect(screen.getByRole('meter')).toBeInTheDocument()
+    })
+
+    act(() => {
+      levelHandler?.({ payload: { level: 0.72, dbfs: -18, deviceName: 'USB PnP Sound Device' } })
+    })
+    expect(screen.getByRole('meter')).toHaveAttribute('aria-valuenow', '72')
+    expect(screen.getByText('-18 dB')).toBeInTheDocument()
+
+    act(() => {
+      useAppStore.setState({ pipelineState: 'recording' })
+    })
+    await waitFor(() => {
+      expect(stopMicLevelMonitor).toHaveBeenCalled()
+      expect(screen.queryByRole('meter')).toBeNull()
+    })
+    unmount()
   })
 })

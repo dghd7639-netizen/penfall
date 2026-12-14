@@ -208,6 +208,7 @@ export function HotkeyRecorder({
           type="button"
           onClick={handleClick}
           disabled={disabled}
+          data-hotkey-recording={recording ? 'true' : undefined}
           className={`h-[28px] min-w-[96px] flex-1 rounded-[7px] border-none px-2.5 text-left font-mono text-[11.5px] font-medium transition-all disabled:opacity-40 cursor-pointer ${
             recording
               ? 'bg-accent text-on-accent ring-2 ring-[var(--color-border-strong)]'

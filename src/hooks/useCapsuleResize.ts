@@ -48,7 +48,7 @@ export function getCapsuleFocusable(): boolean {
   return false
 }
 
-function getSizeForState(
+export function getSizeForState(
   state: PipelineState,
   expanded: boolean,
   hasError: boolean,
@@ -58,7 +58,7 @@ function getSizeForState(
   rescue = false,
 ): CapsuleSize {
   if (translationTargetMenuOpen) return { width: 360, height: 180 }
-  if (contextMenuOpen) return { width: 220, height: 220 }
+  if (contextMenuOpen) return { width: 300, height: 360 }
   if (rescue) return { width: RESCUE_WIDTH, height: 36 }
   if (hasError) return { width: DICTATION_WIDTH, height: 36 }
   if (expanded) return { width: 220, height: 90 }

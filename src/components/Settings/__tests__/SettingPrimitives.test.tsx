@@ -26,6 +26,15 @@ describe('SettingPrimitives & Toggle', () => {
     expect(screen.getByRole('button', { name: '改快捷键' })).toBeInTheDocument()
   })
 
+  it('toggles UnifiedTopBar bottom hairline based on scrolled prop', () => {
+    const { rerender } = render(<UnifiedTopBar title="首页" scrolled={false} />)
+    const header = screen.getByRole('banner')
+    expect(header.className).toContain('border-transparent')
+
+    rerender(<UnifiedTopBar title="首页" scrolled={true} />)
+    expect(header.className).toContain('border-border')
+  })
+
   it('renders PageHeader with title, description and right slot', () => {
     render(
       <PageHeader

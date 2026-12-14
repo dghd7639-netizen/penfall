@@ -125,7 +125,12 @@
     "aiPolish": "AI 润色",
     "enabled": "已启用",
     "disabled": "已禁用",
-    "outputMode": "文字写入"
+    "outputMode": "文字写入",
+    "micTestTitle": "麦克风电平检测",
+    "micTestSubtitle": "实时查看当前输入设备与收音强度",
+    "micTestStart": "测试麦克风",
+    "micTestStop": "停止测试",
+    "micTestLevel": "麦克风输入音量"
   },
   "onboarding": {
     "speakToWrite": "说话即写作 — 实时将语音转化为润色文本",
@@ -319,7 +324,12 @@
       "history": "历史记录",
       "account": "账户",
       "upgrade": "升级",
-      "exit": "退出"
+      "exit": "退出",
+      "aiPolish": "AI 润色",
+      "polishStyle": "润色风格",
+      "translate": "听写翻译",
+      "on": "开启",
+      "off": "关闭"
     },
     "learnedCorrection": "已加入词典",
     "undoLearnedCorrection": "撤销",
@@ -654,7 +664,12 @@
     "importTooLarge": "词典文件超过 1 MiB",
     "importFailed": "导入词典失败",
     "importComplete": "已导入 {{count}} 项",
-    "exportFailed": "导出词典失败"
+    "exportFailed": "导出词典失败",
+    "promoteSuggestionTitle": "高频纠错词建议加入热词表",
+    "promoteSuggestionMeta": "已纠错 {{count}} 次（{{patterns}}）",
+    "promoteAction": "加入热词",
+    "dismissSuggestion": "忽略建议",
+    "promotedToHotword": "已将「{{word}}」加入热词表"
   },
   "scenes": {
     "signInToBrowse": "登录以浏览场景包。",
@@ -790,7 +805,13 @@
       "partial": "部分结果",
       "fallback": "已回退输出",
       "clipboardFallback": "已复制到剪贴板"
-    }
+    },
+    "filterLabel": "筛选历史记录",
+    "filterAll": "全部",
+    "filterPolished": "含润色",
+    "filterIssues": "异常",
+    "deleteEntry": "删除此条",
+    "failedToDeleteEntry": "删除记录失败"
   },
   "upgrade": {
     "title": "升级",

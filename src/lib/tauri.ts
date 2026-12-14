@@ -544,6 +544,25 @@ export async function clearHistory(): Promise<void> {
   return invoke('clear_history')
 }
 
+export async function deleteHistoryEntry(id: number): Promise<boolean> {
+  return invoke('delete_history_entry', { id })
+}
+
+// Microphone live level monitor
+export interface MicLevelReading {
+  level: number
+  dbfs: number
+  deviceName: string
+}
+
+export async function startMicLevelMonitor(): Promise<string> {
+  return invoke('start_mic_level_monitor')
+}
+
+export async function stopMicLevelMonitor(): Promise<void> {
+  return invoke('stop_mic_level_monitor')
+}
+
 export interface RestoreBackupResult {
   history: HistoryEntry[]
   dictionary: DictionaryEntry[]

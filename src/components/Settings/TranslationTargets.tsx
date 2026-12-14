@@ -79,7 +79,7 @@ export function TranslationTargets({ value, onChange }: TranslationTargetsProps)
           value={value.active_target}
           onChange={(event) => selectCompactTarget(event.target.value)}
           aria-label={t('settings.targetLanguage')}
-          className="h-8 min-w-0 flex-1 rounded-[8px] border border-border bg-bg-secondary px-2 text-[12px] text-text-primary outline-none transition-colors focus:border-border-focus"
+          className="h-8 min-w-0 flex-1 rounded-[8px] border border-border bg-bg-primary px-2.5 text-[12px] text-text-primary outline-none transition-all focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08]"
         >
           {TARGET_LANGUAGES.filter((language) =>
             multiple ? selected.has(language.value) : true,
@@ -96,7 +96,7 @@ export function TranslationTargets({ value, onChange }: TranslationTargetsProps)
             aria-expanded={managing}
             aria-label={t('settings.manageTranslationTargets')}
             title={t('settings.manageTranslationTargets')}
-            className="flex h-8 flex-none items-center gap-1 rounded-[6px] border border-border bg-transparent px-2 text-[11px] text-text-secondary hover:border-border-focus hover:text-text-primary"
+            className="flex h-8 flex-none items-center gap-1 rounded-[7px] border border-border bg-bg-primary px-2.5 text-[11.5px] text-text-secondary cursor-pointer transition-colors hover:border-[var(--color-border-strong)] hover:text-text-primary"
           >
             {t('settings.manageTranslationTargets')}
             <ChevronDown
@@ -111,7 +111,7 @@ export function TranslationTargets({ value, onChange }: TranslationTargetsProps)
           disabled={value.targets.length >= MAX_TRANSLATION_TARGETS}
           aria-label={t('settings.addTranslationTarget')}
           title={t('settings.addTranslationTarget')}
-          className="flex h-8 w-8 flex-none items-center justify-center rounded-[6px] border border-border bg-bg-secondary text-text-secondary transition-colors hover:border-border-focus hover:text-text-primary disabled:cursor-default disabled:opacity-40"
+          className="flex h-8 w-8 flex-none items-center justify-center rounded-[7px] border border-border bg-bg-primary text-text-secondary cursor-pointer transition-colors hover:border-[var(--color-border-strong)] hover:text-text-primary disabled:cursor-default disabled:opacity-40"
         >
           <Plus size={13} />
         </button>
@@ -129,7 +129,7 @@ export function TranslationTargets({ value, onChange }: TranslationTargetsProps)
                 value={code}
                 onChange={(event) => updateTarget(index, event.target.value)}
                 aria-label={`${t('settings.translationTarget')} ${index + 1}`}
-                className="h-8 min-w-0 flex-1 rounded-[8px] border border-border bg-bg-secondary px-2 text-[12px] text-text-primary outline-none transition-colors focus:border-border-focus"
+                className="h-8 min-w-0 flex-1 rounded-[8px] border border-border bg-bg-primary px-2.5 text-[12px] text-text-primary outline-none transition-all focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08]"
               >
                 {TARGET_LANGUAGES.filter(
                   (language) => language.value === code || !selected.has(language.value),

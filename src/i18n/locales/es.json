@@ -125,7 +125,12 @@
     "disabled": "Desactivado",
     "outputMode": "Modo de salida",
     "wordsRemaining": "Palabras restantes",
-    "wordsReset": "Se reinicia el {{date}}"
+    "wordsReset": "Se reinicia el {{date}}",
+    "micTestTitle": "Prueba de micrófono",
+    "micTestSubtitle": "Comprueba el dispositivo activo y el nivel de entrada",
+    "micTestStart": "Probar mic",
+    "micTestStop": "Detener",
+    "micTestLevel": "Nivel de entrada del micrófono"
   },
   "onboarding": {
     "speakToWrite": "Habla para escribir — convierte tu voz en texto pulido en tiempo real",
@@ -319,7 +324,12 @@
       "history": "Historial",
       "account": "Cuenta",
       "upgrade": "Mejorar",
-      "exit": "Salir"
+      "exit": "Salir",
+      "aiPolish": "Pulido con IA",
+      "polishStyle": "Estilo de pulido",
+      "translate": "Traducir",
+      "on": "Sí",
+      "off": "No"
     },
     "learnedCorrection": "Añadido al diccionario",
     "undoLearnedCorrection": "Deshacer",
@@ -654,7 +664,12 @@
     "importTooLarge": "El archivo supera 1 MiB",
     "importFailed": "No se pudo importar el diccionario",
     "importComplete": "Se importaron {{count}} entradas",
-    "exportFailed": "No se pudo exportar el diccionario"
+    "exportFailed": "No se pudo exportar el diccionario",
+    "promoteSuggestionTitle": "Correcciones frecuentes listas para el diccionario",
+    "promoteSuggestionMeta": "Corregido {{count}} veces ({{patterns}})",
+    "promoteAction": "Añadir",
+    "dismissSuggestion": "Descartar sugerencia",
+    "promotedToHotword": "Se añadió «{{word}}» al diccionario"
   },
   "scenes": {
     "signInToBrowse": "Inicia sesión para explorar los paquetes de escenas.",
@@ -790,7 +805,13 @@
       "partial": "Partial result",
       "fallback": "Fallback output",
       "clipboardFallback": "Copied to clipboard"
-    }
+    },
+    "filterLabel": "Filtrar historial",
+    "filterAll": "Todo",
+    "filterPolished": "Pulido",
+    "filterIssues": "Incidencias",
+    "deleteEntry": "Eliminar entrada",
+    "failedToDeleteEntry": "No se pudo eliminar la entrada"
   },
   "upgrade": {
     "title": "Mejorar",

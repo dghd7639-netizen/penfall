@@ -58,6 +58,24 @@ fn config_patch_between(previous: &storage::AppConfig, next: &storage::AppConfig
     if previous.ui_language != next.ui_language {
         patch.insert("ui_language".to_string(), json!(next.ui_language));
     }
+    if previous.polish_enabled != next.polish_enabled {
+        patch.insert("polish_enabled".to_string(), json!(next.polish_enabled));
+    }
+    if previous.polish_style != next.polish_style {
+        patch.insert("polish_style".to_string(), json!(next.polish_style));
+    }
+    if previous.translate_enabled != next.translate_enabled {
+        patch.insert(
+            "translate_enabled".to_string(),
+            json!(next.translate_enabled),
+        );
+    }
+    if previous.target_lang != next.target_lang {
+        patch.insert("target_lang".to_string(), json!(next.target_lang));
+    }
+    if previous.translation != next.translation {
+        patch.insert("translation".to_string(), json!(next.translation));
+    }
     Value::Object(patch)
 }
 
@@ -531,6 +549,25 @@ mod tests {
         let patch = config_patch_between(&previous, &next);
 
         assert_eq!(patch["capsule_auto_hide"], next.capsule_auto_hide);
+    }
+
+    #[test]
+    fn config_patch_includes_polish_and_translation_changes() {
+        let previous = storage::AppConfig::default();
+        let mut next = previous.clone();
+        next.polish_enabled = !previous.polish_enabled;
+        next.polish_style = "structured".to_string();
+        next.translate_enabled = !previous.translate_enabled;
+        next.target_lang = "ja".to_string();
+        next.translation.active_target = "ja".to_string();
+
+        let patch = config_patch_between(&previous, &next);
+
+        assert_eq!(patch["polish_enabled"], next.polish_enabled);
+        assert_eq!(patch["polish_style"], "structured");
+        assert_eq!(patch["translate_enabled"], next.translate_enabled);
+        assert_eq!(patch["target_lang"], "ja");
+        assert_eq!(patch["translation"]["active_target"], "ja");
     }
 
     #[test]

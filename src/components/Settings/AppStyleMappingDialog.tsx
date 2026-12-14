@@ -112,21 +112,21 @@ export function AppStyleMappingDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 px-5">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 dark:bg-black/45 backdrop-blur-[2px] px-5">
       <div className="fixed inset-0" onClick={saving ? undefined : onCancel} />
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t(editing ? 'settings.editAppMappingTitle' : 'settings.appStyleDialogTitle')}
-        className="relative z-10 w-full max-w-[420px] rounded-[10px] border border-border bg-bg-primary shadow-float"
+        className="relative z-10 w-full max-w-[420px] rounded-[14px] bg-[var(--color-popover)] backdrop-blur-xl shadow-[var(--shadow-popover)]"
       >
-        <div className="border-b border-border px-4 py-3">
-          <h3 className="text-[14px] font-medium text-text-primary">
+        <div className="border-b border-border px-4 py-3.5">
+          <h3 className="text-[14px] font-semibold tracking-tight text-text-primary">
             {t(editing ? 'settings.editAppMappingTitle' : 'settings.appStyleDialogTitle')}
           </h3>
         </div>
 
-        <div className="space-y-3 px-4 py-3">
+        <div className="space-y-3 px-4 py-3.5">
           <div className="flex min-w-0 items-center gap-2">
             <AppLogo iconKey={iconKey} family={family} />
             <div className="min-w-0">
@@ -143,22 +143,22 @@ export function AppStyleMappingDialog({
             </div>
           </div>
 
-          <label className="block text-[11px] text-text-secondary">
+          <label className="block text-[11.5px] font-medium text-text-secondary">
             {t('settings.mappingLabel')}
             <input
               ref={labelRef}
               value={label}
               onChange={(event) => setLabel(clampLabel(event.target.value))}
-              className="mt-1 w-full rounded-[8px] border border-border bg-bg-secondary px-3 py-2 text-[13px] text-text-primary outline-none focus:border-border-focus"
+              className="mt-1.5 w-full rounded-[8px] border border-border bg-bg-secondary/75 px-3 py-2 text-[13px] text-text-primary outline-none transition-all focus:bg-bg-primary focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08]"
             />
           </label>
 
-          <label className="block text-[11px] text-text-secondary">
+          <label className="block text-[11.5px] font-medium text-text-secondary">
             {t('settings.mappingFamily')}
             <select
               value={family}
               onChange={(event) => setFamily(event.target.value as ContextFamily)}
-              className="mt-1 w-full rounded-[8px] border border-border bg-bg-secondary px-3 py-2 text-[13px] text-text-primary outline-none focus:border-border-focus"
+              className="mt-1.5 w-full rounded-[8px] border border-border bg-bg-secondary/75 px-3 py-2 text-[13px] text-text-primary outline-none transition-all focus:bg-bg-primary focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08]"
             >
               {CONTEXT_FAMILIES.map((value) => (
                 <option key={value} value={value}>
@@ -168,12 +168,12 @@ export function AppStyleMappingDialog({
             </select>
           </label>
 
-          <label className="block text-[11px] text-text-secondary">
+          <label className="block text-[11.5px] font-medium text-text-secondary">
             {t('settings.mappingScene')}
             <select
               value={sceneId}
               onChange={(event) => setSceneId(event.target.value)}
-              className="mt-1 w-full rounded-[8px] border border-border bg-bg-secondary px-3 py-2 text-[13px] text-text-primary outline-none focus:border-border-focus"
+              className="mt-1.5 w-full rounded-[8px] border border-border bg-bg-secondary/75 px-3 py-2 text-[13px] text-text-primary outline-none transition-all focus:bg-bg-primary focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08]"
             >
               <option value="">{t('settings.mappingNoScene')}</option>
               {sceneOptions.map((scene) => (
@@ -192,7 +192,7 @@ export function AppStyleMappingDialog({
             type="button"
             onClick={onCancel}
             disabled={saving}
-            className="rounded-[8px] border border-border bg-transparent px-3 py-1.5 text-[12px] text-text-secondary hover:text-text-primary disabled:opacity-50"
+            className="rounded-[8px] border-none bg-bg-secondary px-3 py-1.5 text-[12px] font-medium text-text-secondary cursor-pointer hover:bg-bg-tertiary hover:text-text-primary transition-colors disabled:opacity-50"
           >
             {t('settings.mappingCancel')}
           </button>
@@ -200,7 +200,7 @@ export function AppStyleMappingDialog({
             type="button"
             onClick={() => void save()}
             disabled={!canSave}
-            className="rounded-[8px] border-none bg-accent px-3 py-1.5 text-[12px] text-on-accent hover:bg-accent-hover disabled:opacity-40"
+            className="rounded-[8px] border-none bg-accent px-3.5 py-1.5 text-[12px] font-medium text-on-accent cursor-pointer hover:bg-accent-hover transition-colors disabled:opacity-40"
           >
             {t('settings.mappingSave')}
           </button>

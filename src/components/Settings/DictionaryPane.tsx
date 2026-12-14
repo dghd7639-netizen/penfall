@@ -8,11 +8,14 @@ import {
   Pencil,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   Upload,
   X,
 } from 'lucide-react'
 import { useAppStore } from '../../stores/appStore'
+import { findHotwordPromotionCandidates } from '../../lib/hotwordSuggestions'
+import { FOCUS_SEARCH_EVENT } from '../MainLayout'
 import {
   addCorrectionRule,
   addDictionaryEntry,
@@ -87,9 +90,28 @@ export function DictionaryPane() {
   const [exportMenuOpen, setExportMenuOpen] = useState(false)
   const [pendingImport, setPendingImport] = useState<PendingImport | null>(null)
   const [committingImport, setCommittingImport] = useState(false)
+  const [dismissedSuggestions, setDismissedSuggestions] = useState<string[]>([])
+  const [promotingWord, setPromotingWord] = useState<string | null>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
   const importButtonRef = useRef<HTMLButtonElement>(null)
   const exportButtonRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    const onFocusSearch = () => {
+      searchInputRef.current?.focus()
+      searchInputRef.current?.select()
+    }
+    window.addEventListener(FOCUS_SEARCH_EVENT, onFocusSearch)
+    return () => window.removeEventListener(FOCUS_SEARCH_EVENT, onFocusSearch)
+  }, [])
+
+  const promotionCandidates = useMemo(() => {
+    const dismissed = new Set(dismissedSuggestions)
+    return findHotwordPromotionCandidates(correctionRules, dictionary)
+      .filter((candidate) => !dismissed.has(candidate.word))
+      .slice(0, 5)
+  }, [correctionRules, dictionary, dismissedSuggestions])
 
   const query = search.trim().toLocaleLowerCase()
   const filteredDictionary = useMemo(
@@ -135,6 +157,20 @@ export function DictionaryPane() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [closeExportMenu, exportMenuOpen])
+
+  const handlePromoteCandidate = async (candidateWord: string, patterns: string[]) => {
+    setPromotingWord(candidateWord)
+    try {
+      await addDictionaryEntry(candidateWord, patterns.join(', ') || null)
+      await refreshDictionary()
+      toast.success(t('dictionary.promotedToHotword', { word: candidateWord }))
+    } catch (error) {
+      console.error('Failed to promote correction target to dictionary:', error)
+      toast.error(t('dictionary.failedToAdd'))
+    } finally {
+      setPromotingWord(null)
+    }
+  }
 
   const handleAdd = async () => {
     if (!word.trim()) return
@@ -290,6 +326,7 @@ export function DictionaryPane() {
               className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-tertiary"
             />
             <input
+              ref={searchInputRef}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder={t('dictionary.searchPlaceholder')}
@@ -363,6 +400,57 @@ export function DictionaryPane() {
         </div>
       </div>
 
+      {promotionCandidates.length > 0 && (
+        <section
+          data-testid="hotword-promotion-banner"
+          className="rounded-[10px] bg-bg-secondary px-3.5 py-2.5 space-y-2"
+        >
+          <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-text-secondary">
+            <Sparkles size={12.5} className="text-text-tertiary shrink-0" />
+            <span>{t('dictionary.promoteSuggestionTitle')}</span>
+          </div>
+          <div className="space-y-1.5">
+            {promotionCandidates.map((candidate) => (
+              <div
+                key={candidate.word}
+                className="flex items-center justify-between gap-2.5 rounded-[8px] bg-bg-primary px-2.5 py-1.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <span className="text-[12.5px] font-medium text-text-primary">
+                    {candidate.word}
+                  </span>
+                  <span className="ml-2 text-[11px] text-text-tertiary">
+                    {t('dictionary.promoteSuggestionMeta', {
+                      count: candidate.count,
+                      patterns: candidate.patterns.slice(0, 3).join(', '),
+                    })}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    disabled={promotingWord === candidate.word}
+                    onClick={() => void handlePromoteCandidate(candidate.word, candidate.patterns)}
+                    className="inline-flex items-center gap-1 h-[24px] rounded-[6px] border-none bg-accent px-2 text-[11px] font-medium text-on-accent cursor-pointer hover:bg-accent-hover transition-colors disabled:opacity-40"
+                  >
+                    <Plus size={11} />
+                    {t('dictionary.promoteAction')}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t('dictionary.dismissSuggestion')}
+                    onClick={() => setDismissedSuggestions((prev) => [...prev, candidate.word])}
+                    className="grid h-[24px] w-[24px] place-items-center rounded-[6px] border-none bg-transparent text-text-tertiary cursor-pointer hover:bg-bg-secondary hover:text-text-primary transition-colors"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {activeSection === 'words' && (
         <SettingCard>
           <div className="pb-3 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_auto]">
@@ -410,7 +498,7 @@ export function DictionaryPane() {
                       aria-label={t('dictionary.word')}
                       value={editing.word}
                       onChange={(event) => setEditing({ ...editing, word: event.target.value })}
-                      className="min-w-0 rounded-[6px] border border-border bg-bg-secondary px-2 py-1.5 text-[12px] text-text-primary outline-none focus:border-border-focus"
+                      className="min-w-0 rounded-[7px] border border-border bg-bg-primary px-2 py-1.5 text-[12px] text-text-primary outline-none transition-all focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08]"
                     />
                     <input
                       aria-label={t('dictionary.pronunciation')}
@@ -418,7 +506,7 @@ export function DictionaryPane() {
                       onChange={(event) =>
                         setEditing({ ...editing, pronunciation: event.target.value })
                       }
-                      className="min-w-0 rounded-[6px] border border-border bg-bg-secondary px-2 py-1.5 text-[12px] text-text-primary outline-none focus:border-border-focus"
+                      className="min-w-0 rounded-[7px] border border-border bg-bg-primary px-2 py-1.5 text-[12px] text-text-primary outline-none transition-all focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08]"
                     />
                     <div className="flex justify-end">
                       <button
@@ -529,7 +617,7 @@ export function DictionaryPane() {
                       aria-label={t('dictionary.wrongPhrase')}
                       value={editing.pattern}
                       onChange={(event) => setEditing({ ...editing, pattern: event.target.value })}
-                      className="min-w-0 rounded-[6px] border border-border bg-bg-secondary px-2 py-1.5 text-[12px] text-text-primary outline-none focus:border-border-focus"
+                      className="min-w-0 rounded-[7px] border border-border bg-bg-primary px-2 py-1.5 text-[12px] text-text-primary outline-none transition-all focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08]"
                     />
                     <input
                       aria-label={t('dictionary.correctPhrase')}
@@ -537,7 +625,7 @@ export function DictionaryPane() {
                       onChange={(event) =>
                         setEditing({ ...editing, replacement: event.target.value })
                       }
-                      className="min-w-0 rounded-[6px] border border-border bg-bg-secondary px-2 py-1.5 text-[12px] text-text-primary outline-none focus:border-border-focus"
+                      className="min-w-0 rounded-[7px] border border-border bg-bg-primary px-2 py-1.5 text-[12px] text-text-primary outline-none transition-all focus:border-[var(--color-border-strong)] focus:ring-2 focus:ring-black/[0.05] dark:focus:ring-white/[0.08]"
                     />
                     <div className="flex justify-end">
                       <button

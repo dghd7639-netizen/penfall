@@ -125,7 +125,12 @@
     "disabled": "無効",
     "outputMode": "出力モード",
     "wordsRemaining": "残り words",
-    "wordsReset": "{{date}} にリセット"
+    "wordsReset": "{{date}} にリセット",
+    "micTestTitle": "マイクレベル確認",
+    "micTestSubtitle": "現在の入力デバイスと音量レベルを確認",
+    "micTestStart": "マイクテスト",
+    "micTestStop": "停止",
+    "micTestLevel": "マイク入力レベル"
   },
   "onboarding": {
     "speakToWrite": "話して書く — 音声をリアルタイムで整形されたテキストに変換します",
@@ -319,7 +324,12 @@
       "history": "履歴",
       "account": "アカウント",
       "upgrade": "アップグレード",
-      "exit": "終了"
+      "exit": "終了",
+      "aiPolish": "AI 推敲",
+      "polishStyle": "推敲スタイル",
+      "translate": "翻訳",
+      "on": "オン",
+      "off": "オフ"
     },
     "learnedCorrection": "辞書に追加しました",
     "undoLearnedCorrection": "取り消す",
@@ -654,7 +664,12 @@
     "importTooLarge": "辞書ファイルが 1 MiB を超えています",
     "importFailed": "辞書のインポートに失敗しました",
     "importComplete": "{{count}} 件をインポートしました",
-    "exportFailed": "辞書のエクスポートに失敗しました"
+    "exportFailed": "辞書のエクスポートに失敗しました",
+    "promoteSuggestionTitle": "よく修正される語句を辞書に追加",
+    "promoteSuggestionMeta": "{{count}}件の修正ルール（{{patterns}}）",
+    "promoteAction": "辞書に追加",
+    "dismissSuggestion": "提案を閉じる",
+    "promotedToHotword": "「{{word}}」を辞書に追加しました"
   },
   "scenes": {
     "signInToBrowse": "シーンパックを閲覧するにはサインインしてください。",
@@ -790,7 +805,13 @@
       "partial": "Partial result",
       "fallback": "Fallback output",
       "clipboardFallback": "Copied to clipboard"
-    }
+    },
+    "filterLabel": "履歴を絞り込み",
+    "filterAll": "すべて",
+    "filterPolished": "推敲済み",
+    "filterIssues": "問題あり",
+    "deleteEntry": "この履歴を削除",
+    "failedToDeleteEntry": "履歴の削除に失敗しました"
   },
   "upgrade": {
     "title": "アップグレード",

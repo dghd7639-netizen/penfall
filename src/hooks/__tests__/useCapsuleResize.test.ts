@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getCapsuleFocusable, getCapsuleVisibility } from '../useCapsuleResize'
+import { getCapsuleFocusable, getCapsuleVisibility, getSizeForState } from '../useCapsuleResize'
 
 describe('getCapsuleVisibility', () => {
   it('hides idle capsule when auto-hide is enabled', () => {
@@ -102,5 +102,11 @@ describe('getCapsuleVisibility', () => {
 
   it('keeps the capsule overlay from stealing keyboard output focus', () => {
     expect(getCapsuleFocusable()).toBe(false)
+  })
+
+  it('allocates enough window area for the expanded context menu quick controls', () => {
+    const size = getSizeForState('idle', false, false, true)
+    expect(size.width).toBeGreaterThanOrEqual(280)
+    expect(size.height).toBeGreaterThanOrEqual(340)
   })
 })
