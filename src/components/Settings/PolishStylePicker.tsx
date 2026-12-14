@@ -1,3 +1,5 @@
+import { useId } from 'react'
+import { motion } from 'framer-motion'
 import { useTranslation } from 'react-i18next'
 import type { PolishStyle } from '../../stores/appStore'
 
@@ -41,14 +43,15 @@ export function PolishStylePicker({
   onChange: (style: PolishStyle) => void
 }) {
   const { t } = useTranslation()
+  const gliderId = useId()
   const activeOption = STYLE_OPTIONS.find((opt) => opt.id === value) ?? STYLE_OPTIONS[1]
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5 pt-1 pb-2">
       <div
         role="radiogroup"
         aria-label={t('settings.polishStyle')}
-        className="grid grid-cols-2 sm:grid-cols-4 gap-2"
+        className="grid grid-cols-2 sm:grid-cols-4 gap-0.5 rounded-[9px] bg-bg-secondary p-[2.5px]"
       >
         {STYLE_OPTIONS.map((opt) => {
           const selected = value === opt.id
@@ -59,16 +62,22 @@ export function PolishStylePicker({
               role="radio"
               aria-checked={selected}
               onClick={() => onChange(opt.id)}
-              className={`rounded-[9px] border px-3 py-2.5 text-left cursor-pointer transition-all ${
-                selected
-                  ? 'border-[1.5px] border-border-focus bg-bg-primary shadow-[0_2px_8px_rgba(0,0,0,0.05)]'
-                  : 'border-border bg-bg-secondary/60 hover:border-[var(--color-border-strong)] hover:bg-bg-secondary'
+              className={`relative rounded-[7px] border-none bg-transparent px-2.5 py-2 text-center cursor-pointer transition-colors ${
+                selected ? 'text-text-primary' : 'text-text-secondary hover:text-text-primary'
               }`}
             >
-              <span className="block text-[12.5px] font-semibold text-text-primary leading-snug">
+              {selected && (
+                <motion.span
+                  layoutId={`polish-style-glider-${gliderId}`}
+                  aria-hidden="true"
+                  transition={{ type: 'spring', stiffness: 480, damping: 34 }}
+                  className="absolute inset-0 rounded-[7px] bg-bg-elevated shadow-[var(--shadow-segment)]"
+                />
+              )}
+              <span className="relative z-10 block text-[12px] font-medium leading-snug">
                 {t(opt.nameKey)}
               </span>
-              <span className="block text-[11px] text-text-tertiary mt-0.5 leading-snug">
+              <span className="relative z-10 block text-[10.5px] text-text-tertiary mt-0.5 leading-snug">
                 {t(opt.tagKey)}
               </span>
             </button>
@@ -76,13 +85,19 @@ export function PolishStylePicker({
         })}
       </div>
 
-      <div className="rounded-[9px] border border-dashed border-[var(--color-border-strong)] bg-bg-secondary/50 px-3 py-2.5 text-[12px] space-y-1">
-        <p className="text-text-tertiary line-through leading-relaxed">
+      <div className="rounded-[10px] bg-bg-secondary px-3.5 py-2.5 text-[12px] space-y-1">
+        <p className="text-[11.5px] text-text-tertiary leading-relaxed">
           {t('settings.stylePreviewRaw')}
         </p>
-        <p className="font-medium text-text-primary leading-relaxed">
+        <motion.p
+          key={activeOption.id}
+          initial={{ opacity: 0, y: 2 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.16, ease: 'easeOut' }}
+          className="text-[12.5px] font-[480] text-text-primary leading-relaxed"
+        >
           {t(activeOption.previewKey)}
-        </p>
+        </motion.p>
       </div>
     </div>
   )

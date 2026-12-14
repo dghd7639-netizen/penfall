@@ -59,7 +59,7 @@ describe('SpeechRecognitionPage', () => {
 
     expect(screen.getByText('阿里云 · qwen3-asr-flash-realtime')).toBeInTheDocument()
     expect(screen.queryByPlaceholderText('输入 API 密钥...')).not.toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: '说话语种' })).toHaveValue('zh')
+    expect(screen.getByRole('combobox', { name: '说话语种' })).toHaveTextContent('中文')
     expect(await screen.findByRole('combobox', { name: '单次录音时长' })).toBeInTheDocument()
   })
 
@@ -67,7 +67,8 @@ describe('SpeechRecognitionPage', () => {
     render(<SpeechRecognitionPage />)
 
     const langSelect = screen.getByRole('combobox', { name: '说话语种' })
-    fireEvent.change(langSelect, { target: { value: 'en' } })
+    fireEvent.click(langSelect)
+    fireEvent.click(screen.getByRole('option', { name: 'English' }))
 
     await waitFor(() => {
       expect(tauri.updateConfig).toHaveBeenCalledWith(

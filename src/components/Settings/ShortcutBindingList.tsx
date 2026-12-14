@@ -208,10 +208,10 @@ export function HotkeyRecorder({
           type="button"
           onClick={handleClick}
           disabled={disabled}
-          className={`h-9 min-w-0 flex-1 rounded-[8px] border px-3 text-left font-mono text-[12px] transition-colors disabled:opacity-40 ${
+          className={`h-[28px] min-w-[96px] flex-1 rounded-[7px] border-none px-2.5 text-left font-mono text-[11.5px] font-medium transition-all disabled:opacity-40 cursor-pointer ${
             recording
-              ? 'border-text-secondary bg-bg-tertiary text-text-primary ring-2 ring-text-secondary/20'
-              : 'border-transparent bg-bg-secondary text-text-primary hover:border-border'
+              ? 'bg-accent text-on-accent ring-2 ring-[var(--color-border-strong)]'
+              : 'bg-bg-secondary text-text-primary hover:bg-bg-tertiary'
           }`}
         >
           {recording ? pending || modifierHint || t('settings.pressKeyCombination') : value}
@@ -222,9 +222,9 @@ export function HotkeyRecorder({
             onClick={cancelRecording}
             aria-label={t('common.cancel')}
             title={t('common.cancel')}
-            className="grid h-9 w-8 flex-none place-items-center rounded-[6px] border-none bg-transparent text-text-tertiary hover:bg-bg-hover hover:text-text-primary"
+            className="grid h-[28px] w-7 flex-none place-items-center rounded-[6px] border-none bg-transparent text-text-tertiary cursor-pointer hover:bg-bg-secondary hover:text-text-primary"
           >
-            <X size={14} />
+            <X size={13} />
           </button>
         )}
       </div>
@@ -238,7 +238,7 @@ export function HotkeyRecorder({
               key={option.value}
               type="button"
               onClick={() => confirmHotkey(option.value)}
-              className="rounded-[8px] border border-border bg-bg-secondary px-2 py-1 text-[11px] text-text-secondary hover:border-border-focus hover:text-text-primary"
+              className="rounded-[6px] border-none bg-bg-secondary px-2 py-1 text-[11px] text-text-secondary cursor-pointer hover:bg-bg-tertiary hover:text-text-primary transition-colors"
             >
               {option.label}
             </button>
@@ -335,113 +335,131 @@ export function ShortcutBindingList({
   }
 
   return (
-    <div data-hotkey-role={role}>
-      <div className="mb-1.5 flex min-h-7 items-center gap-2">
-        <p className="min-w-0 flex-1 text-[12px] font-medium text-text-secondary">{label}</p>
-        {trailingAction}
-        <button
-          type="button"
-          aria-label={t('settings.shortcutAdd')}
-          title={t('settings.shortcutAdd')}
-          disabled={disabled || atLimit || adding}
-          onClick={() => setAdding(true)}
-          className="grid h-7 w-7 place-items-center rounded-[6px] border-none bg-transparent text-text-tertiary hover:bg-bg-hover hover:text-text-primary disabled:opacity-35"
-        >
-          <Plus size={14} />
-        </button>
-      </div>
+    <div
+      data-hotkey-role={role}
+      className="py-2 px-2.5 -mx-2.5 rounded-[8px] transition-colors hover:bg-[var(--color-row-hover)]"
+    >
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 flex-1 pt-0.5">
+          <p className="text-[13px] font-[480] text-text-primary leading-snug">{label}</p>
+          {atLimit && (
+            <p className="mt-0.5 text-[11px] text-text-tertiary">{t('settings.shortcutMax')}</p>
+          )}
+        </div>
 
-      <div className="space-y-1.5">
-        {bindings.map((binding, index) => (
-          <div
-            key={`${bindingIdentity(binding)}-${index}`}
-            className="flex min-w-0 items-start gap-1"
-          >
-            <div className="min-w-0 flex-1">
-              <HotkeyRecorder
-                value={hotkeyFromBinding(binding)}
-                disabled={disabled}
-                specialOptions={specialOptions}
-                validateHotkey={(hotkey) => validate(hotkey, index)}
-                onSaved={(hotkey) => saveAt(index, hotkey)}
-              />
-              {bindings.length > 1 && index === 0 && (
-                <p className="mt-0.5 text-[10px] text-text-tertiary">
-                  {t('settings.shortcutPrimary')}
-                </p>
+        <div className="flex flex-col items-end gap-1.5 shrink-0 max-w-[260px]">
+          <div className="flex items-center gap-1">
+            {trailingAction}
+            {bindings.length === 0 && !adding && (
+              <span className="text-[12px] text-text-tertiary mr-1">—</span>
+            )}
+            <button
+              type="button"
+              aria-label={t('settings.shortcutAdd')}
+              title={t('settings.shortcutAdd')}
+              disabled={disabled || atLimit || adding}
+              onClick={() => setAdding(true)}
+              className="grid h-[28px] w-7 place-items-center rounded-[7px] border-none bg-transparent text-text-tertiary cursor-pointer hover:bg-bg-secondary hover:text-text-primary disabled:opacity-35"
+            >
+              <Plus size={13.5} />
+            </button>
+          </div>
+
+          {(bindings.length > 0 || (adding && !atLimit)) && (
+            <div className="w-full space-y-1.5">
+              {bindings.map((binding, index) => (
+                <div
+                  key={`${bindingIdentity(binding)}-${index}`}
+                  className="flex min-w-0 items-start justify-end gap-1"
+                >
+                  <div className="min-w-0 flex-1">
+                    <HotkeyRecorder
+                      value={hotkeyFromBinding(binding)}
+                      disabled={disabled}
+                      specialOptions={specialOptions}
+                      validateHotkey={(hotkey) => validate(hotkey, index)}
+                      onSaved={(hotkey) => saveAt(index, hotkey)}
+                    />
+                    {bindings.length > 1 && index === 0 && (
+                      <p className="mt-0.5 text-right text-[10px] text-text-tertiary">
+                        {t('settings.shortcutPrimary')}
+                      </p>
+                    )}
+                  </div>
+                  {(bindings.length > 1 || !required) && (
+                    <div className="relative flex-none">
+                      <button
+                        ref={(element) => {
+                          menuButtonRefs.current[index] = element
+                        }}
+                        type="button"
+                        aria-label={t('settings.shortcutManage')}
+                        title={t('settings.shortcutManage')}
+                        aria-expanded={menuIndex === index}
+                        onClick={() =>
+                          setMenuIndex((current) => (current === index ? null : index))
+                        }
+                        disabled={disabled}
+                        className="grid h-[28px] w-7 place-items-center rounded-[6px] border-none bg-transparent text-text-tertiary cursor-pointer hover:bg-bg-secondary hover:text-text-primary disabled:opacity-35"
+                      >
+                        <MoreHorizontal size={13.5} />
+                      </button>
+                      {menuIndex === index && (
+                        <>
+                          <div className="fixed inset-0 z-30" onClick={() => closeMenu(true)} />
+                          <div className="absolute right-0 top-8 z-40 min-w-[148px] rounded-[10px] bg-[var(--color-popover)] p-1 backdrop-blur-xl shadow-[var(--shadow-popover)]">
+                            {index > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  closeMenu()
+                                  makePrimary(index)
+                                }}
+                                className="block w-full rounded-[6px] border-none bg-transparent px-2.5 py-1.5 text-left text-[12px] text-text-secondary cursor-pointer hover:bg-bg-secondary hover:text-text-primary"
+                              >
+                                {t('settings.shortcutMakePrimary')}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeMenu()
+                                onChange(
+                                  bindings.filter((_, currentIndex) => currentIndex !== index),
+                                )
+                              }}
+                              className="block w-full rounded-[6px] border-none bg-transparent px-2.5 py-1.5 text-left text-[12px] text-text-secondary cursor-pointer hover:bg-bg-secondary hover:text-error"
+                            >
+                              {t('settings.shortcutRemove')}
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+
+              {adding && !atLimit && (
+                <HotkeyRecorder
+                  value=""
+                  disabled={disabled}
+                  autoStart
+                  onCancel={() => setAdding(false)}
+                  specialOptions={specialOptions}
+                  validateHotkey={(hotkey) => validate(hotkey, null)}
+                  onSaved={(hotkey) => {
+                    const binding = bindingFromHotkey(hotkey)
+                    if (!binding) return
+                    setAdding(false)
+                    onChange([...bindings, binding])
+                  }}
+                />
               )}
             </div>
-            {(bindings.length > 1 || !required) && (
-              <div className="relative flex-none">
-                <button
-                  ref={(element) => {
-                    menuButtonRefs.current[index] = element
-                  }}
-                  type="button"
-                  aria-label={t('settings.shortcutManage')}
-                  title={t('settings.shortcutManage')}
-                  aria-expanded={menuIndex === index}
-                  onClick={() => setMenuIndex((current) => (current === index ? null : index))}
-                  disabled={disabled}
-                  className="grid h-9 w-8 place-items-center rounded-[6px] border-none bg-transparent text-text-tertiary hover:bg-bg-hover hover:text-text-primary disabled:opacity-35"
-                >
-                  <MoreHorizontal size={14} />
-                </button>
-                {menuIndex === index && (
-                  <>
-                    <div className="fixed inset-0 z-30" onClick={() => closeMenu(true)} />
-                    <div className="absolute right-0 top-9 z-40 min-w-[150px] rounded-[8px] border border-border bg-bg-primary py-1 shadow-float">
-                      {index > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            closeMenu()
-                            makePrimary(index)
-                          }}
-                          className="block w-full px-3 py-2 text-left text-[12px] text-text-secondary hover:bg-bg-hover hover:text-text-primary"
-                        >
-                          {t('settings.shortcutMakePrimary')}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          closeMenu()
-                          onChange(bindings.filter((_, currentIndex) => currentIndex !== index))
-                        }}
-                        className="block w-full px-3 py-2 text-left text-[12px] text-text-secondary hover:bg-bg-hover hover:text-error"
-                      >
-                        {t('settings.shortcutRemove')}
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-        ))}
-
-        {adding && !atLimit && (
-          <HotkeyRecorder
-            value=""
-            disabled={disabled}
-            autoStart
-            onCancel={() => setAdding(false)}
-            specialOptions={specialOptions}
-            validateHotkey={(hotkey) => validate(hotkey, null)}
-            onSaved={(hotkey) => {
-              const binding = bindingFromHotkey(hotkey)
-              if (!binding) return
-              setAdding(false)
-              onChange([...bindings, binding])
-            }}
-          />
-        )}
+          )}
+        </div>
       </div>
-
-      {atLimit && (
-        <p className="mt-1 text-[10px] text-text-tertiary">{t('settings.shortcutMax')}</p>
-      )}
     </div>
   )
 }

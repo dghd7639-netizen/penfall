@@ -10,8 +10,9 @@ import { LOCAL_MODEL_FIRERED, resolveLocalModel } from '../../lib/local-models'
 import { getLocalModelStatus, readCredential } from '../../lib/tauri'
 import { useAppStore, type AppConfig } from '../../stores/appStore'
 import { SttPane } from './SttPane'
+import { Collapsible } from './shared/Collapsible'
 import { EngineConfigProvider } from './shared/EngineConfigContext'
-import { SettingCard, StatusDot } from './shared/SettingPrimitives'
+import { SettingCard, SettingRow, StatusDot } from './shared/SettingPrimitives'
 import { saveImmediateConfigPatch } from './shared/useAutoSaveConfig'
 
 const DEFAULT_STT_MODELS: Record<string, string> = {
@@ -152,19 +153,27 @@ export function SpeechRecognitionPage() {
   }
 
   return (
-    <div className="space-y-6">
-      {/* 1. 识别引擎状态摘要卡 + 可展开草稿抽屉 */}
+    <div className="space-y-4">
+      {/* 1. 说话语种与单次录音时长（即改即存） */}
+      <SettingCard>
+        <SttPane
+          section="preferences"
+          onPreferenceCommit={(patch) => void saveImmediateConfigPatch(patch)}
+        />
+      </SettingCard>
+
+      {/* 2. 识别引擎状态摘要 + 可展开草稿抽屉 */}
       <SettingCard title={t('settings.engineSummaryTitle')}>
-        <div className="px-4 py-3.5 flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[13.5px] font-semibold text-text-primary truncate">
-                {modelSummary ? `${providerLabel} · ${modelSummary}` : providerLabel}
-              </span>
+        <SettingRow
+          interactive
+          onClick={() => (drawerOpen ? closeDrawer() : openDrawer())}
+          title={modelSummary ? `${providerLabel} · ${modelSummary}` : providerLabel}
+          description={
+            <span className="inline-flex flex-wrap items-center gap-1.5">
               {engineReady !== null && (
                 <span
-                  className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                    engineReady ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning'
+                  className={`inline-flex items-center gap-1.5 font-medium ${
+                    engineReady ? 'text-text-secondary' : 'text-warning'
                   }`}
                 >
                   <StatusDot tone={engineReady ? 'ok' : 'warning'} />
@@ -173,23 +182,30 @@ export function SpeechRecognitionPage() {
                     : t(engineReady ? 'settings.engineReady' : 'settings.engineNeedsSetup')}
                 </span>
               )}
-            </div>
-            {regionSubtitle && (
-              <p className="text-[11.5px] text-text-tertiary mt-0.5 truncate">{regionSubtitle}</p>
-            )}
-          </div>
-
+              {regionSubtitle && (
+                <>
+                  <span>·</span>
+                  <span>{regionSubtitle}</span>
+                </>
+              )}
+            </span>
+          }
+        >
           <button
             type="button"
-            onClick={() => (drawerOpen ? closeDrawer() : openDrawer())}
-            className="shrink-0 rounded-[8px] border border-border bg-bg-secondary px-3 py-1.5 text-[12px] font-medium text-text-primary cursor-pointer hover:border-border-focus transition-colors"
+            onClick={(e) => {
+              e.stopPropagation()
+              if (drawerOpen) closeDrawer()
+              else openDrawer()
+            }}
+            className="h-[26px] shrink-0 rounded-[7px] border-none bg-bg-secondary px-2.5 text-[12px] font-medium text-text-primary cursor-pointer hover:bg-bg-tertiary transition-colors"
           >
             {t(drawerOpen ? 'settings.collapseEngine' : 'settings.configureEngine')}
           </button>
-        </div>
+        </SettingRow>
 
-        {drawerOpen && (
-          <div className="px-4 py-4 bg-bg-secondary/30 space-y-4">
+        <Collapsible open={drawerOpen}>
+          <div className="mt-1.5 rounded-[10px] bg-bg-secondary p-3.5 space-y-4">
             <EngineConfigProvider
               config={draftConfig}
               updateConfig={(partial) => setDraftConfig((prev) => ({ ...prev, ...partial }))}
@@ -201,30 +217,20 @@ export function SpeechRecognitionPage() {
               <button
                 type="button"
                 onClick={closeDrawer}
-                className="rounded-[8px] border border-border bg-bg-primary px-3 py-1.5 text-[12px] text-text-secondary cursor-pointer hover:text-text-primary hover:border-border-focus transition-colors"
+                className="h-[27px] rounded-[7px] border-none bg-bg-elevated px-3 text-[12px] text-text-secondary cursor-pointer hover:text-text-primary transition-colors shadow-[var(--shadow-segment)]"
               >
                 {t('common.cancel')}
               </button>
               <button
                 type="button"
                 onClick={() => void applyDrawer()}
-                className="rounded-[8px] border-none bg-accent px-3.5 py-1.5 text-[12px] font-medium text-on-accent cursor-pointer hover:bg-accent-hover transition-colors"
+                className="h-[27px] rounded-[7px] border-none bg-accent px-3.5 text-[12px] font-medium text-on-accent cursor-pointer hover:bg-accent-hover transition-colors"
               >
                 {t('settings.applyEngine')}
               </button>
             </div>
           </div>
-        )}
-      </SettingCard>
-
-      {/* 2. 说话语种与单次录音时长卡（即改即存） */}
-      <SettingCard>
-        <div className="p-4">
-          <SttPane
-            section="preferences"
-            onPreferenceCommit={(patch) => void saveImmediateConfigPatch(patch)}
-          />
-        </div>
+        </Collapsible>
       </SettingCard>
     </div>
   )

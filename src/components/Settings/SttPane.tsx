@@ -32,6 +32,8 @@ import { useLocalModel } from '../../hooks/useLocalModel'
 import { LOCAL_MODEL_FIRERED, LOCAL_MODEL_QWEN3, resolveLocalModel } from '../../lib/local-models'
 import { LocalModelCard } from './LocalModelCard'
 import { FormField } from './shared/FormField'
+import { SelectMenu } from './shared/SelectMenu'
+import { SettingRow } from './shared/SettingPrimitives'
 import { CheckCircle2, XCircle, Loader2, Crown, RefreshCw, ChevronDown } from 'lucide-react'
 
 type ModelProbe =
@@ -1112,7 +1114,105 @@ export function SttPane({
         </>
       )}
 
-      {showPreferences && (
+      {showPreferences && section === 'preferences' && (
+        <div className="space-y-0.5">
+          <SettingRow title={t('settings.sttLanguage')} description={t('settings.sttLanguageDesc')}>
+            <SelectMenu
+              ariaLabel={t('settings.sttLanguage')}
+              value={config.stt_language}
+              options={LANGUAGES.map((l) => ({
+                value: l.value,
+                label: l.labelKey ? t(l.labelKey) : (l.label ?? l.value),
+              }))}
+              onChange={(value) => commitPreference({ stt_language: value })}
+            />
+          </SettingRow>
+
+          <SettingRow
+            title={t('settings.maxRecordingDuration')}
+            description={
+              recordingLimit ? (
+                <>
+                  {recordingLimitHelper}
+                  {config.recording_limit_mode === 'custom' &&
+                    recordingLimit.requestedSeconds !== recordingLimit.effectiveMaxSeconds && (
+                      <span className="block text-text-primary mt-0.5">
+                        {t('recordingLimits.corrected', {
+                          duration: formatRecordingDuration(recordingLimit.effectiveMaxSeconds, t),
+                        })}
+                      </span>
+                    )}
+                </>
+              ) : (
+                t('recordingLimits.loading')
+              )
+            }
+          >
+            {recordingLimit && (
+              <SelectMenu
+                ariaLabel={t('settings.maxRecordingDuration')}
+                value={recordingDurationValue}
+                options={[
+                  {
+                    value: 'auto',
+                    label: t('recordingLimits.auto', {
+                      duration: formatRecordingDuration(
+                        recordingLimit.capability.recommendedMaxSeconds,
+                        t,
+                      ),
+                    }),
+                  },
+                  ...availableRecordingPresets.map((seconds) => ({
+                    value: String(seconds),
+                    label: formatRecordingDuration(seconds, t),
+                  })),
+                  ...(canEnterCustomDuration
+                    ? [{ value: 'custom', label: t('recordingLimits.numericEntry') }]
+                    : []),
+                ]}
+                onChange={handleRecordingDurationChange}
+                minMenuWidth={184}
+              />
+            )}
+          </SettingRow>
+
+          {recordingLimit && showCustomDurationEntry && (
+            <SettingRow
+              title={
+                <label htmlFor="custom-recording-duration">
+                  {t('recordingLimits.customDuration')}
+                </label>
+              }
+            >
+              <div className="flex items-center rounded-[7px] bg-bg-secondary px-2.5 h-[28px] focus-within:ring-1 focus-within:ring-[var(--color-border-strong)]">
+                <input
+                  id="custom-recording-duration"
+                  aria-label={t('recordingLimits.customDuration')}
+                  type="number"
+                  min={MIN_CUSTOM_RECORDING_SECONDS}
+                  max={recordingLimit.capability.hardMaxSeconds}
+                  step={1}
+                  value={config.custom_recording_limit_seconds}
+                  onChange={(event) => {
+                    const seconds = Number(event.target.value)
+                    if (Number.isFinite(seconds) && seconds >= 0) {
+                      commitPreference({
+                        custom_recording_limit_seconds: Math.floor(seconds),
+                      })
+                    }
+                  }}
+                  className="w-16 bg-transparent text-right text-[12.5px] text-text-primary outline-none tabular-nums"
+                />
+                <span className="pl-1.5 text-[11.5px] text-text-tertiary" aria-hidden="true">
+                  {t('recordingLimits.secondsUnit')}
+                </span>
+              </div>
+            </SettingRow>
+          )}
+        </div>
+      )}
+
+      {showPreferences && section !== 'preferences' && (
         <>
           <FormField label={t('settings.sttLanguage')}>
             <select
@@ -1127,11 +1227,6 @@ export function SttPane({
                 </option>
               ))}
             </select>
-            {section === 'preferences' && (
-              <p className="mt-1.5 text-[11.5px] text-text-tertiary">
-                {t('settings.sttLanguageDesc')}
-              </p>
-            )}
           </FormField>
 
           <FormField label={t('settings.maxRecordingDuration')}>

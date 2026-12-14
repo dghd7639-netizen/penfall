@@ -1,11 +1,31 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { Kbd, PageHeader, SettingCard, SettingRow, StatusDot } from '../shared/SettingPrimitives'
+import {
+  Kbd,
+  PageHeader,
+  SettingCard,
+  SettingRow,
+  StatusDot,
+  UnifiedTopBar,
+} from '../shared/SettingPrimitives'
 import { Toggle } from '../shared/Toggle'
 
 afterEach(cleanup)
 
 describe('SettingPrimitives & Toggle', () => {
+  it('renders UnifiedTopBar with title, meta and right slot', () => {
+    render(
+      <UnifiedTopBar
+        title="首页"
+        meta={<span>本地听写就绪</span>}
+        right={<button type="button">改快捷键</button>}
+      />,
+    )
+    expect(screen.getByRole('heading', { name: '首页' })).toBeInTheDocument()
+    expect(screen.getByText('本地听写就绪')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '改快捷键' })).toBeInTheDocument()
+  })
+
   it('renders PageHeader with title, description and right slot', () => {
     render(
       <PageHeader

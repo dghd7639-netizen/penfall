@@ -8,30 +8,22 @@ import { SpeechRecognitionPage } from './SpeechRecognitionPage'
 import { PolishAndTranslatePage } from './PolishAndTranslatePage'
 import { DictionaryPane } from './DictionaryPane'
 import { AboutPane } from './AboutPane'
-import { PageHeader } from './shared/SettingPrimitives'
+import { StatusDot, UnifiedTopBar } from './shared/SettingPrimitives'
 import { AutoSaveBadge } from './shared/useAutoSaveConfig'
 
-const paneMeta: Record<SettingsPaneId, { titleKey: string; descKey: string }> = {
-  general: {
-    titleKey: 'settings.general',
-    descKey: 'settings.generalDesc',
-  },
-  stt: {
-    titleKey: 'settings.speechRecognition',
-    descKey: 'settings.speechRecognitionDesc',
-  },
-  polish: {
-    titleKey: 'settings.polishAndTranslate',
-    descKey: 'settings.polishAndTranslateDesc',
-  },
-  dictionary: {
-    titleKey: 'settings.dictionaryAndHotwords',
-    descKey: 'settings.dictionaryDesc',
-  },
-  about: {
-    titleKey: 'settings.about',
-    descKey: 'settings.aboutDesc',
-  },
+const paneTitleKey: Record<SettingsPaneId, string> = {
+  general: 'settings.general',
+  stt: 'settings.speechRecognition',
+  polish: 'settings.polishAndTranslate',
+  dictionary: 'settings.dictionaryAndHotwords',
+  about: 'settings.about',
+}
+
+const polishStyleLabelKey: Record<string, string> = {
+  minimal: 'settings.polishStyleMinimal',
+  clean: 'settings.polishStyleClean',
+  structured: 'settings.polishStyleStructured',
+  professional: 'settings.polishStyleProfessional',
 }
 
 export function Settings() {
@@ -50,32 +42,38 @@ export function Settings() {
     contentRef.current?.scrollTo?.({ top: 0 })
   }, [settingsPane])
 
-  const meta = paneMeta[settingsPane]
+  const topMeta =
+    settingsPane === 'polish' && config.polish_enabled ? (
+      <>
+        <StatusDot tone="ok" />
+        <span>{t(polishStyleLabelKey[config.polish_style] ?? 'settings.polishStyleClean')}</span>
+      </>
+    ) : null
 
   return (
-    <div ref={contentRef} className="w-full min-h-full text-text-primary">
-      <div className="max-w-[620px] mx-auto px-7 pt-2 pb-10">
-        <PageHeader
-          title={t(meta.titleKey)}
-          description={t(meta.descKey)}
-          right={
-            settingsPane !== 'about' && settingsPane !== 'dictionary' ? <AutoSaveBadge /> : null
-          }
-        />
+    <div className="h-full min-h-0 flex flex-col text-text-primary">
+      <UnifiedTopBar
+        title={t(paneTitleKey[settingsPane])}
+        meta={topMeta}
+        right={settingsPane !== 'about' && settingsPane !== 'dictionary' ? <AutoSaveBadge /> : null}
+      />
 
-        <motion.div
-          key={settingsPane}
-          className="w-full"
-          initial={{ opacity: 0, y: 5 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.12, ease: 'easeOut' }}
-        >
-          {settingsPane === 'general' && <GeneralPane />}
-          {settingsPane === 'stt' && <SpeechRecognitionPage />}
-          {settingsPane === 'polish' && <PolishAndTranslatePage />}
-          {settingsPane === 'dictionary' && <DictionaryPane />}
-          {settingsPane === 'about' && <AboutPane />}
-        </motion.div>
+      <div ref={contentRef} className="flex-1 min-h-0 overflow-y-auto">
+        <div className="max-w-[580px] mx-auto px-6 pt-4 pb-6">
+          <motion.div
+            key={settingsPane}
+            className="w-full"
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.16, ease: [0.2, 0.9, 0.3, 1] }}
+          >
+            {settingsPane === 'general' && <GeneralPane />}
+            {settingsPane === 'stt' && <SpeechRecognitionPage />}
+            {settingsPane === 'polish' && <PolishAndTranslatePage />}
+            {settingsPane === 'dictionary' && <DictionaryPane />}
+            {settingsPane === 'about' && <AboutPane />}
+          </motion.div>
+        </div>
       </div>
     </div>
   )

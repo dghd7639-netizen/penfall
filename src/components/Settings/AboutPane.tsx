@@ -9,23 +9,23 @@ export function AboutPane() {
   const { t } = useTranslation()
 
   return (
-    <div className="space-y-5 text-[13px]">
-      <SettingCard>
-        <div className="px-5 py-6 flex items-center gap-4">
-          <BrandMark size={52} className="shrink-0" />
+    <div className="space-y-4 text-[13px]">
+      <SettingCard surface="tonal">
+        <div className="px-4 py-4 flex items-center gap-3.5">
+          <BrandMark size={44} className="shrink-0" />
           <div className="min-w-0">
             <div className="flex items-baseline gap-2">
-              <h3 className="text-[18px] font-semibold text-text-primary tracking-tight">
+              <h3 className="text-[16px] font-semibold text-text-primary tracking-tight">
                 {APP_NAME}
               </h3>
-              <span className="text-[12px] font-mono text-text-tertiary">{APP_VERSION}</span>
+              <span className="text-[11.5px] font-mono text-text-tertiary">{APP_VERSION}</span>
             </div>
-            <p className="text-[12.5px] text-text-secondary mt-1 leading-relaxed">
+            <p className="text-[12px] text-text-secondary mt-0.5 leading-relaxed">
               {t('settings.aboutDescription')}
             </p>
           </div>
         </div>
-        <div className="px-5 py-3 bg-bg-secondary/35 text-[12px] text-text-tertiary leading-relaxed">
+        <div className="px-4 py-2.5 border-t border-border text-[11.5px] text-text-tertiary leading-relaxed">
           基于 OpenTypeless（MIT）二次开发。原作者版权声明和第三方许可请参阅随应用附带的许可文件。
         </div>
       </SettingCard>

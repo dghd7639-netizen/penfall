@@ -138,7 +138,7 @@ export function AutoSaveBadge() {
     return (
       <span
         role="status"
-        className="inline-flex items-center gap-1.5 rounded-full bg-bg-secondary border border-border px-2.5 py-1 text-[11px] text-text-secondary"
+        className="inline-flex items-center gap-1.5 text-[11.5px] text-text-tertiary"
       >
         <Loader2 size={11} className="animate-spin" />
         {t('common.saving')}
@@ -150,9 +150,9 @@ export function AutoSaveBadge() {
     return (
       <span
         role="status"
-        className="inline-flex items-center gap-1 rounded-full bg-success/10 border border-success/20 px-2.5 py-1 text-[11px] font-medium text-success"
+        className="inline-flex items-center gap-1 text-[11.5px] font-medium text-success"
       >
-        <Check size={11} />
+        <Check size={12} />
         {t('settings.autoSaved')}
       </span>
     )

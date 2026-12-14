@@ -73,12 +73,10 @@ export function OnboardingLayout({
         {subtitle && <p className="text-[12.5px] text-text-secondary mt-1">{subtitle}</p>}
       </div>
 
-      {/* Content inside widened Swiss native card */}
+      {/* Content inside clean tonal sheet */}
       <div className="flex-1 overflow-y-auto px-8">
         <div className="max-w-[460px] mx-auto pb-6">
-          <div className="rounded-[12px] border border-border bg-bg-primary p-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-            {children}
-          </div>
+          <div className="rounded-[12px] bg-bg-secondary p-5">{children}</div>
         </div>
       </div>
 

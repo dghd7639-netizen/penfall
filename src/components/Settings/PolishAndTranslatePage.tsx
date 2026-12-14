@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, MoreHorizontal } from 'lucide-react'
+import { ChevronRight, MoreHorizontal } from 'lucide-react'
 import { LLM_PROVIDERS, llmProviderRequiresApiKey } from '../../lib/constants'
 import { flushCredentialSave } from '../../lib/credential-saves'
 import { httpOrigin } from '../../lib/http-origin'
@@ -28,6 +28,7 @@ import { PolishStylePicker } from './PolishStylePicker'
 import { ScenesPane } from './ScenesPane'
 import { SkipPolishSetting } from './SkipPolishSetting'
 import { TranslationTargets } from './TranslationTargets'
+import { Collapsible } from './shared/Collapsible'
 import { EngineConfigProvider } from './shared/EngineConfigContext'
 import { FormField } from './shared/FormField'
 import { Kbd, SettingCard, SettingRow, StatusDot } from './shared/SettingPrimitives'
@@ -277,10 +278,12 @@ export function PolishAndTranslatePage() {
   const fallbackProviderName = fallbackLlmLabel ? t(fallbackLlmLabel) : config.llm_fallback_provider
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* 1. 意图置顶：听写整理方式与实时风格预览 */}
       <SettingCard>
         <SettingRow
+          interactive
+          onClick={() => void saveImmediateConfigPatch({ polish_enabled: !config.polish_enabled })}
           title={t('settings.enableAiPolish')}
           description={t('settings.enableAiPolishDesc')}
         >
@@ -292,51 +295,59 @@ export function PolishAndTranslatePage() {
         </SettingRow>
 
         {!config.polish_enabled ? (
-          <div className="px-4 py-3 bg-bg-secondary/35 text-[12px] text-text-secondary">
+          <div className="mt-1 rounded-[9px] bg-bg-secondary px-3.5 py-2.5 text-[12px] text-text-secondary">
             {t('settings.polishDisabledHint')}
           </div>
         ) : (
-          <>
-            <div className="px-4 py-3.5">
+          <Collapsible open={config.polish_enabled}>
+            <div className="space-y-0.5">
               <PolishStylePicker
                 value={config.polish_style}
                 onChange={(style) => void saveImmediateConfigPatch({ polish_style: style })}
               />
-            </div>
 
-            <div className="px-4 py-3.5">
               <SkipPolishSetting onCommit={(patch) => void saveImmediateConfigPatch(patch)} />
-            </div>
 
-            <div>
               <button
                 type="button"
                 aria-expanded={polishAdvancedOpen}
                 onClick={() => setPolishAdvancedOpen((open) => !open)}
-                className="flex w-full items-center justify-between px-4 py-2.5 bg-transparent border-none cursor-pointer text-left text-[12.5px] font-medium text-text-secondary hover:text-text-primary hover:bg-bg-secondary/40 transition-colors"
+                className="flex w-full items-center justify-between py-2 px-2.5 -mx-2.5 rounded-[8px] bg-transparent border-none cursor-pointer text-left text-[12.5px] font-[480] text-text-secondary hover:text-text-primary hover:bg-[var(--color-row-hover)] transition-colors"
               >
                 <span>{t('settings.advancedPolishSettings')}</span>
-                <ChevronDown
-                  size={14}
-                  className={`text-text-tertiary transition-transform ${
-                    polishAdvancedOpen ? 'rotate-180' : ''
+                <ChevronRight
+                  size={13.5}
+                  className={`text-text-tertiary transition-transform duration-200 ${
+                    polishAdvancedOpen ? 'rotate-90' : ''
                   }`}
                 />
               </button>
 
-              {polishAdvancedOpen && (
-                <div className="px-4 py-3.5 border-t border-border bg-bg-secondary/25 space-y-3.5">
-                  <div>
+              <Collapsible open={polishAdvancedOpen}>
+                <div className="mt-1 rounded-[10px] bg-bg-secondary p-3.5 space-y-3">
+                  <div
+                    onClick={() =>
+                      void saveImmediateConfigPatch({
+                        selected_text_enabled: !config.selected_text_enabled,
+                      })
+                    }
+                    className="flex items-start justify-between gap-4 cursor-pointer"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[12.5px] font-[480] text-text-primary">
+                        {t('settings.selectedTextContext')}
+                      </div>
+                      <p className="mt-0.5 text-[11.5px] leading-relaxed text-text-tertiary">
+                        {t('settings.selectedTextContextDesc')}
+                      </p>
+                    </div>
                     <Toggle
                       checked={config.selected_text_enabled}
+                      ariaLabel={t('settings.selectedTextContext')}
                       onChange={(checked) =>
                         void saveImmediateConfigPatch({ selected_text_enabled: checked })
                       }
-                      label={t('settings.selectedTextContext')}
                     />
-                    <p className="mt-1 ml-[48px] text-[11.5px] leading-relaxed text-text-tertiary">
-                      {t('settings.selectedTextContextDesc')}
-                    </p>
                   </div>
 
                   <FormField label={t('settings.customPolishInstructions')}>
@@ -347,186 +358,196 @@ export function PolishAndTranslatePage() {
                       maxLength={2000}
                       rows={3}
                       placeholder={t('settings.customPolishInstructionsPlaceholder')}
-                      className="w-full resize-y px-3 py-2 bg-bg-primary border border-border rounded-[9px] text-[12.5px] text-text-primary outline-none focus:border-border-focus transition-colors"
+                      className="w-full resize-y px-3 py-2 bg-bg-primary border border-[var(--color-border-strong)] rounded-[8px] text-[12.5px] text-text-primary outline-none focus:border-border-focus transition-colors"
                     />
                     <p className="text-[11px] text-text-tertiary mt-1">
                       {t('settings.customPolishInstructionsCount', { count: promptDraft.length })}
                     </p>
                   </FormField>
                 </div>
-              )}
+              </Collapsible>
             </div>
-          </>
+          </Collapsible>
         )}
       </SettingCard>
 
       {/* 2. 按应用自适应写法（整合原「场景」页，消除跨页跳转） */}
       <SettingCard>
-        <div className="px-4 py-3.5 space-y-2">
+        <SettingRow
+          interactive={config.polish_enabled}
+          onClick={
+            config.polish_enabled
+              ? () =>
+                  void saveImmediateConfigPatch({
+                    context_adaptation_enabled: !config.context_adaptation_enabled,
+                  })
+              : undefined
+          }
+          title={t('settings.contextAdaptation')}
+        >
           <Toggle
             checked={config.context_adaptation_enabled}
             disabled={!config.polish_enabled}
+            ariaLabel={t('settings.contextAdaptation')}
             onChange={(checked) =>
               void saveImmediateConfigPatch({ context_adaptation_enabled: checked })
             }
-            label={t('settings.contextAdaptation')}
           />
+        </SettingRow>
+
+        <div className="pb-1">
           <ContextAdaptationApps
             disabled={!config.polish_enabled || !config.context_adaptation_enabled}
           />
+        </div>
 
-          {lastContext && (
-            <div className="pt-1 ml-[48px] min-w-0">
-              <p className="text-[11px] leading-relaxed text-text-tertiary">
-                {t('settings.lastDictationContext')}
-              </p>
-              <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[12px] text-text-secondary">
-                <AppLogo iconKey={lastContext.iconKey} family={lastContext.family} />
-                <span className="min-w-0 truncate">{lastContext.appLabel}</span>
-                {(mappingCandidate || appMappings.length > 0) && (
-                  <div className="relative ml-auto flex-none">
-                    <button
-                      ref={appStyleMenuButtonRef}
-                      type="button"
-                      aria-label={t('settings.appStyleMenu')}
-                      title={t('settings.appStyleMenu')}
-                      aria-expanded={appStyleMenuOpen}
-                      onClick={() => setAppStyleMenuOpen((open) => !open)}
-                      className="grid h-7 w-7 place-items-center rounded-[6px] border-none bg-transparent text-text-tertiary cursor-pointer hover:bg-bg-secondary hover:text-text-primary"
-                    >
-                      <MoreHorizontal size={15} />
-                    </button>
-                    {appStyleMenuOpen && (
-                      <>
-                        <div
-                          className="fixed inset-0 z-30"
-                          onClick={() => closeAppStyleMenu(true)}
-                        />
-                        <div className="absolute right-0 top-8 z-40 min-w-[210px] rounded-[9px] border border-border bg-bg-primary p-1 shadow-md">
-                          {mappingCandidate && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                closeAppStyleMenu()
-                                setEditingMapping(null)
-                                setAppStyleDialogOpen(true)
-                              }}
-                              className="block w-full rounded-[6px] px-3 py-2 text-left text-[12px] text-text-secondary bg-transparent border-none cursor-pointer hover:bg-bg-secondary hover:text-text-primary"
-                            >
-                              {t('settings.useDifferentWritingStyle')}
-                            </button>
-                          )}
-                          {appMappings.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                closeAppStyleMenu()
-                                setManageMappingsOpen(true)
-                              }}
-                              className="block w-full rounded-[6px] px-3 py-2 text-left text-[12px] text-text-secondary bg-transparent border-none cursor-pointer hover:bg-bg-secondary hover:text-text-primary"
-                            >
-                              {t('settings.manageAppMappings')}
-                            </button>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-              {showBrowserAccessHint && (
-                <p className="mt-1 text-[11px] leading-relaxed text-text-primary">
-                  {t('settings.browserAccessHint')}
-                </p>
+        {lastContext && (
+          <div className="py-1.5 min-w-0">
+            <p className="text-[11px] leading-relaxed text-text-tertiary">
+              {t('settings.lastDictationContext')}
+            </p>
+            <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[12px] text-text-secondary">
+              <AppLogo iconKey={lastContext.iconKey} family={lastContext.family} />
+              <span className="min-w-0 truncate">{lastContext.appLabel}</span>
+              {(mappingCandidate || appMappings.length > 0) && (
+                <div className="relative ml-auto flex-none">
+                  <button
+                    ref={appStyleMenuButtonRef}
+                    type="button"
+                    aria-label={t('settings.appStyleMenu')}
+                    title={t('settings.appStyleMenu')}
+                    aria-expanded={appStyleMenuOpen}
+                    onClick={() => setAppStyleMenuOpen((open) => !open)}
+                    className="grid h-7 w-7 place-items-center rounded-[6px] border-none bg-transparent text-text-tertiary cursor-pointer hover:bg-bg-secondary hover:text-text-primary"
+                  >
+                    <MoreHorizontal size={15} />
+                  </button>
+                  {appStyleMenuOpen && (
+                    <>
+                      <div className="fixed inset-0 z-30" onClick={() => closeAppStyleMenu(true)} />
+                      <div className="absolute right-0 top-8 z-40 min-w-[210px] rounded-[10px] bg-[var(--color-popover)] p-1 backdrop-blur-xl shadow-[var(--shadow-popover)]">
+                        {mappingCandidate && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              closeAppStyleMenu()
+                              setEditingMapping(null)
+                              setAppStyleDialogOpen(true)
+                            }}
+                            className="block w-full rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-text-secondary bg-transparent border-none cursor-pointer hover:bg-bg-secondary hover:text-text-primary"
+                          >
+                            {t('settings.useDifferentWritingStyle')}
+                          </button>
+                        )}
+                        {appMappings.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              closeAppStyleMenu()
+                              setManageMappingsOpen(true)
+                            }}
+                            className="block w-full rounded-[6px] px-2.5 py-1.5 text-left text-[12px] text-text-secondary bg-transparent border-none cursor-pointer hover:bg-bg-secondary hover:text-text-primary"
+                          >
+                            {t('settings.manageAppMappings')}
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
               )}
             </div>
-          )}
-        </div>
+            {showBrowserAccessHint && (
+              <p className="mt-1 text-[11px] leading-relaxed text-text-primary">
+                {t('settings.browserAccessHint')}
+              </p>
+            )}
+          </div>
+        )}
 
-        <div>
-          <button
-            type="button"
-            aria-expanded={scenesOpen}
-            onClick={() => setScenesOpen((open) => !open)}
-            className="flex w-full items-center justify-between px-4 py-2.5 bg-transparent border-none cursor-pointer text-left text-[12.5px] font-medium text-text-secondary hover:text-text-primary hover:bg-bg-secondary/40 transition-colors"
-          >
-            <span>{t('settings.manageScenesInline')}</span>
-            <ChevronDown
-              size={14}
-              className={`text-text-tertiary transition-transform ${scenesOpen ? 'rotate-180' : ''}`}
-            />
-          </button>
+        <button
+          type="button"
+          aria-expanded={scenesOpen}
+          onClick={() => setScenesOpen((open) => !open)}
+          className="flex w-full items-center justify-between py-2 px-2.5 -mx-2.5 rounded-[8px] bg-transparent border-none cursor-pointer text-left text-[12.5px] font-[480] text-text-secondary hover:text-text-primary hover:bg-[var(--color-row-hover)] transition-colors"
+        >
+          <span>{t('settings.manageScenesInline')}</span>
+          <ChevronRight
+            size={13.5}
+            className={`text-text-tertiary transition-transform duration-200 ${
+              scenesOpen ? 'rotate-90' : ''
+            }`}
+          />
+        </button>
 
-          {scenesOpen && (
-            <div className="px-4 py-4 border-t border-border bg-bg-secondary/20">
-              <ScenesPane />
-            </div>
-          )}
-        </div>
+        <Collapsible open={scenesOpen}>
+          <div className="mt-1 rounded-[10px] bg-bg-secondary p-3.5">
+            <ScenesPane />
+          </div>
+        </Collapsible>
       </SettingCard>
 
       {/* 3. 翻译输出（独立成组并关联翻译快捷键） */}
       <SettingCard>
-        <div className="px-4 py-3.5 space-y-2.5">
-          <div>
-            <Toggle
-              checked={config.translate_enabled}
-              onChange={(checked) => void saveImmediateConfigPatch({ translate_enabled: checked })}
-              label={t('settings.translationMode')}
+        <SettingRow
+          interactive
+          onClick={() =>
+            void saveImmediateConfigPatch({ translate_enabled: !config.translate_enabled })
+          }
+          title={t('settings.translationMode')}
+          description={t('settings.translationModeDesc')}
+        >
+          <Toggle
+            checked={config.translate_enabled}
+            ariaLabel={t('settings.translationMode')}
+            onChange={(checked) => void saveImmediateConfigPatch({ translate_enabled: checked })}
+          />
+        </SettingRow>
+
+        <Collapsible open={config.translate_enabled}>
+          <div className="my-1 rounded-[10px] bg-bg-secondary px-3.5 py-3 min-w-0">
+            <TranslationTargets
+              value={config.translation}
+              onChange={(translation) =>
+                void saveImmediateConfigPatch({
+                  translation,
+                  target_lang: translation.active_target,
+                })
+              }
             />
-            <p className="mt-1 ml-[48px] text-[11.5px] text-text-tertiary">
-              {t('settings.translationModeDesc')}
-            </p>
           </div>
+        </Collapsible>
 
-          {config.translate_enabled && (
-            <div className="ml-[48px] pt-1 min-w-0">
-              <TranslationTargets
-                value={config.translation}
-                onChange={(translation) =>
-                  void saveImmediateConfigPatch({
-                    translation,
-                    target_lang: translation.active_target,
-                  })
-                }
-              />
-            </div>
-          )}
-        </div>
-
-        <div className="px-4 py-2.5 bg-bg-secondary/30 flex flex-wrap items-center justify-between gap-2 text-[12px]">
-          <div className="flex items-center gap-2 text-text-secondary">
-            {primaryTranslateShortcut ? (
-              <>
-                <span>{t('settings.translateShortcutHint')}</span>
-                <Kbd>{primaryTranslateShortcut}</Kbd>
-              </>
-            ) : (
-              <span>{t('settings.translateShortcutUnset')}</span>
-            )}
-          </div>
+        <SettingRow
+          title={
+            primaryTranslateShortcut
+              ? t('settings.translateShortcutHint')
+              : t('settings.translateShortcutUnset')
+          }
+        >
+          {primaryTranslateShortcut && <Kbd>{primaryTranslateShortcut}</Kbd>}
           <button
             type="button"
             onClick={() => navigateToSettings('general')}
-            className="border-none bg-transparent p-0 text-[12px] font-medium text-text-secondary hover:text-text-primary underline underline-offset-2 cursor-pointer"
+            className="h-[26px] rounded-[7px] border-none bg-transparent px-2 text-[12px] font-medium text-text-secondary hover:bg-bg-secondary hover:text-text-primary cursor-pointer transition-colors"
           >
             {t('settings.editShortcutInGeneral')}
           </button>
-        </div>
+        </SettingRow>
       </SettingCard>
 
-      {/* 4. 底层服务引擎 · 润色模型（默认收折为状态摘要卡） */}
+      {/* 4. 底层服务引擎 · 润色模型（默认收折为状态摘要） */}
       <SettingCard title={t('settings.engineSummaryTitle')}>
-        <div className="px-4 py-3.5 flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[13.5px] font-semibold text-text-primary truncate">
-                {config.llm_model ? `${mainProviderName} · ${config.llm_model}` : mainProviderName}
-              </span>
+        <SettingRow
+          interactive
+          onClick={() => (drawerOpen ? closeDrawer() : openDrawer())}
+          title={config.llm_model ? `${mainProviderName} · ${config.llm_model}` : mainProviderName}
+          description={
+            <span className="inline-flex flex-wrap items-center gap-1.5">
               {engineReady !== null && (
                 <span
-                  className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                    engineReady ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning'
+                  className={`inline-flex items-center gap-1.5 font-medium ${
+                    engineReady ? 'text-text-secondary' : 'text-warning'
                   }`}
                 >
                   <StatusDot tone={engineReady ? 'ok' : 'warning'} />
@@ -535,28 +556,33 @@ export function PolishAndTranslatePage() {
                     : t(engineReady ? 'settings.engineReady' : 'settings.engineNeedsSetup')}
                 </span>
               )}
-            </div>
-            <p className="text-[11.5px] text-text-tertiary mt-0.5 truncate">
-              {config.llm_fallback_enabled && fallbackProviderName
-                ? t('settings.backupEnabledSummary', {
-                    provider: fallbackProviderName,
-                    model: config.llm_fallback_model || '—',
-                  })
-                : t('settings.backupDisabledSummary')}
-            </p>
-          </div>
-
+              <span>·</span>
+              <span>
+                {config.llm_fallback_enabled && fallbackProviderName
+                  ? t('settings.backupEnabledSummary', {
+                      provider: fallbackProviderName,
+                      model: config.llm_fallback_model || '—',
+                    })
+                  : t('settings.backupDisabledSummary')}
+              </span>
+            </span>
+          }
+        >
           <button
             type="button"
-            onClick={() => (drawerOpen ? closeDrawer() : openDrawer())}
-            className="shrink-0 rounded-[8px] border border-border bg-bg-secondary px-3 py-1.5 text-[12px] font-medium text-text-primary cursor-pointer hover:border-border-focus transition-colors"
+            onClick={(e) => {
+              e.stopPropagation()
+              if (drawerOpen) closeDrawer()
+              else openDrawer()
+            }}
+            className="h-[26px] shrink-0 rounded-[7px] border-none bg-bg-secondary px-2.5 text-[12px] font-medium text-text-primary cursor-pointer hover:bg-bg-tertiary transition-colors"
           >
             {t(drawerOpen ? 'settings.collapseEngine' : 'settings.configureEngine')}
           </button>
-        </div>
+        </SettingRow>
 
-        {drawerOpen && (
-          <div className="px-4 py-4 bg-bg-secondary/30 space-y-4">
+        <Collapsible open={drawerOpen}>
+          <div className="mt-1.5 rounded-[10px] bg-bg-secondary p-3.5 space-y-4">
             <EngineConfigProvider
               config={draftConfig}
               updateConfig={(partial) => setDraftConfig((prev) => ({ ...prev, ...partial }))}
@@ -564,21 +590,27 @@ export function PolishAndTranslatePage() {
               <div className="space-y-4">
                 <LlmModelSettings />
 
-                <div className="pt-3 border-t border-border">
-                  <Toggle
-                    checked={draftConfig.llm_fallback_enabled}
-                    onChange={handleDraftBackupToggle}
-                    label={t('settings.llmFallback')}
-                  />
-                  <p className="mt-1 ml-[48px] text-[11.5px] leading-relaxed text-text-tertiary">
-                    {t('settings.llmFallbackDesc')}
-                  </p>
+                <div className="pt-3 border-t border-border space-y-3">
+                  <div
+                    onClick={() => handleDraftBackupToggle(!draftConfig.llm_fallback_enabled)}
+                    className="flex items-start justify-between gap-4 cursor-pointer"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[12.5px] font-[480] text-text-primary">
+                        {t('settings.llmFallback')}
+                      </div>
+                      <p className="mt-0.5 text-[11.5px] leading-relaxed text-text-tertiary">
+                        {t('settings.llmFallbackDesc')}
+                      </p>
+                    </div>
+                    <Toggle
+                      checked={draftConfig.llm_fallback_enabled}
+                      ariaLabel={t('settings.llmFallback')}
+                      onChange={handleDraftBackupToggle}
+                    />
+                  </div>
                   {draftConfig.llm_fallback_enabled && (
-                    <div
-                      role="group"
-                      aria-label={t('settings.llmFallback')}
-                      className="mt-3 space-y-4"
-                    >
+                    <div role="group" aria-label={t('settings.llmFallback')} className="space-y-4">
                       <LlmModelSettings
                         backup
                         preparingKey={copyingBackupKeyFor === draftConfig.llm_fallback_provider}
@@ -593,20 +625,20 @@ export function PolishAndTranslatePage() {
               <button
                 type="button"
                 onClick={closeDrawer}
-                className="rounded-[8px] border border-border bg-bg-primary px-3 py-1.5 text-[12px] text-text-secondary cursor-pointer hover:text-text-primary hover:border-border-focus transition-colors"
+                className="h-[27px] rounded-[7px] border-none bg-bg-elevated px-3 text-[12px] text-text-secondary cursor-pointer hover:text-text-primary transition-colors shadow-[var(--shadow-segment)]"
               >
                 {t('common.cancel')}
               </button>
               <button
                 type="button"
                 onClick={() => void applyDrawer()}
-                className="rounded-[8px] border-none bg-accent px-3.5 py-1.5 text-[12px] font-medium text-on-accent cursor-pointer hover:bg-accent-hover transition-colors"
+                className="h-[27px] rounded-[7px] border-none bg-accent px-3.5 text-[12px] font-medium text-on-accent cursor-pointer hover:bg-accent-hover transition-colors"
               >
                 {t('settings.applyEngine')}
               </button>
             </div>
           </div>
-        )}
+        </Collapsible>
       </SettingCard>
 
       {appStyleDialogOpen && lastContext && (

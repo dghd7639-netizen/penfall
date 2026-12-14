@@ -368,7 +368,8 @@ describe('Settings 单层路由与通用页', () => {
   it('rescues UI language from About into General and auto-saves immediately on change', async () => {
     renderSettings('general')
     const langSelect = screen.getByRole('combobox', { name: 'settings.uiLanguage' })
-    fireEvent.change(langSelect, { target: { value: 'en' } })
+    fireEvent.click(langSelect)
+    fireEvent.click(screen.getByRole('option', { name: 'English' }))
 
     await waitFor(() => {
       expect(useAppStore.getState().config.ui_language).toBe('en')
@@ -381,6 +382,18 @@ describe('Settings 单层路由与通用页', () => {
     expect(screen.getByText('settings.openSource')).toBeInTheDocument()
     expect(screen.queryByRole('combobox', { name: 'settings.uiLanguage' })).toBeNull()
     expect(screen.queryByText('settings.language')).toBeNull()
+  })
+
+  it('lets the user switch Appearance theme immediately from General settings', async () => {
+    renderSettings('general')
+    fireEvent.click(screen.getByRole('button', { name: 'settings.themeDark' }))
+
+    await waitFor(() => {
+      expect(useAppStore.getState().config.theme).toBe('dark')
+      expect(vi.mocked(updateConfig)).toHaveBeenCalledWith(
+        expect.objectContaining({ theme: 'dark' }),
+      )
+    })
   })
 
   it('adds a translate shortcut binding through the General pane and auto-saves', async () => {

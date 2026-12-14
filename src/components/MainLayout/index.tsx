@@ -1,4 +1,5 @@
 import { Home, History, SlidersHorizontal, Mic, Sparkles, BookOpen } from 'lucide-react'
+import { motion } from 'framer-motion'
 import { useTranslation } from 'react-i18next'
 import { useRoute, type SettingsPaneId } from '../../lib/router'
 import { useAppStore } from '../../stores/appStore'
@@ -6,6 +7,8 @@ import { APP_NAME, APP_VERSION } from '../../lib/constants'
 import { AccessibilityBanner } from './AccessibilityBanner'
 import { BrandMark } from '../BrandMark'
 import { StatusDot } from '../Settings/shared/SettingPrimitives'
+
+const SIDEBAR_PILL_TRANSITION = { type: 'spring' as const, stiffness: 520, damping: 38 }
 
 export function MainLayout({ children }: { children: React.ReactNode }) {
   const { route, settingsPane, navigate, navigateToSettings } = useRoute()
@@ -32,32 +35,34 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
   ]
 
   const navBtnClass = (active: boolean) =>
-    `flex items-center justify-between gap-2 w-full px-2.5 py-[7px] rounded-[8px] text-[12.5px] border-none cursor-pointer transition-all text-left ${
+    `relative flex items-center justify-between gap-2 w-full h-[28px] px-2.5 rounded-[7px] text-[12.5px] border-none cursor-pointer transition-colors text-left bg-transparent ${
       active
-        ? 'bg-bg-primary text-text-primary font-semibold shadow-[0_1px_2px_rgba(0,0,0,0.04),0_0_0_1px_var(--color-border)]'
-        : 'bg-transparent text-text-secondary hover:bg-black/[0.04] dark:hover:bg-white/[0.06] hover:text-text-primary font-medium'
+        ? 'text-text-primary font-medium'
+        : 'text-text-secondary hover:bg-[var(--color-sidebar-hover)] hover:text-text-primary font-normal'
     }`
 
   return (
     <div className="w-full h-full flex bg-[var(--color-bg-canvas)] text-text-primary">
       <aside className="w-[196px] flex flex-col border-r border-border bg-[var(--color-bg-sidebar)] shrink-0">
-        {/* macOS overlay traffic-light clearance & window drag strip */}
-        <div className="h-9 shrink-0" data-tauri-drag-region />
-
-        <div className="px-4 pb-3.5 flex items-center gap-2.5" data-tauri-drag-region>
-          <BrandMark size={26} className="shrink-0 pointer-events-none" />
-          <div className="min-w-0 pointer-events-none">
-            <h1 className="text-[14px] font-semibold leading-tight tracking-tight">{APP_NAME}</h1>
-            <p className="text-[11px] text-text-tertiary mt-0.5 truncate">{t('app.tagline')}</p>
+        {/* Aligned 44px strip matching right UnifiedTopBar; leaves left clearance for macOS traffic lights */}
+        <div
+          className="h-[44px] px-3.5 flex items-center justify-end gap-1.5 shrink-0"
+          data-tauri-drag-region
+        >
+          <div className="inline-flex items-center gap-1.5 pointer-events-none text-text-secondary">
+            <BrandMark size={18} className="shrink-0" />
+            <span className="text-[12px] font-semibold leading-none tracking-tight">
+              {APP_NAME}
+            </span>
           </div>
         </div>
 
         <nav
-          className="flex-1 px-2.5 space-y-4 overflow-y-auto"
+          className="flex-1 px-2 pt-1 pb-2.5 overflow-y-auto"
           aria-label={t('nav.mainNavigation')}
         >
-          <div className="space-y-0.5">
-            <p className="px-2.5 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-text-tertiary">
+          <div className="space-y-[2px]">
+            <p className="px-2.5 pt-1 pb-1 text-[11px] font-medium text-text-tertiary">
               {t('nav.workspaceGroup')}
             </p>
             <button
@@ -66,8 +71,21 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
               aria-current={route === 'home' ? 'page' : undefined}
               className={navBtnClass(route === 'home')}
             >
-              <span className="flex items-center gap-2 min-w-0">
-                <Home size={15} className="shrink-0" />
+              {route === 'home' && (
+                <motion.span
+                  layoutId="main-sidebar-active"
+                  aria-hidden="true"
+                  transition={SIDEBAR_PILL_TRANSITION}
+                  className="absolute inset-0 rounded-[7px] bg-[var(--color-sidebar-active)]"
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-2 min-w-0">
+                <Home
+                  size={14}
+                  className={`shrink-0 transition-opacity ${
+                    route === 'home' ? 'opacity-100' : 'opacity-65'
+                  }`}
+                />
                 <span className="truncate">{t('nav.home')}</span>
               </span>
             </button>
@@ -77,20 +95,33 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
               aria-current={route === 'history' ? 'page' : undefined}
               className={navBtnClass(route === 'history')}
             >
-              <span className="flex items-center gap-2 min-w-0">
-                <History size={15} className="shrink-0" />
+              {route === 'history' && (
+                <motion.span
+                  layoutId="main-sidebar-active"
+                  aria-hidden="true"
+                  transition={SIDEBAR_PILL_TRANSITION}
+                  className="absolute inset-0 rounded-[7px] bg-[var(--color-sidebar-active)]"
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-2 min-w-0">
+                <History
+                  size={14}
+                  className={`shrink-0 transition-opacity ${
+                    route === 'history' ? 'opacity-100' : 'opacity-65'
+                  }`}
+                />
                 <span className="truncate">{t('nav.history')}</span>
               </span>
               {historyCount > 0 && (
-                <span className="text-[11px] font-normal text-text-tertiary tabular-nums">
+                <span className="relative z-10 text-[11px] font-normal text-text-tertiary tabular-nums">
                   {historyCount}
                 </span>
               )}
             </button>
           </div>
 
-          <div className="space-y-0.5">
-            <p className="px-2.5 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-text-tertiary">
+          <div className="mt-3 space-y-[2px]">
+            <p className="px-2.5 pt-1 pb-1 text-[11px] font-medium text-text-tertiary">
               {t('nav.preferencesGroup')}
             </p>
             {preferenceItems.map(({ pane, labelKey, icon: Icon, dot }) => {
@@ -103,40 +134,54 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
                   aria-current={active ? 'page' : undefined}
                   className={navBtnClass(active)}
                 >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Icon size={15} className="shrink-0" />
+                  {active && (
+                    <motion.span
+                      layoutId="main-sidebar-active"
+                      aria-hidden="true"
+                      transition={SIDEBAR_PILL_TRANSITION}
+                      className="absolute inset-0 rounded-[7px] bg-[var(--color-sidebar-active)]"
+                    />
+                  )}
+                  <span className="relative z-10 flex items-center gap-2 min-w-0">
+                    <Icon
+                      size={14}
+                      className={`shrink-0 transition-opacity ${
+                        active ? 'opacity-100' : 'opacity-65'
+                      }`}
+                    />
                     <span className="truncate">{t(labelKey)}</span>
                   </span>
-                  {dot && <StatusDot tone={dot} />}
+                  {dot && (
+                    <span className="relative z-10 flex items-center">
+                      <StatusDot tone={dot} />
+                    </span>
+                  )}
                 </button>
               )
             })}
           </div>
         </nav>
 
-        <div className="mx-3 py-2.5 border-t border-border flex items-center justify-between gap-2 text-[11px] text-text-tertiary">
-          <span className="truncate">
-            {APP_VERSION} · {t('nav.localOnlyFooter')}
-          </span>
+        <div className="px-2.5 py-2 border-t border-border flex items-center justify-between gap-2 text-[11px] text-text-tertiary">
           <button
             type="button"
             onClick={() => navigateToSettings('about')}
             aria-current={route === 'settings' && settingsPane === 'about' ? 'page' : undefined}
-            className={`shrink-0 border-none bg-transparent p-0 text-[11px] cursor-pointer transition-colors ${
+            className={`border-none rounded-[6px] px-1.5 py-0.5 text-[11.5px] cursor-pointer transition-colors ${
               route === 'settings' && settingsPane === 'about'
-                ? 'text-text-primary font-semibold'
-                : 'text-text-tertiary hover:text-text-primary underline underline-offset-2'
+                ? 'bg-[var(--color-sidebar-active)] text-text-primary font-medium'
+                : 'bg-transparent text-text-tertiary hover:bg-[var(--color-sidebar-hover)] hover:text-text-primary'
             }`}
           >
             {t('settings.about')}
           </button>
+          <span className="px-1 font-mono text-[11px] text-text-tertiary">{APP_VERSION}</span>
         </div>
       </aside>
 
-      <main className="flex-1 min-w-0 flex flex-col bg-[var(--color-bg-canvas)]">
-        <div className="h-7 shrink-0" data-tauri-drag-region />
+      <main className="flex-1 min-w-0 flex flex-col bg-[var(--color-bg-canvas)] overflow-hidden">
         <AccessibilityBanner />
-        <div className="flex-1 overflow-y-auto">{children}</div>
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">{children}</div>
       </main>
     </div>
   )

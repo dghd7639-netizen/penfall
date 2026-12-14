@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAppStore, type AppConfig } from '../../stores/appStore'
+import { SettingRow } from './shared/SettingPrimitives'
 import { Toggle } from './shared/Toggle'
 
 const MIN_CHARS = 4
@@ -49,39 +50,37 @@ export function SkipPolishSetting({
 
   const disabled = !polishEnabled || !enabled
   return (
-    <div>
+    <SettingRow
+      title={t('settings.skipPolishWhenClean')}
+      description={t('settings.skipPolishWhenCleanHint')}
+    >
+      <label
+        className={`inline-flex items-center gap-1.5 text-[11.5px] text-text-tertiary ${
+          disabled ? 'opacity-45' : ''
+        }`}
+      >
+        <span>{t('settings.skipPolishMaxChars')}</span>
+        <input
+          type="number"
+          inputMode="numeric"
+          min={MIN_CHARS}
+          max={MAX_CHARS}
+          disabled={disabled}
+          value={draft ?? String(maxChars)}
+          onChange={(e) => handleChange(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur()
+          }}
+          className="w-14 h-[26px] px-2 bg-bg-secondary border-none rounded-[7px] text-center text-[12px] text-text-primary tabular-nums outline-none focus:ring-1 focus:ring-[var(--color-border-strong)] disabled:cursor-not-allowed"
+        />
+      </label>
       <Toggle
         checked={enabled}
         disabled={!polishEnabled}
+        ariaLabel={t('settings.skipPolishWhenClean')}
         onChange={(checked) => applyPatch({ skip_polish_when_clean: checked })}
-        label={t('settings.skipPolishWhenClean')}
       />
-      <div className="mt-2 ml-[48px] min-w-0 space-y-1">
-        <label
-          className={`flex items-center gap-2 text-[12px] text-text-secondary ${
-            disabled ? 'opacity-50' : ''
-          }`}
-        >
-          {t('settings.skipPolishMaxChars')}
-          <input
-            type="number"
-            inputMode="numeric"
-            min={MIN_CHARS}
-            max={MAX_CHARS}
-            disabled={disabled}
-            value={draft ?? String(maxChars)}
-            onChange={(e) => handleChange(e.target.value)}
-            onBlur={commit}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.blur()
-            }}
-            className="w-16 px-2 py-1 bg-bg-secondary border border-border rounded-[8px] text-[12px] text-text-primary outline-none focus:border-border-focus disabled:cursor-not-allowed"
-          />
-        </label>
-        <p className="text-[11px] leading-relaxed text-text-tertiary">
-          {t('settings.skipPolishWhenCleanHint')}
-        </p>
-      </div>
-    </div>
+    </SettingRow>
   )
 }
