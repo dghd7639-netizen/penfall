@@ -1102,11 +1102,14 @@ pub(crate) async fn start_reserved_ask_dictation(
         .map_err(|e| e.to_string())?;
         let (mut handle, mut audio_rx) = AudioCaptureHandle::start(AudioConfig::default())
             .map_err(|e| map_audio_capture_error(&e.to_string()))?;
+        let output_session_token = crate::audio::output_control::begin_recording_session();
         let startup_result = crate::audio::await_recording_startup(
             async {
                 let ready = handle.wait_until_ready().await;
                 if ready.is_ok() {
-                    crate::audio::cue::play_record_start();
+                    crate::audio::cue::play_record_start_then(move || {
+                        crate::audio::output_control::engage_for_session(output_session_token);
+                    });
                 }
                 ready
             },
@@ -1122,6 +1125,7 @@ pub(crate) async fn start_reserved_ask_dictation(
             Ok(capture_ready_at) => capture_ready_at,
             Err(error) => {
                 handle.stop();
+                crate::audio::output_control::end_recording_session();
                 return Err(match error {
                 crate::audio::RecordingStartupError::Audio(error) => {
                     map_audio_capture_error(&error.to_string())
@@ -1184,6 +1188,7 @@ pub(crate) async fn start_reserved_ask_dictation(
         };
 
         if should_discard_started_resources {
+            crate::audio::output_control::end_recording_session();
             if let Some(mut handle) = handle {
                 handle.stop();
             }
@@ -1406,6 +1411,7 @@ pub async fn stop_ask_dictation(
     };
 
     let result = async {
+        crate::audio::output_control::end_recording_session();
         crate::audio::cue::play_record_end();
         let heard_voice = session.handle.heard_voice();
         session.handle.stop();
@@ -1579,6 +1585,7 @@ pub fn abort_ask_dictation(
     app: tauri::AppHandle,
     state: tauri::State<'_, AskDictationState>,
 ) -> Result<(), String> {
+    crate::audio::output_control::end_recording_session();
     let (session, _was_starting) = state.abort_starting_or_recording();
     if let Some(mut session) = session {
         session.handle.stop();

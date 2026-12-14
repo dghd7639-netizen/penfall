@@ -44,6 +44,7 @@ export type LlmProvider =
   | 'openrouter'
   | 'cloud'
 export type OutputMode = 'keyboard' | 'clipboard'
+export type RecordingAudioBehavior = 'mute' | 'duck' | 'off'
 export type PasteShortcut = 'ctrlV' | 'ctrlShiftV' | 'shiftInsert'
 export type WindowsSendInputNewlineMode = 'enter' | 'shiftEnter' | 'crlf'
 export type InsertionStrategy =
@@ -289,6 +290,8 @@ export interface AppConfig {
   dictation_mouse_button: number
   /** Recording cue sounds: 'water-drop' | 'wood-soft' | 'warm-low' | 'gentle-drop' | 'off'. */
   cue_sound: string
+  /** What to do with system output audio while recording: 'mute' | 'duck' | 'off'. */
+  recording_audio_behavior: RecordingAudioBehavior
 }
 
 export type TestStatus = 'idle' | 'testing' | 'success' | 'error'
@@ -860,6 +863,7 @@ const defaultConfig: AppConfig = {
   capsule_auto_hide: true,
   dictation_mouse_button: 0,
   cue_sound: 'water-drop',
+  recording_audio_behavior: 'mute',
 }
 
 export const useAppStore = create<AppState>((set) => ({

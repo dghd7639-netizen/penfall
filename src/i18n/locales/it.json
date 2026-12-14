@@ -613,7 +613,12 @@
     "manageScenesInline": "Configure per-app writing modes & custom scenes",
     "translateShortcutHint": "Or press shortcut to translate on demand:",
     "translateShortcutUnset": "Bind an on-demand translate shortcut in General",
-    "editShortcutInGeneral": "Edit in General"
+    "editShortcutInGeneral": "Edit in General",
+    "recordingAudioBehavior": "Audio di sistema in registrazione",
+    "recordingAudioBehaviorDesc": "Silenzia o abbassa musica e video durante la dettatura e li ripristina al termine",
+    "recordingAudioMute": "Muto",
+    "recordingAudioDuck": "Abbassa",
+    "recordingAudioOff": "Mantieni"
   },
   "contextFamilies": {
     "email": "Email",

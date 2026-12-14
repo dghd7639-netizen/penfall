@@ -1,6 +1,7 @@
 pub mod capture;
 pub mod cue;
 pub mod monitor;
+pub mod output_control;
 pub mod recording;
 pub mod recovery;
 

@@ -400,6 +400,8 @@ pub struct AppConfig {
     pub dictation_mouse_button: u8,
     /// Recording cue sounds: `water-drop`, `wood-soft`, `warm-low`, `gentle-drop` or `off`.
     pub cue_sound: String,
+    /// System audio output behavior while recording: `mute`, `duck`, or `off`.
+    pub recording_audio_behavior: String,
 }
 
 impl Default for AppConfig {
@@ -469,6 +471,8 @@ impl Default for AppConfig {
             capsule_auto_hide: false,
             dictation_mouse_button: 0,
             cue_sound: crate::audio::cue::CuePreset::DEFAULT_ID.to_string(),
+            recording_audio_behavior:
+                crate::audio::output_control::RecordingAudioBehavior::DEFAULT_ID.to_string(),
         }
     }
 }
@@ -613,6 +617,14 @@ impl AppConfig {
             .clamp(MIN_SKIP_POLISH_MAX_CHARS, MAX_SKIP_POLISH_MAX_CHARS);
         if crate::audio::cue::CuePreset::from_id(&self.cue_sound).is_none() {
             self.cue_sound = crate::audio::cue::CuePreset::DEFAULT_ID.to_string();
+        }
+        if crate::audio::output_control::RecordingAudioBehavior::from_id(
+            &self.recording_audio_behavior,
+        )
+        .is_none()
+        {
+            self.recording_audio_behavior =
+                crate::audio::output_control::RecordingAudioBehavior::DEFAULT_ID.to_string();
         }
         if self.dictation_mouse_button != 0
             && !crate::mouse_hotkey::is_valid_button(self.dictation_mouse_button)
@@ -2273,6 +2285,29 @@ mod tests {
 
         let from_old_file: AppConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(from_old_file.cue_sound, "water-drop");
+    }
+
+    #[test]
+    fn recording_audio_behavior_defaults_to_mute_and_rejects_unknown_ids() {
+        assert_eq!(AppConfig::default().recording_audio_behavior, "mute");
+
+        let mut config = AppConfig {
+            recording_audio_behavior: "duck".to_string(),
+            ..AppConfig::default()
+        };
+        config.normalize_values();
+        assert_eq!(config.recording_audio_behavior, "duck");
+
+        config.recording_audio_behavior = "off".to_string();
+        config.normalize_values();
+        assert_eq!(config.recording_audio_behavior, "off");
+
+        config.recording_audio_behavior = "invalid".to_string();
+        config.normalize_values();
+        assert_eq!(config.recording_audio_behavior, "mute");
+
+        let from_old_file: AppConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(from_old_file.recording_audio_behavior, "mute");
     }
 
     use super::*;

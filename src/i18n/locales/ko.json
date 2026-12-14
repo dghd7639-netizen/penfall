@@ -613,7 +613,12 @@
     "manageScenesInline": "Configure per-app writing modes & custom scenes",
     "translateShortcutHint": "Or press shortcut to translate on demand:",
     "translateShortcutUnset": "Bind an on-demand translate shortcut in General",
-    "editShortcutInGeneral": "Edit in General"
+    "editShortcutInGeneral": "Edit in General",
+    "recordingAudioBehavior": "녹음 중 시스템 소리",
+    "recordingAudioBehaviorDesc": "받아쓰기 동안 음악과 동영상 소리를 자동으로 음소거하거나 낮추고 끝나면 복원합니다",
+    "recordingAudioMute": "음소거",
+    "recordingAudioDuck": "볼륨 낮추기",
+    "recordingAudioOff": "유지"
   },
   "contextFamilies": {
     "email": "Email",

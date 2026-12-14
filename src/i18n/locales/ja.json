@@ -613,7 +613,12 @@
     "manageScenesInline": "Configure per-app writing modes & custom scenes",
     "translateShortcutHint": "Or press shortcut to translate on demand:",
     "translateShortcutUnset": "Bind an on-demand translate shortcut in General",
-    "editShortcutInGeneral": "Edit in General"
+    "editShortcutInGeneral": "Edit in General",
+    "recordingAudioBehavior": "録音中のシステム音声",
+    "recordingAudioBehaviorDesc": "音声入力中に音楽や動画の音量を自動でミュート・低減し、終了時に戻します",
+    "recordingAudioMute": "ミュート",
+    "recordingAudioDuck": "音量を下げる",
+    "recordingAudioOff": "変更しない"
   },
   "contextFamilies": {
     "email": "Email",

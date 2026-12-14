@@ -1027,6 +1027,7 @@ pub fn run() {
                 tauri::async_runtime::block_on(config_manager.load()).unwrap_or_default();
             sync_auto_start_preference(&app_handle, &config_manager, &mut initial_config);
             audio::cue::set_preset(&initial_config.cue_sound);
+            audio::output_control::set_behavior(&initial_config.recording_audio_behavior);
             app.manage(config_manager);
             app.manage(history_store);
             app.manage(dictionary_store);
@@ -1393,6 +1394,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app, _event| {
+            if matches!(
+                _event,
+                tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }
+            ) {
+                audio::output_control::end_recording_session();
+            }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen {
                 has_visible_windows,

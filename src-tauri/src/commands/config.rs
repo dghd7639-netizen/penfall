@@ -76,6 +76,12 @@ fn config_patch_between(previous: &storage::AppConfig, next: &storage::AppConfig
     if previous.translation != next.translation {
         patch.insert("translation".to_string(), json!(next.translation));
     }
+    if previous.recording_audio_behavior != next.recording_audio_behavior {
+        patch.insert(
+            "recording_audio_behavior".to_string(),
+            json!(next.recording_audio_behavior),
+        );
+    }
     Value::Object(patch)
 }
 
@@ -327,6 +333,7 @@ pub async fn update_config(
 
     update_runtime_caches(&cache, &ask_cache, &role_cache, &close_tray_cache, &config);
     crate::audio::cue::set_preset(&config.cue_sound);
+    crate::audio::output_control::set_behavior(&config.recording_audio_behavior);
     emit_config_patch(&app, &patch);
     if patch.get("ui_language").is_some() || patch.get("capsule_auto_hide").is_some() {
         crate::refresh_tray(&app);

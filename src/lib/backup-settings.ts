@@ -51,6 +51,7 @@ type SafeScalarKey =
   | 'save_raw_audio'
   | 'ui_language'
   | 'capsule_auto_hide'
+  | 'recording_audio_behavior'
 
 export type BackupSettings = Partial<Pick<AppConfig, SafeScalarKey>> & {
   voice_routing_flags?: VoiceRoutingFlags
@@ -181,6 +182,7 @@ export function createBackupSettings(config: AppConfig): BackupSettings {
     save_raw_audio: config.save_raw_audio,
     ui_language: config.ui_language,
     capsule_auto_hide: config.capsule_auto_hide,
+    recording_audio_behavior: config.recording_audio_behavior,
   }
 
   if (config.voice_routing_flags) {
@@ -236,6 +238,7 @@ const SAFE_SCALAR_KEYS: readonly SafeScalarKey[] = [
   'save_raw_audio',
   'ui_language',
   'capsule_auto_hide',
+  'recording_audio_behavior',
 ]
 
 function isRecord(value: unknown): value is Record<string, unknown> {

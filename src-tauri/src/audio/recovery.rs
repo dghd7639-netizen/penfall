@@ -141,7 +141,7 @@ mod tests {
         store.save(sample_snapshot(32_000, start));
         let snap = store.peek_valid(start + Duration::from_secs(60)).unwrap();
         assert_eq!(snap.duration_ms, 1000);
-        assert_eq!(snap.notice(true).has_local_fallback, true);
+        assert!(snap.notice(true).has_local_fallback);
 
         // Expired after RECOVERY_TTL
         assert!(store

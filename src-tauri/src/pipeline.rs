@@ -1448,6 +1448,7 @@ impl PipelineHandle {
         self.abort_flag.store(true, Ordering::SeqCst);
         self.active_stt_session_id.fetch_add(1, Ordering::SeqCst);
         self.active_deadline_session_id.store(0, Ordering::SeqCst);
+        crate::audio::output_control::end_recording_session();
 
         // Stop audio capture (closes channel → STT task terminates naturally)
         {
@@ -1848,11 +1849,14 @@ impl PipelineHandle {
                 None
             };
         let mut used_startup_local_model: Option<String> = None;
+        let output_session_token = crate::audio::output_control::begin_recording_session();
         let startup_result = crate::audio::await_recording_startup(
             async {
                 let ready = handle.wait_until_ready().await;
                 if ready.is_ok() {
-                    crate::audio::cue::play_record_start();
+                    crate::audio::cue::play_record_start_then(move || {
+                        crate::audio::output_control::engage_for_session(output_session_token);
+                    });
                 }
                 ready
             },
@@ -1935,6 +1939,7 @@ impl PipelineHandle {
                     }
                 };
                 handle.stop();
+                crate::audio::output_control::end_recording_session();
                 let _ = self.app_handle.emit("pipeline:error", message);
                 *self
                     .preloaded_config
@@ -1981,6 +1986,7 @@ impl PipelineHandle {
         // to STT, don't store the handle (it would be orphaned with nobody to stop it).
         if self.abort_flag.load(Ordering::SeqCst) {
             tracing::info!("Pipeline aborted during setup, discarding audio capture");
+            crate::audio::output_control::end_recording_session();
             // handle drops here, stopping the capture thread
             *self
                 .preloaded_config
@@ -2006,6 +2012,7 @@ impl PipelineHandle {
         *self.audio_handle.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
         if self.abort_flag.load(Ordering::SeqCst) {
             tracing::info!("Pipeline aborted after storing audio capture, stopping capture");
+            crate::audio::output_control::end_recording_session();
             {
                 let mut handle = self.audio_handle.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(ref mut h) = *handle {
@@ -2419,6 +2426,7 @@ impl PipelineHandle {
         {
             return Ok(());
         }
+        crate::audio::output_control::end_recording_session();
         crate::audio::cue::play_record_end();
         self.active_deadline_session_id.store(0, Ordering::SeqCst);
         let _ = self

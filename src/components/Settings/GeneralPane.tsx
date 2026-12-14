@@ -8,6 +8,7 @@ import type {
   AppConfig,
   HotkeyMode,
   OutputMode,
+  RecordingAudioBehavior,
   ShortcutBinding,
   Theme,
 } from '../../stores/appStore'
@@ -248,6 +249,35 @@ export function GeneralPane() {
               {t('settings.waylandClipboardCopyOnly')}
             </p>
           )}
+
+        {isMac && (
+          <SettingRow
+            title={t('settings.recordingAudioBehavior')}
+            description={t('settings.recordingAudioBehaviorDesc')}
+          >
+            <div className="min-w-[216px]">
+              <SegmentedControl
+                compact
+                options={[
+                  { value: 'mute', label: t('settings.recordingAudioMute') },
+                  { value: 'duck', label: t('settings.recordingAudioDuck') },
+                  { value: 'off', label: t('settings.recordingAudioOff') },
+                ]}
+                value={
+                  config.recording_audio_behavior === 'duck' ||
+                  config.recording_audio_behavior === 'off'
+                    ? config.recording_audio_behavior
+                    : 'mute'
+                }
+                onChange={(v) =>
+                  applyPreferencePatch({
+                    recording_audio_behavior: v as RecordingAudioBehavior,
+                  })
+                }
+              />
+            </div>
+          </SettingRow>
+        )}
 
         <div className="pt-1.5">
           <CueSoundSection embedded />

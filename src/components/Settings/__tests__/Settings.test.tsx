@@ -1030,6 +1030,61 @@ describe('GeneralPane 即时自动保存与回滚行为', () => {
     expect(useAppStore.getState().config.auto_start).toBe(true)
     expect(toast).toHaveBeenCalledWith('Login item failed', 'error')
   })
+
+  it('lets macOS users switch recording system audio behavior between mute, duck, and off', async () => {
+    const originalPlatform = window.navigator.platform
+    Object.defineProperty(window.navigator, 'platform', {
+      value: 'MacIntel',
+      configurable: true,
+    })
+
+    try {
+      useAppStore.getState().updateConfig({ recording_audio_behavior: 'mute' })
+      seedSavedConfig()
+
+      renderSettings('general')
+      expect(screen.getByText('settings.recordingAudioBehavior')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'settings.recordingAudioDuck' }))
+      await waitFor(() => {
+        expect(useAppStore.getState().config.recording_audio_behavior).toBe('duck')
+      })
+      expect(vi.mocked(updateConfig)).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recording_audio_behavior: 'duck' }),
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: 'settings.recordingAudioOff' }))
+      await waitFor(() => {
+        expect(useAppStore.getState().config.recording_audio_behavior).toBe('off')
+      })
+      expect(vi.mocked(updateConfig)).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recording_audio_behavior: 'off' }),
+      )
+    } finally {
+      Object.defineProperty(window.navigator, 'platform', {
+        value: originalPlatform,
+        configurable: true,
+      })
+    }
+  })
+
+  it('hides the macOS recording system audio row on non-macOS platforms', () => {
+    const originalPlatform = window.navigator.platform
+    Object.defineProperty(window.navigator, 'platform', {
+      value: 'Win32',
+      configurable: true,
+    })
+
+    try {
+      renderSettings('general')
+      expect(screen.queryByText('settings.recordingAudioBehavior')).toBeNull()
+    } finally {
+      Object.defineProperty(window.navigator, 'platform', {
+        value: originalPlatform,
+        configurable: true,
+      })
+    }
+  })
 })
 
 // ─────────────────────────────────────────────────────────────────────────────

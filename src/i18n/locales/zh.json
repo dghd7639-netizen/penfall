@@ -613,7 +613,12 @@
     "manageScenesInline": "配置各应用写法与自定义场景",
     "translateShortcutHint": "也可按快捷键临时翻译输出：",
     "translateShortcutUnset": "可在「通用」页绑定按需翻译快捷键",
-    "editShortcutInGeneral": "去通用修改"
+    "editShortcutInGeneral": "去通用修改",
+    "recordingAudioBehavior": "录音时系统声音",
+    "recordingAudioBehaviorDesc": "听写期间自动静音或压低音乐、视频音量，松手即恢复",
+    "recordingAudioMute": "静音",
+    "recordingAudioDuck": "降低音量",
+    "recordingAudioOff": "不调整"
   },
   "contextFamilies": {
     "email": "邮件",

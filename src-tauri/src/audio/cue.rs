@@ -146,8 +146,19 @@ impl Cue {
 /// Plays the start cue, waiting out the Bluetooth hand-off first when the headset is also the
 /// microphone (the link switches profiles and swallows the first moments of audio).
 pub fn play_record_start() {
+    play_record_start_then(|| {});
+}
+
+/// Plays the start cue and invokes `after_cue` once it finishes, or immediately when cues are
+/// off or when the Bluetooth hand-off delay is long (> 400 ms) so background media is silenced
+/// without waiting over a second.
+pub fn play_record_start_then<F>(after_cue: F)
+where
+    F: FnOnce() + Send + 'static,
+{
     let preset = active_preset();
     if preset == CuePreset::Off {
+        after_cue();
         return;
     }
     std::thread::spawn(move || {
@@ -155,9 +166,16 @@ pub fn play_record_start() {
         let input = host.default_input_device().and_then(|d| d.name().ok());
         let output = host.default_output_device().and_then(|d| d.name().ok());
         let delay = start_delay(input.as_deref(), output.as_deref());
-        std::thread::sleep(delay);
-        // A delay means a headset: little leaks into the mic, and the user may already be talking.
-        play_blocking(Cue::RecordStart, preset, delay.is_zero());
+        if delay > Duration::from_millis(400) {
+            after_cue();
+            std::thread::sleep(delay);
+            play_blocking(Cue::RecordStart, preset, false);
+        } else {
+            std::thread::sleep(delay);
+            // A delay means a headset: little leaks into the mic, and the user may already be talking.
+            play_blocking(Cue::RecordStart, preset, delay.is_zero());
+            after_cue();
+        }
     });
 }
 
