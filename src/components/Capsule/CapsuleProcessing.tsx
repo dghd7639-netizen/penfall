@@ -26,9 +26,9 @@ export function CapsuleProcessing() {
   }
 
   return (
-    <motion.div className="relative z-10 flex items-center gap-2 h-9 px-3">
+    <motion.div className="relative z-10 flex items-center gap-2 h-9 px-3 pb-[2px]">
       <CapsuleWorkIndicator tone="steady" />
-      <p className="text-[11px] text-white leading-snug truncate flex-1 min-w-0">
+      <p className="text-[11.5px] font-medium text-white/95 leading-snug truncate flex-1 min-w-0">
         {displayText}
         <motion.span
           className="inline-block w-[2px] h-[11px] bg-white/60 ml-0.5 align-middle"
@@ -41,7 +41,7 @@ export function CapsuleProcessing() {
         onPointerUp={stopPointerPropagation}
         onClick={handleCancel}
         aria-label={t('capsule.cancelProcessing')}
-        className="flex-shrink-0 p-1 rounded-full text-white/70 hover:text-white hover:bg-white/15 transition-colors bg-transparent border-none cursor-pointer"
+        className="flex-shrink-0 p-1 rounded-full text-white/65 hover:text-white hover:bg-white/15 active:scale-90 transition-all bg-transparent border-none cursor-pointer"
       >
         <X size={12} />
       </button>

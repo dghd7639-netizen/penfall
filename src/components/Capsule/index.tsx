@@ -11,7 +11,7 @@ import { CapsuleComplete } from './CapsuleComplete'
 import { CapsuleError } from './CapsuleError'
 import { CapsuleLearned } from './CapsuleLearned'
 import { CapsuleRescue } from './CapsuleRescue'
-import { CapsuleProgressFill } from './CapsuleProgressFill'
+import { CapsuleProgressFill, type CapsuleProgressStage } from './CapsuleProgressFill'
 import { DICTATION_WIDTH, RESCUE_WIDTH } from '../../hooks/useCapsuleResize'
 import { CapsuleContextMenu } from './CapsuleContextMenu'
 import { CapsuleAskRecording } from './CapsuleAskRecording'
@@ -19,8 +19,8 @@ import { CapsuleAskThinking } from './CapsuleAskThinking'
 import { TranslateTargetMenu } from './TranslateTargetChip'
 
 const DRAG_THRESHOLD = 5
-// Rendered outside the keyed content so the fill keeps going across these states.
-const PROGRESS_STATES = new Set(['transcribing', 'polishing', 'outputting'])
+// Rendered outside the keyed content so the progress bar keeps gliding across stages.
+const PROGRESS_STATES = new Set<string>(['transcribing', 'polishing', 'outputting', 'ask_thinking'])
 
 function getCapsuleState(
   pipelineState: string,
@@ -168,7 +168,7 @@ export function Capsule() {
         onPointerUp={handlePointerUp}
       >
         {PROGRESS_STATES.has(capsuleState) && (
-          <CapsuleProgressFill done={capsuleState === 'outputting'} />
+          <CapsuleProgressFill stage={capsuleState as CapsuleProgressStage} />
         )}
         <AnimatePresence mode="sync" initial={false}>
           <motion.div

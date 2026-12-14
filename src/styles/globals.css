@@ -264,29 +264,6 @@ html.macos-vibrancy.dark {
     0 3px 8px rgba(0, 0, 0, 0.36);
 }
 
-.dark .capsule-shimmer::after {
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.06) 40%,
-    rgba(255, 255, 255, 0.1) 50%,
-    rgba(255, 255, 255, 0.06) 60%,
-    transparent 100%
-  );
-}
-
-.dark .capsule-progress-bar {
-  background: rgba(255, 255, 255, 0.04);
-}
-.dark .capsule-progress-bar::after {
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.4) 50%,
-    transparent 100%
-  );
-}
-
 /* ─── Jelly Surface — rich gel with strong inner glow ─── */
 .jelly-surface {
   position: relative;
@@ -497,76 +474,30 @@ html.macos-vibrancy.dark {
   transform: scaleX(1.06) scaleY(0.94);
 }
 
-/* ─── Shimmer sweep — left-to-right loading bar ─── */
-@keyframes shimmer-sweep {
+/* ─── Capsule progress specular sheen — glides along active filament ─── */
+@keyframes capsule-progress-sheen {
   0% {
-    transform: translateX(-100%);
+    transform: translateX(-120%);
   }
   100% {
-    transform: translateX(100%);
+    transform: translateX(260%);
   }
 }
-.capsule-shimmer {
+.capsule-progress-sheen {
   position: absolute;
-  inset: 0;
-  overflow: hidden;
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: 2;
-}
-.capsule-shimmer::after {
-  content: '';
-  position: absolute;
-  top: 0;
+  inset-block: 0;
   left: 0;
-  width: 100%;
-  height: 100%;
+  width: 48%;
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(255, 255, 255, 0.12) 40%,
-    rgba(255, 255, 255, 0.2) 50%,
-    rgba(255, 255, 255, 0.12) 60%,
+    rgba(255, 255, 255, 0.32) 32%,
+    rgba(255, 255, 255, 0.92) 56%,
+    rgba(255, 255, 255, 0.32) 78%,
     transparent 100%
   );
-  animation: shimmer-sweep 1.5s ease-in-out infinite;
-}
-
-/* ─── Polishing progress bar — bottom sweep ─── */
-@keyframes progress-sweep {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(200%);
-  }
-}
-.capsule-progress-bar {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  overflow: hidden;
-  border-radius: 0 0 9999px 9999px;
-  pointer-events: none;
-  z-index: 3;
-  background: rgba(255, 255, 255, 0.08);
-}
-.capsule-progress-bar::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 50%;
-  height: 100%;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.7) 50%,
-    transparent 100%
-  );
-  animation: progress-sweep 1.2s ease-in-out infinite;
+  animation: capsule-progress-sheen 1.55s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
 }
 
 /* ─── Jelly Keyframes ─── */
