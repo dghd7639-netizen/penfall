@@ -21,7 +21,13 @@ const FIELD_ATTEMPTS: usize = 3;
 const FIELD_RETRY: Duration = Duration::from_millis(50);
 const FOCUS_WAIT: Duration = Duration::from_millis(800);
 const FOCUS_POLL: Duration = Duration::from_millis(25);
-const TEXT_ROLES: [&str; 4] = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"];
+const TEXT_ROLES: [&str; 5] = [
+    "AXTextField",
+    "AXSecureTextField",
+    "AXTextArea",
+    "AXComboBox",
+    "AXSearchField",
+];
 
 pub(crate) struct SavedFocus {
     pid: i32,

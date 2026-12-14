@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Home, History, SlidersHorizontal, Mic, Sparkles, BookOpen } from 'lucide-react'
+import { Home, History, SlidersHorizontal, Mic, Sparkles, BookOpen, KeyRound } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { useTranslation } from 'react-i18next'
 import { useRoute, type SettingsPaneId } from '../../lib/router'
@@ -49,7 +49,10 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
       const key = event.key.toLowerCase()
       if (key === 'k' || key === 'f') {
         event.preventDefault()
-        if (route === 'history' || (route === 'settings' && settingsPane === 'dictionary')) {
+        if (
+          route === 'history' ||
+          (route === 'settings' && (settingsPane === 'dictionary' || settingsPane === 'vault'))
+        ) {
           window.dispatchEvent(new CustomEvent(FOCUS_SEARCH_EVENT))
         } else {
           navigate('history')
@@ -88,6 +91,10 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
           event.preventDefault()
           navigateToSettings('dictionary')
           break
+        case '7':
+          event.preventDefault()
+          navigateToSettings('vault')
+          break
         default:
           break
       }
@@ -111,6 +118,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
       dot: polishEnabled || translateEnabled ? 'ok' : 'muted',
     },
     { pane: 'dictionary', labelKey: 'settings.dictionaryAndHotwords', icon: BookOpen },
+    { pane: 'vault', labelKey: 'settings.vaultAndPasswords', icon: KeyRound },
   ]
 
   const navBtnClass = (active: boolean) =>

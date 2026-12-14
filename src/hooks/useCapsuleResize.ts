@@ -10,6 +10,7 @@ interface CapsuleSize {
 export const DICTATION_WIDTH = 160
 /** Wide enough to show the start of rescued text next to its copy and close buttons. */
 export const RESCUE_WIDTH = 320
+export const VAULT_PICKER_WIDTH = 304
 
 export interface CapsuleVisibilityInput {
   capsuleAutoHide: boolean
@@ -20,6 +21,7 @@ export interface CapsuleVisibilityInput {
   pipelineState: PipelineState
   learnedNotice?: boolean
   rescue?: boolean
+  vaultPickerOpen?: boolean
 }
 
 export function getCapsuleVisibility({
@@ -31,10 +33,12 @@ export function getCapsuleVisibility({
   pipelineState,
   learnedNotice = false,
   rescue = false,
+  vaultPickerOpen = false,
 }: CapsuleVisibilityInput): boolean {
   return (
     !capsuleAutoHide ||
     rescue ||
+    vaultPickerOpen ||
     contextMenuOpen ||
     translationTargetMenuOpen ||
     capsuleExpanded ||
@@ -56,7 +60,13 @@ export function getSizeForState(
   translationTargetMenuOpen = false,
   learnedNotice = false,
   rescue = false,
+  vaultPickerItemCount: number | null = null,
 ): CapsuleSize {
+  if (vaultPickerItemCount !== null) {
+    const height =
+      vaultPickerItemCount === 0 ? 176 : Math.min(316, 94 + Math.min(vaultPickerItemCount, 5) * 44)
+    return { width: VAULT_PICKER_WIDTH, height }
+  }
   if (translationTargetMenuOpen) return { width: 360, height: 180 }
   if (contextMenuOpen) return { width: 300, height: 360 }
   if (rescue) return { width: RESCUE_WIDTH, height: 36 }
@@ -90,10 +100,16 @@ export function useCapsuleResize() {
   const capsuleAutoHide = useAppStore((s) => s.config.capsule_auto_hide)
   const learnedNotice = useAppStore((s) => s.learnedCorrections.length > 0)
   const rescue = useAppStore((s) => s.rescue !== null)
+  const vaultPickerItemCount = useAppStore((s) =>
+    s.vaultPicker ? s.vaultPicker.items.length : null,
+  )
+  const vaultPickerOpen = vaultPickerItemCount !== null
   const initialized = useRef(false)
   const prevWindowSize = useRef<{ width: number; height: number } | null>(null)
+  const restingAnchor = useRef<{ leftX: number; centerY: number } | null>(null)
 
   const hasError = pipelineError !== null
+  const hasPopover = vaultPickerOpen || contextMenuOpen || translationTargetMenuOpen
 
   useEffect(() => {
     const size = getSizeForState(
@@ -104,6 +120,7 @@ export function useCapsuleResize() {
       translationTargetMenuOpen,
       learnedNotice,
       rescue,
+      vaultPickerItemCount,
     )
     const windowWidth = size.width + 24
     const windowHeight = size.height + 24
@@ -116,6 +133,7 @@ export function useCapsuleResize() {
       pipelineState,
       learnedNotice,
       rescue,
+      vaultPickerOpen,
     })
 
     import('@tauri-apps/api/window')
@@ -148,19 +166,48 @@ export function useCapsuleResize() {
           return
         }
 
-        // Subsequent resizes: left edge + vertical center stay fixed.
-        // Since content is always padded 12px each side, the capsule at x=12
-        // is identical to a centered capsule — so the mic icon never moves.
+        // Subsequent resizes: left edge + vertical center stay fixed, clamping large
+        // popovers (context menu, vault picker) inside the monitor bounds and restoring
+        // the original resting anchor when the popover closes.
         const prev = prevWindowSize.current
         if (prev) {
           const pos = await win.outerPosition().catch(() => null)
           if (pos) {
-            const monitor = await currentMonitor()
+            const monitor = await currentMonitor().catch(() => null)
             const scale = monitor?.scaleFactor ?? 1
             const oldLeftX = pos.x / scale
             const oldCenterY = pos.y / scale + prev.height / 2
-            const newX = Math.round(oldLeftX)
-            const newY = Math.round(oldCenterY - windowHeight / 2)
+
+            let targetLeftX = oldLeftX
+            let targetCenterY = oldCenterY
+
+            if (hasPopover) {
+              if (!restingAnchor.current) {
+                restingAnchor.current = { leftX: oldLeftX, centerY: oldCenterY }
+              }
+              targetLeftX = restingAnchor.current.leftX
+              targetCenterY = restingAnchor.current.centerY
+            } else if (restingAnchor.current) {
+              targetLeftX = restingAnchor.current.leftX
+              targetCenterY = restingAnchor.current.centerY
+              restingAnchor.current = null
+            }
+
+            let newX = Math.round(targetLeftX)
+            let newY = Math.round(targetCenterY - windowHeight / 2)
+            if (monitor && hasPopover) {
+              const monLeft = monitor.position.x / scale
+              const monTop = monitor.position.y / scale
+              const sw = monitor.size.width / scale
+              const sh = monitor.size.height / scale
+              const minX = Math.round(monLeft + 12)
+              const maxX = Math.round(monLeft + sw - windowWidth - 12)
+              const minY = Math.round(monTop + 36)
+              const maxY = Math.round(monTop + sh - windowHeight - 16)
+              newX = Math.max(minX, Math.min(newX, Math.max(minX, maxX)))
+              newY = Math.max(minY, Math.min(newY, Math.max(minY, maxY)))
+            }
+
             await win.setPosition(new LogicalPosition(newX, newY)).catch(() => {})
             await win.setSize(new LogicalSize(windowWidth, windowHeight)).catch(() => {})
           } else {
@@ -193,6 +240,9 @@ export function useCapsuleResize() {
     capsuleAutoHide,
     learnedNotice,
     rescue,
+    vaultPickerOpen,
+    vaultPickerItemCount,
+    hasPopover,
     setContextMenuReady,
   ])
 
@@ -204,5 +254,6 @@ export function useCapsuleResize() {
     translationTargetMenuOpen,
     learnedNotice,
     rescue,
+    vaultPickerItemCount,
   )
 }

@@ -82,6 +82,27 @@ fn config_patch_between(previous: &storage::AppConfig, next: &storage::AppConfig
             json!(next.recording_audio_behavior),
         );
     }
+    if previous.vault_enabled != next.vault_enabled {
+        patch.insert("vault_enabled".to_string(), json!(next.vault_enabled));
+    }
+    if previous.vault_password_auth != next.vault_password_auth {
+        patch.insert(
+            "vault_password_auth".to_string(),
+            json!(next.vault_password_auth),
+        );
+    }
+    if previous.vault_account_triggers != next.vault_account_triggers {
+        patch.insert(
+            "vault_account_triggers".to_string(),
+            json!(next.vault_account_triggers),
+        );
+    }
+    if previous.vault_password_triggers != next.vault_password_triggers {
+        patch.insert(
+            "vault_password_triggers".to_string(),
+            json!(next.vault_password_triggers),
+        );
+    }
     Value::Object(patch)
 }
 
@@ -334,6 +355,11 @@ pub async fn update_config(
     update_runtime_caches(&cache, &ask_cache, &role_cache, &close_tray_cache, &config);
     crate::audio::cue::set_preset(&config.cue_sound);
     crate::audio::output_control::set_behavior(&config.recording_audio_behavior);
+    if patch.get("vault_password_auth").is_some() {
+        if let Some(picker) = app.try_state::<crate::vault::VaultPickerState>() {
+            picker.auth_gate().clear_session();
+        }
+    }
     emit_config_patch(&app, &patch);
     if patch.get("ui_language").is_some() || patch.get("capsule_auto_hide").is_some() {
         crate::refresh_tray(&app);

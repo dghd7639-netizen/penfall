@@ -7,6 +7,7 @@ import { GeneralPane } from './GeneralPane'
 import { SpeechRecognitionPage } from './SpeechRecognitionPage'
 import { PolishAndTranslatePage } from './PolishAndTranslatePage'
 import { DictionaryPane } from './DictionaryPane'
+import { VaultPane } from './VaultPane'
 import { AboutPane } from './AboutPane'
 import { StatusDot, UnifiedTopBar } from './shared/SettingPrimitives'
 import { AutoSaveBadge } from './shared/useAutoSaveConfig'
@@ -16,6 +17,7 @@ const paneTitleKey: Record<SettingsPaneId, string> = {
   stt: 'settings.speechRecognition',
   polish: 'settings.polishAndTranslate',
   dictionary: 'settings.dictionaryAndHotwords',
+  vault: 'settings.vaultAndPasswords',
   about: 'settings.about',
 }
 
@@ -58,7 +60,11 @@ export function Settings() {
         title={t(paneTitleKey[settingsPane])}
         meta={topMeta}
         scrolled={scrolled}
-        right={settingsPane !== 'about' && settingsPane !== 'dictionary' ? <AutoSaveBadge /> : null}
+        right={
+          settingsPane !== 'about' && settingsPane !== 'dictionary' && settingsPane !== 'vault' ? (
+            <AutoSaveBadge />
+          ) : null
+        }
       />
 
       <div
@@ -78,6 +84,7 @@ export function Settings() {
             {settingsPane === 'stt' && <SpeechRecognitionPage />}
             {settingsPane === 'polish' && <PolishAndTranslatePage />}
             {settingsPane === 'dictionary' && <DictionaryPane />}
+            {settingsPane === 'vault' && <VaultPane />}
             {settingsPane === 'about' && <AboutPane />}
           </motion.div>
         </div>

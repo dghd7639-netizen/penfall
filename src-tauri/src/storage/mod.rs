@@ -402,6 +402,14 @@ pub struct AppConfig {
     pub cue_sound: String,
     /// System audio output behavior while recording: `mute`, `duck`, or `off`.
     pub recording_audio_behavior: String,
+    /// Enable voice-triggered accounts & passwords vault picker.
+    pub vault_enabled: bool,
+    /// Authentication gate before filling/revealing passwords: `none`, `session_5m`, or `always`.
+    pub vault_password_auth: String,
+    /// Additional user-configured voice triggers for account filling.
+    pub vault_account_triggers: Vec<String>,
+    /// Additional user-configured voice triggers for password filling.
+    pub vault_password_triggers: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -473,6 +481,11 @@ impl Default for AppConfig {
             cue_sound: crate::audio::cue::CuePreset::DEFAULT_ID.to_string(),
             recording_audio_behavior:
                 crate::audio::output_control::RecordingAudioBehavior::DEFAULT_ID.to_string(),
+            vault_enabled: true,
+            vault_password_auth: crate::vault::auth::VaultPasswordAuthPolicy::DEFAULT_ID
+                .to_string(),
+            vault_account_triggers: Vec::new(),
+            vault_password_triggers: Vec::new(),
         }
     }
 }
@@ -625,6 +638,30 @@ impl AppConfig {
         {
             self.recording_audio_behavior =
                 crate::audio::output_control::RecordingAudioBehavior::DEFAULT_ID.to_string();
+        }
+        if crate::vault::auth::VaultPasswordAuthPolicy::from_id(&self.vault_password_auth).is_none()
+        {
+            self.vault_password_auth =
+                crate::vault::auth::VaultPasswordAuthPolicy::DEFAULT_ID.to_string();
+        }
+        for list in [
+            &mut self.vault_account_triggers,
+            &mut self.vault_password_triggers,
+        ] {
+            let mut seen = HashSet::new();
+            list.retain_mut(|phrase| {
+                let trimmed = phrase.trim().to_string();
+                if trimmed.is_empty() || trimmed.chars().count() > 28 {
+                    return false;
+                }
+                let key = crate::vault::intent::normalize_trigger_phrase(&trimmed);
+                if key.is_empty() || !seen.insert(key) {
+                    return false;
+                }
+                *phrase = trimmed;
+                true
+            });
+            list.truncate(20);
         }
         if self.dictation_mouse_button != 0
             && !crate::mouse_hotkey::is_valid_button(self.dictation_mouse_button)
@@ -2308,6 +2345,34 @@ mod tests {
 
         let from_old_file: AppConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(from_old_file.recording_audio_behavior, "mute");
+    }
+
+    #[test]
+    fn vault_config_defaults_and_normalizes_auth_policy_and_triggers() {
+        let def = AppConfig::default();
+        assert!(def.vault_enabled);
+        assert_eq!(def.vault_password_auth, "none");
+        assert!(def.vault_account_triggers.is_empty());
+
+        let mut cfg = AppConfig {
+            vault_password_auth: "bogus".to_string(),
+            vault_account_triggers: vec![
+                " 邮箱 ".to_string(),
+                "".to_string(),
+                "邮箱！".to_string(),
+                "公司账号".to_string(),
+            ],
+            vault_password_triggers: vec!["芝麻开门".to_string()],
+            ..AppConfig::default()
+        };
+        cfg.normalize_values();
+        assert_eq!(cfg.vault_password_auth, "none");
+        assert_eq!(cfg.vault_account_triggers, vec!["邮箱", "公司账号"]);
+        assert_eq!(cfg.vault_password_triggers, vec!["芝麻开门"]);
+
+        let from_old: AppConfig = serde_json::from_str("{}").unwrap();
+        assert!(from_old.vault_enabled);
+        assert_eq!(from_old.vault_password_auth, "none");
     }
 
     use super::*;

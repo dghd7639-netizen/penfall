@@ -1449,6 +1449,12 @@ impl PipelineHandle {
         self.active_stt_session_id.fetch_add(1, Ordering::SeqCst);
         self.active_deadline_session_id.store(0, Ordering::SeqCst);
         crate::audio::output_control::end_recording_session();
+        if let Some(picker) = self
+            .app_handle
+            .try_state::<crate::vault::VaultPickerState>()
+        {
+            picker.dismiss(&self.app_handle, None);
+        }
 
         // Stop audio capture (closes channel → STT task terminates naturally)
         {
@@ -1545,6 +1551,12 @@ impl PipelineHandle {
             return Ok(());
         }
         self.set_state(PipelineState::Preparing);
+        if let Some(picker) = self
+            .app_handle
+            .try_state::<crate::vault::VaultPickerState>()
+        {
+            picker.dismiss(&self.app_handle, None);
+        }
         // Read where the cursor is before the user can move on; the cached
         // reading is up to a second old.
         *self
@@ -2731,6 +2743,26 @@ impl PipelineHandle {
             if let Some(control) = &stt_control {
                 self.clear_stt_session(control.id);
             }
+            return Ok(());
+        }
+
+        // Intercept voice triggers for the local accounts & passwords vault BEFORE
+        // LLM polish, history persistence, or correction learning.
+        if voice_mode == crate::voice_intent::VoiceMode::Dictate
+            && !selected_text_has_content(selected_text.as_deref())
+            && crate::vault::try_intercept_dictation(
+                &self.app_handle,
+                &raw_text,
+                &config,
+                &app_ctx.target_guard,
+                &app_ctx.profile.app_label,
+                &self.context_detector,
+            )
+        {
+            if let Some(control) = &stt_control {
+                self.clear_stt_session(control.id);
+            }
+            self.set_state(PipelineState::Idle);
             return Ok(());
         }
 

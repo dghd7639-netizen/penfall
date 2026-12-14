@@ -17,6 +17,7 @@ import { CapsuleContextMenu } from './CapsuleContextMenu'
 import { CapsuleAskRecording } from './CapsuleAskRecording'
 import { CapsuleAskThinking } from './CapsuleAskThinking'
 import { TranslateTargetMenu } from './TranslateTargetChip'
+import { VaultPickerPopover } from './VaultPickerPopover'
 
 const DRAG_THRESHOLD = 5
 // Rendered outside the keyed content so the fill keeps going across these states.
@@ -78,6 +79,7 @@ export function Capsule() {
   const hasError = pipelineError !== null
   const hasLearnedNotice = useAppStore((s) => s.learnedCorrections.length > 0)
   const hasRescue = useAppStore((s) => s.rescue !== null)
+  const hasVaultPicker = useAppStore((s) => s.vaultPicker !== null)
   const capsuleState = getCapsuleState(pipelineState, hasError, hasLearnedNotice, hasRescue)
   const capsuleShellSize = getCapsuleShellSize(capsuleState)
 
@@ -151,55 +153,63 @@ export function Capsule() {
       style={{ background: 'transparent' }}
       onContextMenu={handleContextMenu}
     >
-      {/* Persistent outer shell — jelly capsule */}
-      <motion.div
-        layout
-        transition={{ layout: { duration: 0.2, ease: [0.2, 0, 0, 1] } }}
-        className={`absolute left-3 rounded-full pointer-events-auto shrink-0 ${
-          capsuleState === 'error'
-            ? 'jelly-capsule-error text-white'
-            : capsuleState === 'idle'
-              ? 'jelly-capsule text-text-primary'
-              : 'jelly-capsule-active text-white'
-        }`}
-        style={capsuleShellSize}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-      >
-        {PROGRESS_STATES.has(capsuleState) && (
-          <CapsuleProgressFill done={capsuleState === 'outputting'} />
-        )}
-        <AnimatePresence mode="sync" initial={false}>
-          <motion.div
-            key={capsuleState}
-            className="absolute inset-0"
-            initial={{ opacity: 0, filter: 'blur(2px)' }}
-            animate={{ opacity: 1, filter: 'blur(0px)' }}
-            exit={{ opacity: 0, filter: 'blur(2px)' }}
-            transition={{ duration: 0.12, ease: [0.2, 0, 0, 1] }}
-          >
-            {capsuleState === 'idle' && <CapsuleIdle />}
-            {capsuleState === 'recording' && <CapsuleRecording />}
-            {capsuleState === 'transcribing' && <CapsuleProcessing />}
-            {capsuleState === 'polishing' && <CapsulePolishing />}
-            {capsuleState === 'outputting' && <CapsuleComplete />}
-            {capsuleState === 'ask_recording' && <CapsuleAskRecording />}
-            {capsuleState === 'ask_thinking' && <CapsuleAskThinking />}
-            {capsuleState === 'error' && <CapsuleError />}
-            {capsuleState === 'learned' && <CapsuleLearned />}
-            {capsuleState === 'rescue' && <CapsuleRescue />}
-          </motion.div>
-        </AnimatePresence>
-      </motion.div>
-
-      {/* Context menu appears to the right of capsule */}
-      {contextMenuOpen && contextMenuReady && (
-        <div className="ml-2">
-          <CapsuleContextMenu onClose={handleCloseMenu} />
+      {hasVaultPicker ? (
+        <div className="pl-3">
+          <VaultPickerPopover />
         </div>
+      ) : (
+        <>
+          {/* Persistent outer shell — jelly capsule */}
+          <motion.div
+            layout
+            transition={{ layout: { duration: 0.2, ease: [0.2, 0, 0, 1] } }}
+            className={`absolute left-3 rounded-full pointer-events-auto shrink-0 ${
+              capsuleState === 'error'
+                ? 'jelly-capsule-error text-white'
+                : capsuleState === 'idle'
+                  ? 'jelly-capsule text-text-primary'
+                  : 'jelly-capsule-active text-white'
+            }`}
+            style={capsuleShellSize}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+          >
+            {PROGRESS_STATES.has(capsuleState) && (
+              <CapsuleProgressFill done={capsuleState === 'outputting'} />
+            )}
+            <AnimatePresence mode="sync" initial={false}>
+              <motion.div
+                key={capsuleState}
+                className="absolute inset-0"
+                initial={{ opacity: 0, filter: 'blur(2px)' }}
+                animate={{ opacity: 1, filter: 'blur(0px)' }}
+                exit={{ opacity: 0, filter: 'blur(2px)' }}
+                transition={{ duration: 0.12, ease: [0.2, 0, 0, 1] }}
+              >
+                {capsuleState === 'idle' && <CapsuleIdle />}
+                {capsuleState === 'recording' && <CapsuleRecording />}
+                {capsuleState === 'transcribing' && <CapsuleProcessing />}
+                {capsuleState === 'polishing' && <CapsulePolishing />}
+                {capsuleState === 'outputting' && <CapsuleComplete />}
+                {capsuleState === 'ask_recording' && <CapsuleAskRecording />}
+                {capsuleState === 'ask_thinking' && <CapsuleAskThinking />}
+                {capsuleState === 'error' && <CapsuleError />}
+                {capsuleState === 'learned' && <CapsuleLearned />}
+                {capsuleState === 'rescue' && <CapsuleRescue />}
+              </motion.div>
+            </AnimatePresence>
+          </motion.div>
+
+          {/* Context menu appears to the right of capsule */}
+          {contextMenuOpen && contextMenuReady && (
+            <div className="ml-2">
+              <CapsuleContextMenu onClose={handleCloseMenu} />
+            </div>
+          )}
+          <TranslateTargetMenu />
+        </>
       )}
-      <TranslateTargetMenu />
     </div>
   )
 }

@@ -11,6 +11,7 @@ import type {
   LearnedCorrection,
   PipelineState,
   RecordingDeadlineSnapshot,
+  VaultPickerPayload,
   VoiceMode,
 } from '../stores/appStore'
 import { getCorrectionRules, getHistory } from '../lib/tauri'
@@ -131,6 +132,7 @@ export function useTauriEvents() {
         useAppStore.getState().setLearnedCorrections([])
         // The rescued text is still in History; a new run takes the capsule back.
         useAppStore.getState().setRescue(null)
+        useAppStore.getState().setVaultPicker(null)
       }
       if (state === 'preparing' || state === 'recording' || state === 'ask_recording') {
         const config = useAppStore.getState().config
@@ -222,6 +224,17 @@ export function useTauriEvents() {
       if (rescue?.audioRecovery) {
         setRescue(null)
       }
+    })
+    addListener<VaultPickerPayload>('vault:picker', (payload) => {
+      const store = useAppStore.getState()
+      store.setContextMenuOpen(false)
+      store.setTranslationTargetMenuOpen(false)
+      store.setRescue(null)
+      store.setPipelineError(null)
+      store.setVaultPicker(payload)
+    })
+    addListener<void>('vault:picker_closed', () => {
+      useAppStore.getState().setVaultPicker(null)
     })
     addListener<{ code: string; details?: string }>('pipeline:warning', (payload) => {
       const message = t(`errors.${payload.code}`, { details: payload.details ?? '' })

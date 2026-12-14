@@ -10,3 +10,4 @@ pub mod local_models;
 pub mod misc;
 pub mod stt;
 pub mod translation;
+pub mod vault;

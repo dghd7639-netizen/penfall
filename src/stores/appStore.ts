@@ -45,6 +45,9 @@ export type LlmProvider =
   | 'cloud'
 export type OutputMode = 'keyboard' | 'clipboard'
 export type RecordingAudioBehavior = 'mute' | 'duck' | 'off'
+export type VaultPasswordAuth = 'none' | 'session_5m' | 'always'
+export type VaultFieldKind = 'username' | 'password'
+export type VaultMatchReason = 'query' | 'recent_account' | 'current_app'
 export type PasteShortcut = 'ctrlV' | 'ctrlShiftV' | 'shiftInsert'
 export type WindowsSendInputNewlineMode = 'enter' | 'shiftEnter' | 'crlf'
 export type InsertionStrategy =
@@ -185,6 +188,36 @@ export interface DictationRescue {
   }
 }
 
+export interface VaultEntrySummary {
+  id: number
+  label: string
+  username: string
+  has_password: boolean
+  domain: string
+  aliases: string
+  pinned: boolean
+  last_used_at: string | null
+  updated_at: string
+}
+
+export interface VaultPickerItem {
+  id: number
+  label: string
+  username: string
+  has_password: boolean
+  domain: string
+  pinned: boolean
+  match_reason: VaultMatchReason | null
+}
+
+export interface VaultPickerPayload {
+  session_id: number
+  kind: VaultFieldKind
+  raw_text: string
+  query: string | null
+  items: VaultPickerItem[]
+}
+
 export interface CustomScene {
   id: string
   name: string
@@ -292,6 +325,14 @@ export interface AppConfig {
   cue_sound: string
   /** What to do with system output audio while recording: 'mute' | 'duck' | 'off'. */
   recording_audio_behavior: RecordingAudioBehavior
+  /** Enable voice-triggered local accounts & passwords picker. */
+  vault_enabled: boolean
+  /** Authentication gate for passwords: 'none' | 'session_5m' | 'always'. */
+  vault_password_auth: VaultPasswordAuth
+  /** Extra user-defined voice trigger phrases for accounts. */
+  vault_account_triggers: string[]
+  /** Extra user-defined voice trigger phrases for passwords. */
+  vault_password_triggers: string[]
 }
 
 export type TestStatus = 'idle' | 'testing' | 'success' | 'error'
@@ -353,6 +394,10 @@ interface AppState {
   // Text from a dictation that did not make it into the target app, kept for copying
   rescue: DictationRescue | null
   setRescue: (rescue: DictationRescue | null) => void
+
+  // Floating capsule picker for voice-triggered accounts & passwords
+  vaultPicker: VaultPickerPayload | null
+  setVaultPicker: (picker: VaultPickerPayload | null) => void
 
   // Latency of the most recent dictations, newest first (this session only)
   recentTimings: DictationTiming[]
@@ -864,6 +909,10 @@ const defaultConfig: AppConfig = {
   dictation_mouse_button: 0,
   cue_sound: 'water-drop',
   recording_audio_behavior: 'mute',
+  vault_enabled: true,
+  vault_password_auth: 'none',
+  vault_account_triggers: [],
+  vault_password_triggers: [],
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -958,6 +1007,8 @@ export const useAppStore = create<AppState>((set) => ({
   setContextMenuReady: (contextMenuReady) => set({ contextMenuReady }),
   translationTargetMenuOpen: false,
   setTranslationTargetMenuOpen: (translationTargetMenuOpen) => set({ translationTargetMenuOpen }),
+  vaultPicker: null,
+  setVaultPicker: (vaultPicker) => set({ vaultPicker }),
 
   resetRecording: () =>
     set({

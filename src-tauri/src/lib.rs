@@ -25,6 +25,7 @@ pub mod storage;
 pub mod stt;
 pub mod term_matcher;
 pub mod tray;
+pub mod vault;
 pub mod voice_intent;
 
 pub use hotkey::{default_ask_shortcut, default_shortcut, parse_hotkey};
@@ -1003,8 +1004,10 @@ pub fn run() {
             let config_manager = storage::ConfigManager::new(app_handle.clone());
             let history_store = storage::HistoryStore::new(db_path.clone())
                 .map_err(|e| anyhow::anyhow!("Failed to init history store: {}", e))?;
-            let dictionary_store = storage::DictionaryStore::new(db_path)
+            let dictionary_store = storage::DictionaryStore::new(db_path.clone())
                 .map_err(|e| anyhow::anyhow!("Failed to init dictionary store: {}", e))?;
+            let vault_store = vault::store::VaultStore::new(db_path)
+                .map_err(|e| anyhow::anyhow!("Failed to init vault store: {}", e))?;
 
             let shared_client = build_shared_http_client();
 
@@ -1031,6 +1034,8 @@ pub fn run() {
             app.manage(config_manager);
             app.manage(history_store);
             app.manage(dictionary_store);
+            app.manage(vault_store);
+            app.manage(vault::VaultPickerState::new());
             app.manage(app_mapping_store);
             app.manage(shared_client);
             app.manage(context_detector);
@@ -1367,6 +1372,14 @@ pub fn run() {
             commands::dictionary::add_correction_rule,
             commands::dictionary::update_correction_rule,
             commands::dictionary::remove_correction_rule,
+            commands::vault::list_vault_entries,
+            commands::vault::create_vault_entry,
+            commands::vault::update_vault_entry,
+            commands::vault::delete_vault_entry,
+            commands::vault::reveal_vault_password,
+            commands::vault::fill_vault_entry,
+            commands::vault::vault_type_raw_text,
+            commands::vault::dismiss_vault_picker,
             commands::dictionary::set_correction_rule_enabled,
             commands::dictionary::preview_dictionary_import,
             commands::dictionary::commit_dictionary_import,

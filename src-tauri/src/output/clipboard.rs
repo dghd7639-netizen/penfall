@@ -48,6 +48,8 @@ impl Default for ClipboardOutputOptions {
 
 pub struct ClipboardOutput {
     options: ClipboardOutputOptions,
+    #[cfg(target_os = "macos")]
+    concealed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,7 +81,21 @@ impl ClipboardOutput {
     }
 
     pub fn with_options(options: ClipboardOutputOptions) -> Self {
-        Self { options }
+        Self {
+            options,
+            #[cfg(target_os = "macos")]
+            concealed: false,
+        }
+    }
+
+    /// Creates a clipboard output that additionally marks the temporary macOS
+    /// pasteboard item with `org.nspasteboard.ConcealedType` (used for secrets).
+    #[cfg(target_os = "macos")]
+    pub fn with_concealed_options(options: ClipboardOutputOptions) -> Self {
+        Self {
+            options,
+            concealed: true,
+        }
     }
 }
 
@@ -395,15 +411,18 @@ impl TextOutput for ClipboardOutput {
     async fn type_text(&self, text: &str) -> Result<InsertResult, AppError> {
         let text = text.to_string();
         let options = self.options;
+        #[cfg(target_os = "macos")]
+        let concealed = self.concealed;
         tokio::task::spawn_blocking(move || -> Result<InsertResult, AppError> {
             #[cfg(target_os = "macos")]
             {
                 let will_restore = options.auto_paste && options.restore_after_paste;
                 let restore_context = if will_restore {
                     let (snapshot, pre_write_cc, written_cc) =
-                        super::macos_pasteboard::snapshot_and_write_text(&text, true).map_err(
-                            |e| AppError::Output(format!("Failed to set clipboard: {e}")),
-                        )?;
+                        super::macos_pasteboard::snapshot_and_write_text_with_options(
+                            &text, true, concealed,
+                        )
+                        .map_err(|e| AppError::Output(format!("Failed to set clipboard: {e}")))?;
                     Some((snapshot, pre_write_cc, written_cc))
                 } else {
                     super::macos_pasteboard::write_text(&text, false)

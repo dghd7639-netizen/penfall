@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 
 export type Route = 'home' | 'settings' | 'history' | 'upgrade' | 'account'
-export type SettingsPaneId = 'general' | 'stt' | 'polish' | 'dictionary' | 'about'
+export type SettingsPaneId = 'general' | 'stt' | 'polish' | 'dictionary' | 'vault' | 'about'
 
 export function parseHash(): Route {
   const hash = window.location.hash.replace('#/', '')
@@ -23,6 +23,8 @@ export function parseSettingsPane(hash: string = window.location.hash): Settings
       return 'polish'
     case 'dictionary':
       return 'dictionary'
+    case 'vault':
+      return 'vault'
     case 'about':
       return 'about'
     default:

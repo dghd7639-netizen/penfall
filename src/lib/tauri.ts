@@ -762,3 +762,67 @@ export async function cancelLocalModelDownload(model?: string): Promise<LocalMod
 export async function deleteLocalModel(model?: string): Promise<LocalModelState> {
   return invokeLocalModel('delete_local_model', model)
 }
+
+export interface CreateVaultEntryInput {
+  label: string
+  username: string
+  password?: string | null
+  domain: string
+  aliases: string
+  pinned: boolean
+}
+
+export interface UpdateVaultEntryInput {
+  id: number
+  label: string
+  username: string
+  /** Omit or pass null to preserve existing encrypted password; pass '' to clear. */
+  password?: string | null
+  domain: string
+  aliases: string
+  pinned: boolean
+}
+
+export async function listVaultEntries(): Promise<
+  import('../stores/appStore').VaultEntrySummary[]
+> {
+  return invoke('list_vault_entries')
+}
+
+export async function createVaultEntry(
+  input: CreateVaultEntryInput,
+): Promise<import('../stores/appStore').VaultEntrySummary> {
+  return invoke('create_vault_entry', { input })
+}
+
+export async function updateVaultEntry(
+  input: UpdateVaultEntryInput,
+): Promise<import('../stores/appStore').VaultEntrySummary> {
+  return invoke('update_vault_entry', { input })
+}
+
+export async function deleteVaultEntry(id: number): Promise<void> {
+  return invoke('delete_vault_entry', { id })
+}
+
+export async function revealVaultPassword(id: number): Promise<string | null> {
+  return invoke('reveal_vault_password', { id })
+}
+
+export async function fillVaultEntry(
+  sessionId: number,
+  entryId: number,
+  field: import('../stores/appStore').VaultFieldKind,
+): Promise<void> {
+  return invoke('fill_vault_entry', {
+    input: { session_id: sessionId, entry_id: entryId, field },
+  })
+}
+
+export async function vaultTypeRawText(sessionId: number): Promise<void> {
+  return invoke('vault_type_raw_text', { sessionId })
+}
+
+export async function dismissVaultPicker(sessionId?: number): Promise<void> {
+  return invoke('dismiss_vault_picker', { sessionId: sessionId ?? null })
+}
