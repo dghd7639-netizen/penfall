@@ -63,6 +63,49 @@ fn copy_selected_text_to_clipboard() -> bool {
     pressed
 }
 
+#[cfg(target_os = "macos")]
+pub fn capture_selected_text() -> Option<String> {
+    use crate::output::macos_pasteboard;
+
+    // If a recent clipboard paste is still waiting to restore the user's original
+    // pasteboard, flush it first so we snapshot the user's real content instead.
+    crate::output::clipboard::restore_pending_clipboard_now();
+
+    let sentinel = clipboard_copy_sentinel();
+    let (backup_snapshot, _pre_cc, sentinel_cc) =
+        macos_pasteboard::snapshot_and_write_text(&sentinel, true).ok()?;
+
+    if !copy_selected_text_to_clipboard() {
+        tracing::debug!("Selected text copy shortcut could not be sent");
+    }
+
+    std::thread::sleep(std::time::Duration::from_millis(CLIPBOARD_COPY_SETTLE_MS));
+
+    let changed = macos_pasteboard::current_change_count().ok() != Some(sentinel_cc);
+    let selected = if changed {
+        macos_pasteboard::read_plain_text()
+    } else {
+        None
+    };
+
+    if let Err(error) = macos_pasteboard::restore_snapshot(&backup_snapshot) {
+        tracing::warn!("Failed to restore macOS pasteboard after selected-text capture: {error}");
+    }
+
+    tracing::info!(
+        "Selected text capture: backup_items={}, selected_len={}",
+        backup_snapshot.items.len(),
+        selected.as_deref().map(|s| s.len()).unwrap_or(0)
+    );
+
+    let result = selected_text_from_clipboard_result(selected, &sentinel);
+    if result.is_none() {
+        tracing::debug!("Selected text capture did not produce fresh clipboard text");
+    }
+    result
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn capture_selected_text() -> Option<String> {
     let mut clipboard = arboard::Clipboard::new().ok()?;
     let backup = clipboard.get_text().ok();

@@ -844,6 +844,34 @@ fn probe_microphone_input() -> ProbeResult {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn probe_clipboard_write_restore() -> ProbeResult {
+    use crate::output::macos_pasteboard;
+
+    crate::output::clipboard::restore_pending_clipboard_now();
+    let sentinel = format!(
+        "opentypeless-diagnostic-{}",
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+    );
+    let (snapshot, _pre_cc, _written_cc) =
+        match macos_pasteboard::snapshot_and_write_text(&sentinel, true) {
+            Ok(result) => result,
+            Err(error) => return ProbeResult::err(format!("Clipboard write failed: {error}")),
+        };
+
+    let read_back = macos_pasteboard::read_plain_text().unwrap_or_default();
+    if let Err(error) = macos_pasteboard::restore_snapshot(&snapshot) {
+        return ProbeResult::err(format!("Clipboard restore failed: {error}"));
+    }
+
+    if read_back == sentinel {
+        ProbeResult::ok("Clipboard write and lossless restore succeeded")
+    } else {
+        ProbeResult::err("Clipboard write verification failed")
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 fn probe_clipboard_write_restore() -> ProbeResult {
     let mut clipboard = match arboard::Clipboard::new() {
         Ok(clipboard) => clipboard,

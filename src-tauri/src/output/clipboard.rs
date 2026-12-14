@@ -53,10 +53,18 @@ pub struct ClipboardOutput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipboardRestoreScope {
     TextOnly,
+    FullPasteboard,
 }
 
 pub fn clipboard_restore_scope() -> ClipboardRestoreScope {
-    ClipboardRestoreScope::TextOnly
+    #[cfg(target_os = "macos")]
+    {
+        ClipboardRestoreScope::FullPasteboard
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        ClipboardRestoreScope::TextOnly
+    }
 }
 
 impl Default for ClipboardOutput {
@@ -80,12 +88,14 @@ fn should_auto_paste_after_clipboard(session_type: &str) -> bool {
     !session_type.eq_ignore_ascii_case("wayland")
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ClipboardRestoreDecision {
     Restore(String),
     KeepOutput,
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 fn clipboard_restore_decision(
     restore_enabled: bool,
     paste_succeeded: bool,
@@ -116,15 +126,118 @@ fn clipboard_insert_result(paste_succeeded: bool, inserted_text: &str) -> Insert
     }
 }
 
+static NEXT_CLIPBOARD_RESTORE_ID: AtomicU64 = AtomicU64::new(1);
+
+#[cfg(target_os = "macos")]
+#[derive(Debug)]
+struct PendingMacClipboardRestore {
+    latest_restore_id: u64,
+    original_snapshot: super::macos_pasteboard::PasteboardSnapshot,
+    written_change_count: isize,
+}
+
+#[cfg(target_os = "macos")]
+static PENDING_MAC_CLIPBOARD_RESTORE: Mutex<Option<PendingMacClipboardRestore>> = Mutex::new(None);
+
+#[cfg(target_os = "macos")]
+fn resolve_mac_restore_batch(
+    pending: &mut Option<PendingMacClipboardRestore>,
+    restore_id: u64,
+    previous_snapshot: super::macos_pasteboard::PasteboardSnapshot,
+    pre_write_change_count: isize,
+    written_change_count: isize,
+) {
+    let original = match pending.as_ref() {
+        Some(batch) if batch.written_change_count == pre_write_change_count => {
+            batch.original_snapshot.clone()
+        }
+        _ => previous_snapshot,
+    };
+    *pending = Some(PendingMacClipboardRestore {
+        latest_restore_id: restore_id,
+        original_snapshot: original,
+        written_change_count,
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn schedule_mac_clipboard_restore(
+    previous_snapshot: super::macos_pasteboard::PasteboardSnapshot,
+    pre_write_change_count: isize,
+    written_change_count: isize,
+) {
+    let restore_id = NEXT_CLIPBOARD_RESTORE_ID.fetch_add(1, Ordering::SeqCst);
+    {
+        let mut pending = PENDING_MAC_CLIPBOARD_RESTORE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        resolve_mac_restore_batch(
+            &mut pending,
+            restore_id,
+            previous_snapshot,
+            pre_write_change_count,
+            written_change_count,
+        );
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(CLIPBOARD_RESTORE_DELAY_MS));
+        restore_mac_clipboard_if_safe(restore_id, written_change_count);
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn restore_mac_clipboard_if_safe(restore_id: u64, written_change_count: isize) {
+    let snapshot = {
+        let mut pending = PENDING_MAC_CLIPBOARD_RESTORE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        match pending.as_ref() {
+            Some(batch) if batch.latest_restore_id == restore_id => {
+                pending.take().map(|b| b.original_snapshot)
+            }
+            _ => None,
+        }
+    };
+    let Some(snapshot) = snapshot else {
+        return;
+    };
+    if let Err(error) =
+        super::macos_pasteboard::restore_snapshot_if_unchanged(&snapshot, written_change_count)
+    {
+        tracing::warn!("Failed to restore previous macOS pasteboard: {error}");
+    }
+}
+
+/// Immediately flushes any pending macOS clipboard restore (if the user has not
+/// modified the clipboard since our paste) before another clipboard operation
+/// such as selected-text capture snapshots the pasteboard.
+#[cfg(target_os = "macos")]
+pub(crate) fn restore_pending_clipboard_now() {
+    let pending = PENDING_MAC_CLIPBOARD_RESTORE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    if let Some(batch) = pending {
+        if let Err(error) = super::macos_pasteboard::restore_snapshot_if_unchanged(
+            &batch.original_snapshot,
+            batch.written_change_count,
+        ) {
+            tracing::warn!("Failed to flush pending macOS clipboard restore: {error}");
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 #[derive(Debug)]
 struct PendingClipboardRestore {
     latest_restore_id: u64,
     original_text: Option<String>,
 }
 
-static NEXT_CLIPBOARD_RESTORE_ID: AtomicU64 = AtomicU64::new(1);
+#[cfg(not(target_os = "macos"))]
 static PENDING_CLIPBOARD_RESTORE: Mutex<Option<PendingClipboardRestore>> = Mutex::new(None);
 
+#[cfg(not(target_os = "macos"))]
 fn schedule_clipboard_restore(inserted_text: String, previous_text: Option<String>) {
     let (restore_id, original_text) = remember_pending_clipboard_restore(previous_text);
     std::thread::spawn(move || {
@@ -133,6 +246,7 @@ fn schedule_clipboard_restore(inserted_text: String, previous_text: Option<Strin
     });
 }
 
+#[cfg(not(target_os = "macos"))]
 fn remember_pending_clipboard_restore(previous_text: Option<String>) -> (u64, Option<String>) {
     let restore_id = NEXT_CLIPBOARD_RESTORE_ID.fetch_add(1, Ordering::SeqCst);
     let original_text = {
@@ -152,6 +266,7 @@ fn remember_pending_clipboard_restore(previous_text: Option<String>) -> (u64, Op
     (restore_id, original_text)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn is_latest_clipboard_restore(restore_id: u64) -> bool {
     matches!(
         PENDING_CLIPBOARD_RESTORE
@@ -162,6 +277,7 @@ fn is_latest_clipboard_restore(restore_id: u64) -> bool {
     )
 }
 
+#[cfg(not(target_os = "macos"))]
 fn clear_pending_clipboard_restore(restore_id: u64) {
     let mut pending = PENDING_CLIPBOARD_RESTORE
         .lock()
@@ -171,6 +287,7 @@ fn clear_pending_clipboard_restore(restore_id: u64) {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn restore_clipboard_if_safe(
     inserted_text: String,
     original_text: Option<String>,
@@ -279,41 +396,84 @@ impl TextOutput for ClipboardOutput {
         let text = text.to_string();
         let options = self.options;
         tokio::task::spawn_blocking(move || -> Result<InsertResult, AppError> {
-            let mut clipboard = arboard::Clipboard::new()
-                .map_err(|e| AppError::Output(format!("Failed to access clipboard: {}", e)))?;
-            let previous_text = clipboard.get_text().ok();
+            #[cfg(target_os = "macos")]
+            {
+                let will_restore = options.auto_paste && options.restore_after_paste;
+                let restore_context = if will_restore {
+                    let (snapshot, pre_write_cc, written_cc) =
+                        super::macos_pasteboard::snapshot_and_write_text(&text, true).map_err(
+                            |e| AppError::Output(format!("Failed to set clipboard: {e}")),
+                        )?;
+                    Some((snapshot, pre_write_cc, written_cc))
+                } else {
+                    super::macos_pasteboard::write_text(&text, false)
+                        .map_err(|e| AppError::Output(format!("Failed to set clipboard: {e}")))?;
+                    None
+                };
 
-            clipboard
-                .set_text(&text)
-                .map_err(|e| AppError::Output(format!("Failed to set clipboard: {}", e)))?;
+                if !options.auto_paste {
+                    return Ok(InsertResult::copied_fallback(
+                        InsertionStrategy::ClipboardCopyOnly,
+                        text.chars().count(),
+                    ));
+                }
 
-            if !options.auto_paste {
-                return Ok(InsertResult::copied_fallback(
-                    InsertionStrategy::ClipboardCopyOnly,
-                    text.chars().count(),
-                ));
+                std::thread::sleep(std::time::Duration::from_millis(CLIPBOARD_SETTLE_MS));
+
+                if let Err(error) = simulate_paste(options.paste_shortcut) {
+                    tracing::warn!(
+                        "Clipboard paste failed; leaving output text on clipboard: {error}"
+                    );
+                    return Ok(clipboard_insert_result(false, &text));
+                }
+
+                if let Some((previous_snapshot, pre_write_cc, written_cc)) = restore_context {
+                    schedule_mac_clipboard_restore(previous_snapshot, pre_write_cc, written_cc);
+                }
+
+                Ok(clipboard_insert_result(true, &text))
             }
 
-            std::thread::sleep(std::time::Duration::from_millis(CLIPBOARD_SETTLE_MS));
+            #[cfg(not(target_os = "macos"))]
+            {
+                let mut clipboard = arboard::Clipboard::new()
+                    .map_err(|e| AppError::Output(format!("Failed to access clipboard: {}", e)))?;
+                let previous_text = clipboard.get_text().ok();
 
-            #[cfg(target_os = "linux")]
-            if !should_auto_paste_after_clipboard(&crate::platform::current_session_type()) {
-                return Ok(InsertResult::copied_fallback(
-                    InsertionStrategy::ClipboardCopyOnly,
-                    text.chars().count(),
-                ));
+                clipboard
+                    .set_text(&text)
+                    .map_err(|e| AppError::Output(format!("Failed to set clipboard: {}", e)))?;
+
+                if !options.auto_paste {
+                    return Ok(InsertResult::copied_fallback(
+                        InsertionStrategy::ClipboardCopyOnly,
+                        text.chars().count(),
+                    ));
+                }
+
+                std::thread::sleep(std::time::Duration::from_millis(CLIPBOARD_SETTLE_MS));
+
+                #[cfg(target_os = "linux")]
+                if !should_auto_paste_after_clipboard(&crate::platform::current_session_type()) {
+                    return Ok(InsertResult::copied_fallback(
+                        InsertionStrategy::ClipboardCopyOnly,
+                        text.chars().count(),
+                    ));
+                }
+
+                if let Err(error) = simulate_paste(options.paste_shortcut) {
+                    tracing::warn!(
+                        "Clipboard paste failed; leaving output text on clipboard: {error}"
+                    );
+                    return Ok(clipboard_insert_result(false, &text));
+                }
+
+                if options.restore_after_paste {
+                    schedule_clipboard_restore(text.clone(), previous_text);
+                }
+
+                Ok(clipboard_insert_result(true, &text))
             }
-
-            if let Err(error) = simulate_paste(options.paste_shortcut) {
-                tracing::warn!("Clipboard paste failed; leaving output text on clipboard: {error}");
-                return Ok(clipboard_insert_result(false, &text));
-            }
-
-            if options.restore_after_paste {
-                schedule_clipboard_restore(text.clone(), previous_text);
-            }
-
-            Ok(clipboard_insert_result(true, &text))
         })
         .await
         .map_err(|e| AppError::Output(format!("Spawn blocking error: {}", e)))?
@@ -410,7 +570,55 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_restore_scope_is_text_only() {
+    fn clipboard_restore_scope_matches_platform_capability() {
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            clipboard_restore_scope(),
+            ClipboardRestoreScope::FullPasteboard
+        );
+        #[cfg(not(target_os = "macos"))]
         assert_eq!(clipboard_restore_scope(), ClipboardRestoreScope::TextOnly);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_restore_batch_preserves_original_snapshot_across_rapid_pastes_unless_user_copied() {
+        use super::super::macos_pasteboard::{PasteboardItemData, PasteboardSnapshot};
+
+        let user_png = PasteboardSnapshot {
+            items: vec![PasteboardItemData {
+                representations: vec![("public.png".to_string(), vec![1, 2, 3])],
+            }],
+            had_items: true,
+        };
+        let dictation_1 = PasteboardSnapshot {
+            items: vec![PasteboardItemData {
+                representations: vec![("public.utf8-plain-text".to_string(), b"first".to_vec())],
+            }],
+            had_items: true,
+        };
+        let user_new_copy = PasteboardSnapshot {
+            items: vec![PasteboardItemData {
+                representations: vec![("public.png".to_string(), vec![9, 9, 9])],
+            }],
+            had_items: true,
+        };
+
+        let mut pending = None;
+        // Paste 1: saves user's PNG, writes text -> changeCount 11
+        resolve_mac_restore_batch(&mut pending, 1, user_png.clone(), 10, 11);
+        assert_eq!(pending.as_ref().unwrap().original_snapshot, user_png);
+
+        // Paste 2 right after (changeCount still 11): must keep user's original PNG!
+        resolve_mac_restore_batch(&mut pending, 2, dictation_1, 11, 12);
+        assert_eq!(pending.as_ref().unwrap().latest_restore_id, 2);
+        assert_eq!(pending.as_ref().unwrap().original_snapshot, user_png);
+        assert_eq!(pending.as_ref().unwrap().written_change_count, 12);
+
+        // User copies a brand new image (changeCount jumps to 13) before Paste 3:
+        resolve_mac_restore_batch(&mut pending, 3, user_new_copy.clone(), 13, 14);
+        assert_eq!(pending.as_ref().unwrap().latest_restore_id, 3);
+        assert_eq!(pending.as_ref().unwrap().original_snapshot, user_new_copy);
+        assert_eq!(pending.as_ref().unwrap().written_change_count, 14);
     }
 }

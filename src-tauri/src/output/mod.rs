@@ -1,5 +1,7 @@
 pub mod clipboard;
 pub mod keyboard;
+#[cfg(target_os = "macos")]
+pub(crate) mod macos_pasteboard;
 pub mod windows_modifier_guard;
 pub mod windows_sendinput;
 
