@@ -21,9 +21,9 @@ export function CapsulePolishing() {
   }
 
   return (
-    <motion.div className="relative z-10 flex items-center gap-2 h-9 px-3 pb-[2px]">
+    <motion.div className="relative z-10 flex items-center gap-2 h-9 px-3">
       <CapsuleWorkIndicator tone="thinking" />
-      <p className="text-[11.5px] text-white/95 font-medium leading-snug truncate flex-1 min-w-0">
+      <p className="text-[11.5px] text-white/90 font-medium leading-snug truncate flex-1 min-w-0">
         {t('capsule.thinking')}
       </p>
       <button
