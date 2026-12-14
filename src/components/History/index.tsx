@@ -11,6 +11,7 @@ import {
 import { toast } from '../toast-service'
 import { FOCUS_SEARCH_EVENT } from '../MainLayout'
 import { UnifiedTopBar } from '../Settings/shared/SettingPrimitives'
+import { SelectMenu } from '../Settings/shared/SelectMenu'
 import { AppContextMeta } from './AppContextMeta'
 import { CreateCorrectionDialog } from './CreateCorrectionDialog'
 
@@ -23,6 +24,7 @@ export function History() {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<HistoryFilter>('all')
+  const [appFilter, setAppFilter] = useState<string>('all')
   const [scrolled, setScrolled] = useState(false)
   const [copiedId, setCopiedId] = useState<number | null>(null)
   const [menuEntryId, setMenuEntryId] = useState<number | null>(null)
@@ -74,8 +76,31 @@ export function History() {
     return { all: history.length, polished, issues }
   }, [history])
 
+  const distinctApps = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const entry of history) {
+      const label = entry.context_label.trim()
+      if (!label) continue
+      counts.set(label, (counts.get(label) ?? 0) + 1)
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([label, count]) => ({ label, count }))
+  }, [history])
+
+  const effectiveAppFilter = useMemo(
+    () =>
+      appFilter === 'all' || distinctApps.some((item) => item.label === appFilter)
+        ? appFilter
+        : 'all',
+    [appFilter, distinctApps],
+  )
+
   const filtered = useMemo(() => {
     const byFilter = history.filter((entry) => {
+      if (effectiveAppFilter !== 'all' && entry.context_label !== effectiveAppFilter) {
+        return false
+      }
       if (filter === 'polished') {
         return entry.raw_text.trim() !== '' && entry.raw_text !== entry.polished_text
       }
@@ -92,7 +117,7 @@ export function History() {
         h.raw_text.toLocaleLowerCase().includes(q) ||
         h.context_label.toLocaleLowerCase().includes(q),
     )
-  }, [filter, history, search])
+  }, [effectiveAppFilter, filter, history, search])
 
   const handleDeleteEntry = async (id: number) => {
     const previous = useAppStore.getState().history
@@ -207,41 +232,60 @@ export function History() {
       >
         <div className="max-w-[580px] mx-auto px-6 pt-4 pb-6 space-y-3">
           {history.length > 0 && (
-            <div
-              role="tablist"
-              aria-label={t('history.filterLabel')}
-              className="flex items-center gap-1.5"
-            >
-              {(
-                [
-                  { id: 'all', label: t('history.filterAll'), count: filterCounts.all },
-                  {
-                    id: 'polished',
-                    label: t('history.filterPolished'),
-                    count: filterCounts.polished,
-                  },
-                  { id: 'issues', label: t('history.filterIssues'), count: filterCounts.issues },
-                ] as const
-              ).map((tab) => {
-                const active = filter === tab.id
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setFilter(tab.id)}
-                    className={`inline-flex items-center gap-1.5 h-[26px] rounded-[7px] border-none px-2.5 text-[12px] cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-[var(--color-sidebar-active)] text-text-primary font-medium'
-                        : 'bg-transparent text-text-secondary hover:bg-[var(--color-row-hover)] hover:text-text-primary'
-                    }`}
-                  >
-                    <span>{tab.label}</span>
-                    <span className="text-[11px] text-text-tertiary tabular-nums">{tab.count}</span>
-                  </button>
-                )
-              })}
+            <div className="flex items-center justify-between gap-2">
+              <div
+                role="tablist"
+                aria-label={t('history.filterLabel')}
+                className="flex items-center gap-1.5"
+              >
+                {(
+                  [
+                    { id: 'all', label: t('history.filterAll'), count: filterCounts.all },
+                    {
+                      id: 'polished',
+                      label: t('history.filterPolished'),
+                      count: filterCounts.polished,
+                    },
+                    { id: 'issues', label: t('history.filterIssues'), count: filterCounts.issues },
+                  ] as const
+                ).map((tab) => {
+                  const active = filter === tab.id
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setFilter(tab.id)}
+                      className={`inline-flex items-center gap-1.5 h-[26px] rounded-[7px] border-none px-2.5 text-[12px] cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[var(--color-sidebar-active)] text-text-primary font-medium'
+                          : 'bg-transparent text-text-secondary hover:bg-[var(--color-row-hover)] hover:text-text-primary'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span className="text-[11px] text-text-tertiary tabular-nums">
+                        {tab.count}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+              {distinctApps.length > 1 && (
+                <SelectMenu
+                  ariaLabel={t('history.filterByApp')}
+                  value={effectiveAppFilter}
+                  onChange={setAppFilter}
+                  align="right"
+                  options={[
+                    { value: 'all', label: t('history.allApps') },
+                    ...distinctApps.map((app) => ({
+                      value: app.label,
+                      label: `${app.label} (${app.count})`,
+                    })),
+                  ]}
+                />
+              )}
             </div>
           )}
           {confirmingClear && history.length > 0 && (
@@ -272,7 +316,7 @@ export function History() {
           {filtered.length === 0 ? (
             <div className="py-16 px-4 text-center">
               <p className="text-text-tertiary text-[12.5px]">
-                {search || filter !== 'all' ? (
+                {search || filter !== 'all' || effectiveAppFilter !== 'all' ? (
                   t('history.noResults')
                 ) : (
                   <>

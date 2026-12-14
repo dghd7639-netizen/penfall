@@ -99,7 +99,8 @@
     "output_streaming_partial": "Потоковая вставка остановилась раньше времени. Вставленный текст сохранен. {{details}}",
     "llm_failed": "ИИ-обработка не удалась. Вместо нее выведен исходный текст. {{details}}",
     "llm_quota_exceeded": "Квота облачного ИИ исчерпана. Обновитесь до Pro или переключитесь в режим BYOK.",
-    "output_wayland_clipboard_copy_only": "Copied to clipboard. Paste manually on Wayland."
+    "output_wayland_clipboard_copy_only": "Copied to clipboard. Paste manually on Wayland.",
+    "stt_local_fallback": "Облачное распознавание недоступно — автоматический переход на локальную модель"
   },
   "cloudRecovery": {
     "title": "Penfall Cloud временно недоступен",
@@ -338,7 +339,10 @@
     "rescueCopied": "Скопировано, можно вставить",
     "rescueCopyFailed": "Не удалось скопировать",
     "rescueDismiss": "Закрыть",
-    "rescueHint": "Этот текст не удалось ввести на прежнее место; скопируйте и вставьте его сами"
+    "rescueHint": "Этот текст не удалось ввести на прежнее место; скопируйте и вставьте его сами",
+    "rescueAudioSaved": "Аудио сохранено · {{seconds}}с",
+    "rescueRetry": "Повторить",
+    "rescueAudioHint": "Распознавание не удалось, но запись сохранена — нажмите «Повторить»"
   },
   "settings": {
     "title": "Настройки",
@@ -811,7 +815,9 @@
     "filterPolished": "С редактурой",
     "filterIssues": "Ошибки",
     "deleteEntry": "Удалить запись",
-    "failedToDeleteEntry": "Не удалось удалить запись"
+    "failedToDeleteEntry": "Не удалось удалить запись",
+    "allApps": "Все приложения",
+    "filterByApp": "Фильтр по приложению"
   },
   "upgrade": {
     "title": "Обновить",

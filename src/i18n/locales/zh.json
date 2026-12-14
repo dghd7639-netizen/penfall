@@ -99,7 +99,8 @@
     "output_streaming_partial": "流式插入提前停止，已保留插入的文本。{{details}}",
     "llm_failed": "AI 润色失败，已改为输出原始文本。{{details}}",
     "llm_quota_exceeded": "云端 AI 额度已用完。请升级到 Pro 或切换到 BYOK 模式。",
-    "output_wayland_clipboard_copy_only": "已复制到剪贴板。Wayland 下需要手动粘贴。"
+    "output_wayland_clipboard_copy_only": "已复制到剪贴板。Wayland 下需要手动粘贴。",
+    "stt_local_fallback": "云端识别异常，已自动切换本地模型完成转写"
   },
   "cloudRecovery": {
     "title": "Penfall 云服务暂时不可用",
@@ -338,7 +339,10 @@
     "rescueCopied": "已复制，可以粘贴了",
     "rescueCopyFailed": "复制失败",
     "rescueDismiss": "关闭",
-    "rescueHint": "这段文字没能输入到原来的位置，点「复制」后自己粘贴"
+    "rescueHint": "这段文字没能输入到原来的位置，点「复制」后自己粘贴",
+    "rescueAudioSaved": "录音已保留 · {{seconds}}s",
+    "rescueRetry": "重试识别",
+    "rescueAudioHint": "识别失败，但这段录音已暂时保留，点「重试识别」即可重新转写"
   },
   "settings": {
     "title": "设置",
@@ -811,7 +815,9 @@
     "filterPolished": "含润色",
     "filterIssues": "异常",
     "deleteEntry": "删除此条",
-    "failedToDeleteEntry": "删除记录失败"
+    "failedToDeleteEntry": "删除记录失败",
+    "allApps": "全部应用",
+    "filterByApp": "按应用筛选"
   },
   "upgrade": {
     "title": "升级",

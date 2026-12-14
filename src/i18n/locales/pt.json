@@ -99,7 +99,8 @@
     "output_streaming_partial": "A inserção por streaming parou antes do fim. O texto inserido foi mantido. {{details}}",
     "llm_failed": "O polimento por IA falhou. O texto original foi gerado em vez disso. {{details}}",
     "llm_quota_exceeded": "A cota de IA na nuvem acabou. Atualize para Pro ou mude para o modo BYOK.",
-    "output_wayland_clipboard_copy_only": "Copied to clipboard. Paste manually on Wayland."
+    "output_wayland_clipboard_copy_only": "Copied to clipboard. Paste manually on Wayland.",
+    "stt_local_fallback": "Reconhecimento na nuvem indisponível — alternado automaticamente para o modelo local"
   },
   "cloudRecovery": {
     "title": "O Penfall Cloud está temporariamente indisponível",
@@ -338,7 +339,10 @@
     "rescueCopied": "Copiado, pronto para colar",
     "rescueCopyFailed": "Falha ao copiar",
     "rescueDismiss": "Fechar",
-    "rescueHint": "Este texto não pôde ser digitado onde você estava; copie e cole você mesmo"
+    "rescueHint": "Este texto não pôde ser digitado onde você estava; copie e cole você mesmo",
+    "rescueAudioSaved": "Áudio salvo · {{seconds}}s",
+    "rescueRetry": "Tentar novamente",
+    "rescueAudioHint": "O reconhecimento falhou, mas o áudio foi mantido — clique para tentar novamente"
   },
   "settings": {
     "title": "Configurações",
@@ -811,7 +815,9 @@
     "filterPolished": "Polido",
     "filterIssues": "Problemas",
     "deleteEntry": "Excluir entrada",
-    "failedToDeleteEntry": "Falha ao excluir entrada"
+    "failedToDeleteEntry": "Falha ao excluir entrada",
+    "allApps": "Todos os apps",
+    "filterByApp": "Filtrar por app"
   },
   "upgrade": {
     "title": "Atualizar",

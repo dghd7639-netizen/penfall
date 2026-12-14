@@ -99,7 +99,8 @@
     "output_streaming_partial": "Streaming-Einfügen wurde vorzeitig beendet. Der eingefügte Text wurde beibehalten. {{details}}",
     "llm_failed": "Die KI-Glättung ist fehlgeschlagen. Stattdessen wurde der Originaltext ausgegeben. {{details}}",
     "llm_quota_exceeded": "Das Cloud-KI-Kontingent ist aufgebraucht. Wechseln Sie zu Pro oder in den BYOK-Modus.",
-    "output_wayland_clipboard_copy_only": "Copied to clipboard. Paste manually on Wayland."
+    "output_wayland_clipboard_copy_only": "Copied to clipboard. Paste manually on Wayland.",
+    "stt_local_fallback": "Cloud-Spracherkennung nicht verfügbar – automatisch auf lokales Modell gewechselt"
   },
   "cloudRecovery": {
     "title": "Penfall Cloud ist vorübergehend nicht verfügbar",
@@ -338,7 +339,10 @@
     "rescueCopied": "Kopiert – bereit zum Einfügen",
     "rescueCopyFailed": "Kopieren fehlgeschlagen",
     "rescueDismiss": "Schließen",
-    "rescueHint": "Dieser Text konnte nicht eingegeben werden; kopiere ihn und füge ihn selbst ein"
+    "rescueHint": "Dieser Text konnte nicht eingegeben werden; kopiere ihn und füge ihn selbst ein",
+    "rescueAudioSaved": "Audio gesichert · {{seconds}}s",
+    "rescueRetry": "Erneut",
+    "rescueAudioHint": "Erkennung fehlgeschlagen, Aufnahme bleibt zwischengespeichert – zum Wiederholen klicken"
   },
   "settings": {
     "title": "Einstellungen",
@@ -811,7 +815,9 @@
     "filterPolished": "Überarbeitet",
     "filterIssues": "Probleme",
     "deleteEntry": "Eintrag löschen",
-    "failedToDeleteEntry": "Eintrag konnte nicht gelöscht werden"
+    "failedToDeleteEntry": "Eintrag konnte nicht gelöscht werden",
+    "allApps": "Alle Apps",
+    "filterByApp": "Nach App filtern"
   },
   "upgrade": {
     "title": "Upgrade",

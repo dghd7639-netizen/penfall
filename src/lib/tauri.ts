@@ -25,6 +25,14 @@ export async function abortRecording(): Promise<void> {
   return invoke('abort_recording')
 }
 
+export async function retryLastAudio(useLocal = false): Promise<void> {
+  return invoke('retry_last_audio', { useLocal })
+}
+
+export async function dismissLastAudio(): Promise<void> {
+  return invoke('dismiss_last_audio')
+}
+
 export async function setActiveTranslationTarget(code: string): Promise<TranslationConfig> {
   return invoke('set_active_translation_target', { code })
 }

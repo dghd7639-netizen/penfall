@@ -99,7 +99,8 @@
     "output_streaming_partial": "L'inserimento in streaming si è interrotto in anticipo. Il testo inserito è stato mantenuto. {{details}}",
     "llm_failed": "La rifinitura con IA non è riuscita. È stato generato il testo originale. {{details}}",
     "llm_quota_exceeded": "La quota IA cloud è esaurita. Passa a Pro o usa la modalità BYOK.",
-    "output_wayland_clipboard_copy_only": "Copied to clipboard. Paste manually on Wayland."
+    "output_wayland_clipboard_copy_only": "Copied to clipboard. Paste manually on Wayland.",
+    "stt_local_fallback": "Riconoscimento vocale cloud non disponibile: passaggio automatico al modello locale"
   },
   "cloudRecovery": {
     "title": "Penfall Cloud è temporaneamente non disponibile",
@@ -338,7 +339,10 @@
     "rescueCopied": "Copiato, pronto da incollare",
     "rescueCopyFailed": "Copia non riuscita",
     "rescueDismiss": "Chiudi",
-    "rescueHint": "Questo testo non è stato inserito dove eri; copialo e incollalo tu"
+    "rescueHint": "Questo testo non è stato inserito dove eri; copialo e incollalo tu",
+    "rescueAudioSaved": "Audio salvato · {{seconds}}s",
+    "rescueRetry": "Riprova",
+    "rescueAudioHint": "Riconoscimento fallito, ma l'audio è stato conservato: clicca Riprova"
   },
   "settings": {
     "title": "Impostazioni",
@@ -811,7 +815,9 @@
     "filterPolished": "Rifiniti",
     "filterIssues": "Problemi",
     "deleteEntry": "Elimina voce",
-    "failedToDeleteEntry": "Impossibile eliminare la voce"
+    "failedToDeleteEntry": "Impossibile eliminare la voce",
+    "allApps": "Tutte le app",
+    "filterByApp": "Filtra per app"
   },
   "upgrade": {
     "title": "Aggiorna",

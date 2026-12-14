@@ -445,6 +445,28 @@ mod macos {
                 .ok()
                 .map(LocalModelManager::model_dir)
         }
+        /// Returns `(model_id, model_dir)` for a downloaded, ready local model to use as an
+        /// automatic fallback when a cloud STT provider fails. Prefers `preferred` if installed,
+        /// then falls back to Qwen3 before FireRed.
+        pub fn ready_fallback(&self, preferred: Option<&str>) -> Option<(&'static str, PathBuf)> {
+            let mut order: Vec<&'static str> = Vec::with_capacity(3);
+            if let Some(pref) = preferred {
+                order.push(local_sensevoice::model_id_for(Some(pref)));
+            }
+            for default_id in [MODEL_DIR_NAME, FIRERED_MODEL_DIR_NAME] {
+                if !order.contains(&default_id) {
+                    order.push(default_id);
+                }
+            }
+            for id in order {
+                if let Ok(manager) = self.get(Some(id)) {
+                    if manager.status() == LocalModelState::Ready {
+                        return Some((id, manager.model_dir()));
+                    }
+                }
+            }
+            None
+        }
         pub async fn start(
             &self,
             model: Option<&str>,
@@ -1833,6 +1855,19 @@ mod macos {
             assert_eq!(restarted.status(), LocalModelState::NotDownloaded);
             std::fs::remove_dir_all(root).unwrap();
         }
+
+        #[test]
+        fn ready_fallback_returns_none_when_no_model_is_installed() {
+            let data = std::env::temp_dir()
+                .join(format!("penfall-fallback-empty-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&data).unwrap();
+            let models = LocalModels::new(&data, Arc::new(|_, _| ()));
+            assert!(models.ready_fallback(None).is_none());
+            assert!(models
+                .ready_fallback(Some(FIRERED_MODEL_DIR_NAME))
+                .is_none());
+            std::fs::remove_dir_all(data).unwrap();
+        }
     }
 }
 #[cfg(target_os = "macos")]
@@ -1855,6 +1890,26 @@ pub fn model_dir_for(
     }
     let _ = (app, provider, model);
     None
+}
+
+/// Returns `(model_id, model_dir)` for an installed ready local model that can rescue a failed
+/// cloud STT dictation without requiring the user to speak again.
+pub fn ready_fallback_model(
+    app: &tauri::AppHandle,
+    preferred_model: Option<&str>,
+) -> Option<(&'static str, String)> {
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::Manager;
+        app.try_state::<LocalModels>()
+            .and_then(|models| models.ready_fallback(preferred_model))
+            .map(|(id, dir)| (id, dir.to_string_lossy().into_owned()))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, preferred_model);
+        None
+    }
 }
 
 /// False for a model that outputs no punctuation (FireRedASR2); polish adds it.

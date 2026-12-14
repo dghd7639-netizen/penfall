@@ -99,7 +99,8 @@
     "output_streaming_partial": "Streaming insert stopped early. The inserted text was kept. {{details}}",
     "llm_failed": "AI polishing failed. The original text was output instead. {{details}}",
     "llm_quota_exceeded": "Cloud AI quota exceeded. Upgrade to Pro or switch to BYOK mode.",
-    "output_wayland_clipboard_copy_only": "Copied to clipboard. Paste manually on Wayland."
+    "output_wayland_clipboard_copy_only": "Copied to clipboard. Paste manually on Wayland.",
+    "stt_local_fallback": "Cloud speech recognition unavailable — switched to local model automatically"
   },
   "cloudRecovery": {
     "title": "Penfall Cloud is temporarily unavailable",
@@ -338,7 +339,10 @@
     "rescueCopied": "Copied — ready to paste",
     "rescueCopyFailed": "Copy failed",
     "rescueDismiss": "Dismiss",
-    "rescueHint": "This text could not be typed where you were; copy it and paste it yourself"
+    "rescueHint": "This text could not be typed where you were; copy it and paste it yourself",
+    "rescueAudioSaved": "Audio saved · {{seconds}}s",
+    "rescueRetry": "Retry",
+    "rescueAudioHint": "Recognition failed, but the recording was kept in memory — click Retry to transcribe again"
   },
   "settings": {
     "title": "Settings",
@@ -811,7 +815,9 @@
     "filterPolished": "Polished",
     "filterIssues": "Issues",
     "deleteEntry": "Delete entry",
-    "failedToDeleteEntry": "Failed to delete entry"
+    "failedToDeleteEntry": "Failed to delete entry",
+    "allApps": "All apps",
+    "filterByApp": "Filter by app"
   },
   "upgrade": {
     "title": "Upgrade",

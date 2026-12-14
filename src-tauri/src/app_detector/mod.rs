@@ -84,6 +84,75 @@ mod app_registry_tests {
     }
 
     #[test]
+    fn app_registry_recognizes_modern_ai_agents_terminals_and_notes() {
+        let registry = AppRegistry::builtin().unwrap();
+        let cases = [
+            (
+                "com.stablyai.orca",
+                "prompt.orca",
+                "Orca",
+                ContextFamily::PromptOrCode,
+            ),
+            (
+                "com.google.antigravity",
+                "code.antigravity",
+                "Antigravity",
+                ContextFamily::PromptOrCode,
+            ),
+            (
+                "com.openai.codex",
+                "prompt.codex",
+                "Codex",
+                ContextFamily::PromptOrCode,
+            ),
+            (
+                "ai.opencode.desktop",
+                "code.opencode",
+                "OpenCode",
+                ContextFamily::PromptOrCode,
+            ),
+            (
+                "com.mitchellh.ghostty",
+                "code.ghostty",
+                "Ghostty",
+                ContextFamily::PromptOrCode,
+            ),
+            (
+                "dev.warp.Warp-Stable",
+                "code.warp",
+                "Warp",
+                ContextFamily::PromptOrCode,
+            ),
+            (
+                "com.apple.Terminal",
+                "code.terminal",
+                "Terminal",
+                ContextFamily::PromptOrCode,
+            ),
+            (
+                "com.apple.Notes",
+                "doc.apple_notes",
+                "Apple Notes",
+                ContextFamily::Document,
+            ),
+        ];
+        for (bundle_id, expected_id, expected_label, expected_family) in cases {
+            let profile = registry.classify(&native(bundle_id));
+            assert_eq!(profile.id, expected_id, "bundle_id={bundle_id}");
+            assert_eq!(profile.app_label, expected_label, "bundle_id={bundle_id}");
+            assert_eq!(profile.family, expected_family, "bundle_id={bundle_id}");
+        }
+        assert_eq!(
+            registry.classify(&browser("chat.deepseek.com")).id,
+            "prompt.deepseek"
+        );
+        assert_eq!(
+            registry.classify(&browser("kimi.moonshot.cn")).id,
+            "prompt.kimi"
+        );
+    }
+
+    #[test]
     fn app_registry_rejects_browser_hosts_without_a_supported_adapter() {
         let registry = AppRegistry::builtin().unwrap();
         let signals = ContextSignals {

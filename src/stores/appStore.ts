@@ -177,6 +177,11 @@ export interface DictationRescue {
   text: string
   /** Why the text was not typed, if an error was showing when it arrived. */
   reason: string | null
+  /** Present when recognition failed but the captured audio was preserved for retry. */
+  audioRecovery?: {
+    durationMs: number
+    hasLocalFallback: boolean
+  }
 }
 
 export interface CustomScene {

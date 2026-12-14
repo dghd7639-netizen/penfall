@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
 import { emit } from '@tauri-apps/api/event'
 import { useAppStore } from '../../../stores/appStore'
-import { removeCorrectionRule, setActiveTranslationTarget, stopAskFlow } from '../../../lib/tauri'
+import {
+  dismissLastAudio,
+  removeCorrectionRule,
+  retryLastAudio,
+  setActiveTranslationTarget,
+  stopAskFlow,
+} from '../../../lib/tauri'
 import { Capsule } from '../index'
 import { LEARNED_NOTICE_MS } from '../CapsuleLearned'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
@@ -46,6 +52,8 @@ vi.mock('../../../hooks/useCapsuleResize', () => ({
 vi.mock('../../../lib/tauri', () => ({
   abortAskDictation: vi.fn().mockResolvedValue(undefined),
   abortRecording: vi.fn().mockResolvedValue(undefined),
+  dismissLastAudio: vi.fn().mockResolvedValue(undefined),
+  retryLastAudio: vi.fn().mockResolvedValue(undefined),
   setActiveTranslationTarget: vi.fn().mockResolvedValue({
     targets: ['en', 'ja'],
     active_target: 'ja',
@@ -356,5 +364,39 @@ describe('Capsule flow states', () => {
     const shell = container.querySelector('.jelly-capsule-active') as HTMLElement
     expect(shell.style.width).toBe('160px')
     expect(shell.style.height).toBe('36px')
+  })
+
+  it('offers one-click audio retry and dismiss when recognition failed with preserved audio', async () => {
+    useAppStore.setState({
+      rescue: {
+        text: '',
+        reason: 'network timeout',
+        audioRecovery: { durationMs: 12_400, hasLocalFallback: true },
+      },
+    })
+    render(<Capsule />)
+
+    expect(screen.getByText('capsule.rescueAudioSaved')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'capsule.rescueCopy' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'capsule.rescueRetry' }))
+    await waitFor(() => expect(retryLastAudio).toHaveBeenCalledWith(false))
+    expect(useAppStore.getState().rescue).toBeNull()
+
+    act(() => {
+      useAppStore.setState({
+        rescue: {
+          text: '半句文本',
+          reason: 'network timeout',
+          audioRecovery: { durationMs: 5000, hasLocalFallback: false },
+        },
+      })
+    })
+    expect(screen.getByRole('button', { name: 'capsule.rescueRetry' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'capsule.rescueCopy' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'capsule.rescueDismiss' }))
+    expect(dismissLastAudio).toHaveBeenCalledTimes(1)
+    expect(useAppStore.getState().rescue).toBeNull()
   })
 })

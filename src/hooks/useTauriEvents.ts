@@ -200,6 +200,29 @@ export function useTauriEvents() {
       setRescue({ text, reason: pipelineError })
       setPipelineError(null)
     })
+    addListener<{
+      durationMs: number
+      reason?: string | null
+      partialText?: string | null
+      hasLocalFallback: boolean
+    }>('pipeline:audio_recovery', (payload) => {
+      const { pipelineError, setRescue } = useAppStore.getState()
+      setRescue({
+        text: payload.partialText ?? '',
+        reason: payload.reason ?? pipelineError,
+        audioRecovery: {
+          durationMs: payload.durationMs,
+          hasLocalFallback: payload.hasLocalFallback,
+        },
+      })
+      setPipelineError(null)
+    })
+    addListener<void>('pipeline:audio_recovery_cleared', () => {
+      const { rescue, setRescue } = useAppStore.getState()
+      if (rescue?.audioRecovery) {
+        setRescue(null)
+      }
+    })
     addListener<{ code: string; details?: string }>('pipeline:warning', (payload) => {
       const message = t(`errors.${payload.code}`, { details: payload.details ?? '' })
       toast(message, 'info')

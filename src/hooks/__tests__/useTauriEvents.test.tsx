@@ -233,6 +233,44 @@ describe('useTauriEvents', () => {
     expect(useAppStore.getState().rescue).toBeNull()
   })
 
+  it('stores and clears audio recovery rescue events without disturbing plain text rescue', async () => {
+    render(<HookHarness />)
+    await waitFor(() => {
+      expect(eventListeners.has('pipeline:audio_recovery')).toBe(true)
+      expect(eventListeners.has('pipeline:audio_recovery_cleared')).toBe(true)
+    })
+
+    act(() => {
+      eventListeners.get('pipeline:error')?.({ payload: { code: 'stt_timeout' } })
+      eventListeners.get('pipeline:audio_recovery')?.({
+        payload: {
+          durationMs: 9200,
+          reason: 'timeout',
+          partialText: '前半段',
+          hasLocalFallback: true,
+        },
+      })
+    })
+    expect(useAppStore.getState().pipelineError).toBeNull()
+    expect(useAppStore.getState().rescue).toEqual({
+      text: '前半段',
+      reason: 'timeout',
+      audioRecovery: { durationMs: 9200, hasLocalFallback: true },
+    })
+
+    act(() => {
+      eventListeners.get('pipeline:audio_recovery_cleared')?.({ payload: undefined })
+    })
+    expect(useAppStore.getState().rescue).toBeNull()
+
+    // Plain text rescue should not be wiped by an audio_recovery_cleared event.
+    act(() => {
+      eventListeners.get('pipeline:rescue')?.({ payload: '仅复制文本' })
+      eventListeners.get('pipeline:audio_recovery_cleared')?.({ payload: undefined })
+    })
+    expect(useAppStore.getState().rescue?.text).toBe('仅复制文本')
+  })
+
   it('clears an old incident when the user starts a manual retry', async () => {
     useCloudServiceStore.setState({
       incident: { kind: 'llm', code: 'llm_failed', occurredAt: '2026-08-26T10:00:00.000Z' },

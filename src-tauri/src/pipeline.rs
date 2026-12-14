@@ -482,10 +482,106 @@ fn rescue_text<'a>(
 /// What came back from speech recognition.
 enum SttWait {
     Transcript(String),
-    /// Recognition failed after some text came back. It is kept for copying and
-    /// in History, but not typed, since it may stop mid-sentence.
-    PartialAfterError(String),
+    /// Recognition failed (or timed out) while speech was detected.
+    /// Carries the user-facing error plus any partial text received before failure.
+    Failed {
+        error: crate::error::UserError,
+        partial: Option<String>,
+    },
     Nothing,
+}
+
+fn local_fallback_stt_config(model_dir: String, model_id: &str, hotwords: &[String]) -> SttConfig {
+    SttConfig {
+        api_key: String::new(),
+        language: None,
+        smart_format: true,
+        sample_rate: 16_000,
+        resource_id: None,
+        operation_id: None,
+        managed_audio: None,
+        provider_region: None,
+        model_dir: Some(model_dir),
+        model: Some(model_id.to_string()),
+        hotwords: hotwords.to_vec(),
+        vocabulary_id: None,
+    }
+}
+
+fn is_streaming_stt_provider(provider_id: &str) -> bool {
+    matches!(
+        provider_id,
+        "deepgram"
+            | "assemblyai"
+            | stt::aliyun_qwen3_asr::ALIYUN_QWEN3_ASR_PROVIDER
+            | stt::aliyun_qwen_audio::ALIYUN_QWEN_AUDIO_PROVIDER
+            | stt::volcengine::VOLCENGINE_DOUBAO_PROVIDER
+            | stt::apple_speech::APPLE_SPEECH_PROVIDER
+    )
+}
+
+async fn transcribe_pcm_with_provider(
+    provider: &mut dyn stt::SttProvider,
+    stt_config: &SttConfig,
+    pcm: &[u8],
+    chunk_pace: std::time::Duration,
+) -> std::result::Result<String, crate::error::AppError> {
+    const REPLAY_CHUNK_BYTES: usize = 3200; // 100ms of 16 kHz 16-bit mono PCM
+    if pcm.len() < 2 {
+        return Ok(String::new());
+    }
+    provider.connect(stt_config).await?;
+    let mut accumulated = String::new();
+
+    for chunk in pcm.chunks(REPLAY_CHUNK_BYTES) {
+        provider.send_audio(chunk).await?;
+        if !chunk_pace.is_zero() {
+            let deadline = tokio::time::Instant::now() + chunk_pace;
+            loop {
+                tokio::select! {
+                    biased;
+                    event = provider.recv_transcript() => {
+                        match event {
+                            Ok(Some(TranscriptEvent::Final { text, .. })) => {
+                                if !text.is_empty() {
+                                    accumulated.push_str(&text);
+                                    accumulated.push(' ');
+                                }
+                            }
+                            Ok(Some(TranscriptEvent::Error { message })) => {
+                                return Err(crate::error::AppError::Config(message));
+                            }
+                            Ok(_) => {}
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    _ = tokio::time::sleep_until(deadline) => break,
+                }
+            }
+        }
+    }
+
+    if let Some(trailing) = provider.disconnect().await? {
+        accumulated.push_str(&trailing);
+    }
+    Ok(accumulated.trim().to_string())
+}
+
+async fn transcribe_pcm_local(
+    model_dir: String,
+    model_id: &str,
+    pcm: &[u8],
+    hotwords: &[String],
+) -> std::result::Result<String, crate::error::AppError> {
+    let mut provider = stt::create_provider(stt::config::LOCAL_SENSEVOICE_PROVIDER, None, None)?;
+    let stt_config = local_fallback_stt_config(model_dir, model_id, hotwords);
+    transcribe_pcm_with_provider(
+        provider.as_mut(),
+        &stt_config,
+        pcm,
+        std::time::Duration::ZERO,
+    )
+    .await
 }
 
 fn no_speech_user_error() -> crate::error::UserError {
@@ -996,6 +1092,12 @@ pub struct PipelineHandle {
     audio_handle: Arc<Mutex<Option<AudioCaptureHandle>>>,
     audio_volume: Arc<Mutex<f32>>,
     accumulated_text: Arc<Mutex<String>>,
+    /// Buffered 16 kHz mono PCM for the current recording session (used for raw
+    /// saving, automatic local STT fallback on cloud failures, and audio retry).
+    session_pcm: Arc<Mutex<Vec<u8>>>,
+    /// In-memory snapshot of the last failed recording (5-minute TTL) so users
+    /// can retry recognition without re-speaking.
+    audio_recovery: Arc<crate::audio::recovery::AudioRecoveryStore>,
     stt_session: Arc<Mutex<Option<SttTaskControl>>>,
     stt_error: Arc<Mutex<Option<(u64, crate::error::UserError)>>>,
     active_stt_session_id: Arc<AtomicU64>,
@@ -1007,6 +1109,7 @@ pub struct PipelineHandle {
     /// start is not held up; replaces the cached target once it is in.
     pending_recording_target: Arc<Mutex<Option<tokio::task::JoinHandle<Option<TargetAppGuard>>>>>,
     preloaded_dictionary: Arc<Mutex<Option<Vec<storage::DictionaryEntry>>>>,
+    preloaded_hotwords: Arc<Mutex<Vec<String>>>,
     preloaded_correction_rules: Arc<Mutex<Option<Vec<llm::CorrectionRule>>>>,
     preloaded_selected_text: Arc<Mutex<Option<String>>>,
     preloaded_voice_mode: Arc<Mutex<Option<crate::voice_intent::VoiceMode>>>,
@@ -1233,6 +1336,8 @@ impl PipelineHandle {
             audio_handle: Arc::new(Mutex::new(None)),
             audio_volume: Arc::new(Mutex::new(0.0)),
             accumulated_text: Arc::new(Mutex::new(String::new())),
+            session_pcm: Arc::new(Mutex::new(Vec::new())),
+            audio_recovery: Arc::new(crate::audio::recovery::AudioRecoveryStore::new()),
             stt_session: Arc::new(Mutex::new(None)),
             stt_error: Arc::new(Mutex::new(None)),
             active_stt_session_id: Arc::new(AtomicU64::new(0)),
@@ -1242,6 +1347,7 @@ impl PipelineHandle {
             preloaded_app_ctx: Arc::new(Mutex::new(None)),
             pending_recording_target: Arc::new(Mutex::new(None)),
             preloaded_dictionary: Arc::new(Mutex::new(None)),
+            preloaded_hotwords: Arc::new(Mutex::new(Vec::new())),
             preloaded_correction_rules: Arc::new(Mutex::new(None)),
             preloaded_selected_text: Arc::new(Mutex::new(None)),
             preloaded_voice_mode: Arc::new(Mutex::new(None)),
@@ -1361,8 +1467,12 @@ impl PipelineHandle {
             control.done.notify_one();
         }
 
-        // Clear accumulated text
+        // Clear accumulated text and buffered session audio
         self.accumulated_text
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.session_pcm
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
@@ -1443,15 +1553,19 @@ impl PipelineHandle {
             app_detector::capture_recording_target,
         ));
 
-        // Clear accumulated text
+        // Clear accumulated text and buffered session audio
         self.accumulated_text
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.session_pcm
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
         *self.stt_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
 
         // P0-2: Load config BEFORE starting audio capture — fail fast on missing API key
-        let config_data = apply_pipeline_start_options(self.load_config().await, options);
+        let mut config_data = apply_pipeline_start_options(self.load_config().await, options);
         let voice_mode = if options.force_translate {
             crate::voice_intent::VoiceMode::Translate
         } else {
@@ -1475,6 +1589,10 @@ impl PipelineHandle {
         let dictionary_store = self.app_handle.state::<storage::DictionaryStore>();
         let dict_entries = dictionary_store.entries().await;
         let hotwords = crate::term_matcher::hotwords(&dict_entries);
+        *self
+            .preloaded_hotwords
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = hotwords.clone();
         let correction_rules = dictionary_store
             .enabled_correction_rules()
             .await
@@ -1716,6 +1834,20 @@ impl PipelineHandle {
                 return Ok(());
             }
         };
+        let preferred_local_model = config_data
+            .stt_models
+            .get(stt::config::LOCAL_SENSEVOICE_PROVIDER)
+            .cloned();
+        let startup_fallback_local =
+            if config_data.stt_provider != stt::config::LOCAL_SENSEVOICE_PROVIDER {
+                crate::local_models::ready_fallback_model(
+                    &self.app_handle,
+                    preferred_local_model.as_deref(),
+                )
+            } else {
+                None
+            };
+        let mut used_startup_local_model: Option<String> = None;
         let startup_result = crate::audio::await_recording_startup(
             async {
                 let ready = handle.wait_until_ready().await;
@@ -1724,14 +1856,65 @@ impl PipelineHandle {
                 }
                 ready
             },
-            provider.connect(&stt_config),
+            async {
+                match provider.connect(&stt_config).await {
+                    Ok(()) => Ok(()),
+                    Err(primary_err) => {
+                        if let Some((fallback_id, fallback_dir)) = startup_fallback_local {
+                            tracing::warn!(
+                                "Primary STT ({}) startup failed ({}); switching to local model {}",
+                                config_data.stt_provider,
+                                primary_err,
+                                fallback_id
+                            );
+                            let fallback_config = local_fallback_stt_config(
+                                fallback_dir,
+                                fallback_id,
+                                &stt_config.hotwords,
+                            );
+                            match stt::create_provider(
+                                stt::config::LOCAL_SENSEVOICE_PROVIDER,
+                                None,
+                                None,
+                            ) {
+                                Ok(mut local_provider) => {
+                                    match local_provider.connect(&fallback_config).await {
+                                        Ok(()) => {
+                                            provider = local_provider;
+                                            used_startup_local_model =
+                                                Some(fallback_id.to_string());
+                                            return Ok(());
+                                        }
+                                        Err(local_err) => {
+                                            tracing::warn!(
+                                                "Local STT fallback ({}) startup also failed: {}",
+                                                fallback_id,
+                                                local_err
+                                            );
+                                        }
+                                    }
+                                }
+                                Err(local_err) => {
+                                    tracing::warn!(
+                                        "Failed to create local STT fallback provider: {}",
+                                        local_err
+                                    );
+                                }
+                            }
+                        }
+                        Err(primary_err)
+                    }
+                }
+            },
         )
         .await;
-        stt::aliyun_vocabulary::forget_rejected_vocabulary(
-            &self.app_handle,
-            &stt_config,
-            provider.rejected_vocabulary(),
-        );
+        if used_startup_local_model.is_none() {
+            stt::aliyun_vocabulary::forget_rejected_vocabulary(
+                &self.app_handle,
+                &stt_config,
+                provider.rejected_vocabulary(),
+            );
+        }
         let capture_ready_at = match startup_result {
             Ok(capture_ready_at) => capture_ready_at,
             Err(error) => {
@@ -1773,6 +1956,25 @@ impl PipelineHandle {
                 return Ok(());
             }
         };
+        if let Some(fallback_id) = used_startup_local_model {
+            config_data.stt_provider = stt::config::LOCAL_SENSEVOICE_PROVIDER.to_string();
+            config_data.stt_models.insert(
+                stt::config::LOCAL_SENSEVOICE_PROVIDER.to_string(),
+                fallback_id,
+            );
+            *self
+                .preloaded_config
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(config_data.clone());
+            let _ = self.app_handle.emit(
+                "pipeline:warning",
+                &crate::error::UserError {
+                    code: "stt_local_fallback".to_string(),
+                    details: None,
+                    retry_count: 0,
+                },
+            );
+        }
 
         // Store the audio handle's volume reference.
         // Check abort_flag first — if abort() was called while we were connecting
@@ -1933,10 +2135,41 @@ impl PipelineHandle {
         let abort_flag_ref = self.abort_flag.clone();
         let active_session_id_ref = self.active_stt_session_id.clone();
         let stt_error_ref = self.stt_error.clone();
+        let session_pcm_ref = self.session_pcm.clone();
 
         tokio::spawn(async move {
-            // Forward audio to STT and receive transcripts
-            let mut raw_audio_pcm: Vec<u8> = Vec::new();
+            // Forward audio to STT and receive transcripts while always buffering
+            // 16 kHz mono PCM so cloud failures can fall back locally or be retried.
+            let mut provider_failed = false;
+            let save_diagnostic_wav = |pcm: Vec<u8>, handle: tauri::AppHandle| {
+                if !save_raw_audio || pcm.is_empty() {
+                    return;
+                }
+                tokio::task::spawn_blocking(move || match handle.path().app_data_dir() {
+                    Ok(data_dir) => {
+                        let dir = crate::audio::recording::recordings_dir(&data_dir);
+                        match crate::audio::recording::save_raw_recording(
+                            &dir,
+                            &pcm,
+                            raw_audio_sample_rate,
+                        ) {
+                            Ok(path) => {
+                                tracing::info!("Saved raw recording to {}", path.display())
+                            }
+                            Err(error) => {
+                                tracing::warn!("Failed to save raw recording: {}", error)
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            "Failed to resolve app data dir for raw recording: {}",
+                            error
+                        )
+                    }
+                });
+            };
+
             loop {
                 if !should_finalize_stt_task(
                     abort_flag_ref.as_ref(),
@@ -1944,6 +2177,33 @@ impl PipelineHandle {
                     stt_control.id,
                 ) {
                     break;
+                }
+
+                if provider_failed {
+                    // Keep capturing remaining speech into session_pcm until the user
+                    // stops recording so local fallback or retry gets the full audio.
+                    tokio::select! {
+                        _ = stt_control.abort.notified() => {
+                            tracing::info!("STT task received abort signal while buffering recovery audio");
+                            break;
+                        }
+                        chunk = audio_rx.recv() => {
+                            match chunk {
+                                Some(data) => {
+                                    let mut pcm = session_pcm_ref.lock().unwrap_or_else(|e| e.into_inner());
+                                    crate::audio::recording::append_pcm_capped(&mut pcm, &data);
+                                }
+                                None => {
+                                    if save_raw_audio {
+                                        let pcm_copy = session_pcm_ref.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                                        save_diagnostic_wav(pcm_copy, app_handle.clone());
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    continue;
                 }
 
                 tokio::select! {
@@ -1954,25 +2214,21 @@ impl PipelineHandle {
                     chunk = audio_rx.recv() => {
                         match chunk {
                             Some(data) => {
-                                if save_raw_audio {
-                                    crate::audio::recording::append_pcm_capped(
-                                        &mut raw_audio_pcm,
-                                        &data,
-                                    );
+                                {
+                                    let mut pcm = session_pcm_ref.lock().unwrap_or_else(|e| e.into_inner());
+                                    crate::audio::recording::append_pcm_capped(&mut pcm, &data);
                                 }
                                 if let Err(error) = provider.send_audio(&data).await {
                                     tracing::error!("STT send audio error: {}", error);
                                     crate::error::emit_cloud_session_invalid(&app_handle, &error);
-                                    if let Some(user_error) = latch_stt_task_error_if_active(
+                                    let _ = latch_stt_task_error_if_active(
                                         abort_flag_ref.as_ref(),
                                         active_session_id_ref.as_ref(),
                                         stt_error_ref.as_ref(),
                                         stt_control.id,
                                         &error,
-                                    ) {
-                                        let _ = app_handle.emit("pipeline:error", user_error);
-                                    }
-                                    break;
+                                    );
+                                    provider_failed = true;
                                 }
                             }
                             None => {
@@ -1985,35 +2241,9 @@ impl PipelineHandle {
                                     break;
                                 }
 
-                                if save_raw_audio && !raw_audio_pcm.is_empty() {
-                                    let pcm_to_save = std::mem::take(&mut raw_audio_pcm);
-                                    let save_app_handle = app_handle.clone();
-                                    tokio::task::spawn_blocking(move || {
-                                        match save_app_handle.path().app_data_dir() {
-                                            Ok(data_dir) => {
-                                                let dir =
-                                                    crate::audio::recording::recordings_dir(&data_dir);
-                                                match crate::audio::recording::save_raw_recording(
-                                                    &dir,
-                                                    &pcm_to_save,
-                                                    raw_audio_sample_rate,
-                                                ) {
-                                                    Ok(path) => tracing::info!(
-                                                        "Saved raw recording to {}",
-                                                        path.display()
-                                                    ),
-                                                    Err(error) => tracing::warn!(
-                                                        "Failed to save raw recording: {}",
-                                                        error
-                                                    ),
-                                                }
-                                            }
-                                            Err(error) => tracing::warn!(
-                                                "Failed to resolve app data dir for raw recording: {}",
-                                                error
-                                            ),
-                                        }
-                                    });
+                                if save_raw_audio {
+                                    let pcm_copy = session_pcm_ref.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                                    save_diagnostic_wav(pcm_copy, app_handle.clone());
                                 }
 
                                 let disconnect_result = tokio::select! {
@@ -2049,8 +2279,7 @@ impl PipelineHandle {
                                             );
                                             let user_error = e.to_user_error();
                                             *stt_error_ref.lock().unwrap_or_else(|e| e.into_inner()) =
-                                                Some((stt_control.id, user_error.clone()));
-                                            let _ = app_handle.emit("pipeline:error", user_error);
+                                                Some((stt_control.id, user_error));
                                         }
                                     }
                                     None => {}
@@ -2094,13 +2323,9 @@ impl PipelineHandle {
                                     let user_error =
                                         crate::error::AppError::Config(message.clone()).to_user_error();
                                     *stt_error_ref.lock().unwrap_or_else(|e| e.into_inner()) =
-                                        Some((stt_control.id, user_error.clone()));
-                                    let _ = app_handle.emit("pipeline:error", user_error);
+                                        Some((stt_control.id, user_error));
                                 }
-                                // Break out of the loop — STT has failed, no point
-                                // continuing. Without break, the loop keeps running
-                                // and the pipeline stays stuck in Recording forever.
-                                break;
+                                provider_failed = true;
                             }
                             Err(e) => {
                                 tracing::error!("STT recv error: {}", e);
@@ -2112,10 +2337,9 @@ impl PipelineHandle {
                                     crate::error::emit_cloud_session_invalid(&app_handle, &e);
                                     let user_error = e.to_user_error();
                                     *stt_error_ref.lock().unwrap_or_else(|e| e.into_inner()) =
-                                        Some((stt_control.id, user_error.clone()));
-                                    let _ = app_handle.emit("pipeline:error", user_error);
+                                        Some((stt_control.id, user_error));
                                 }
-                                break;
+                                provider_failed = true;
                             }
                             _ => {}
                         }
@@ -2268,9 +2492,9 @@ impl PipelineHandle {
             Some(c) => c,
             None => self.load_config().await,
         };
-        if let Some(target) = finalized_translation_target {
+        if let Some(ref target) = finalized_translation_target {
             config.translation.active_target = target.clone();
-            config.target_lang = target;
+            config.target_lang = target.clone();
         }
         let mut app_ctx = self
             .preloaded_app_ctx
@@ -2297,6 +2521,12 @@ impl PipelineHandle {
             .unwrap_or_else(|e| e.into_inner())
             .take()
             .unwrap_or_default();
+        let hotwords = std::mem::take(
+            &mut *self
+                .preloaded_hotwords
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        );
         let correction_rules = self
             .preloaded_correction_rules
             .lock()
@@ -2338,32 +2568,141 @@ impl PipelineHandle {
 
         // ── Phase 1: Wait for STT ──────────────────────────────────────
         let raw_text = match self.wait_for_stt(stt_control.clone(), heard_voice).await? {
-            SttWait::Transcript(text) => text,
-            SttWait::PartialAfterError(partial) => {
-                self.offer_rescue(&partial);
-                let duration_ms = self.take_recording_duration_ms();
-                self.save_history(
-                    &partial,
-                    &partial,
-                    &app_ctx,
-                    duration_ms,
-                    &config,
-                    HistoryOutputMetadata {
-                        status: Some("fallback".to_string()),
-                        error: Some(
-                            "Speech recognition failed; kept the partial transcript without typing it"
-                                .to_string(),
-                        ),
-                    },
-                )
-                .await;
-                if let Some(control) = &stt_control {
-                    self.clear_stt_session(control.id);
+            SttWait::Transcript(text) => {
+                self.session_pcm
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clear();
+                self.audio_recovery.clear();
+                let _ = self.app_handle.emit("pipeline:audio_recovery_cleared", ());
+                text
+            }
+            SttWait::Failed { error, partial } => {
+                let buffered_pcm = std::mem::take(
+                    &mut *self.session_pcm.lock().unwrap_or_else(|e| e.into_inner()),
+                );
+                let preferred_local = config
+                    .stt_models
+                    .get(stt::config::LOCAL_SENSEVOICE_PROVIDER)
+                    .cloned();
+                let fallback_local = if !buffered_pcm.is_empty()
+                    && config.stt_provider != stt::config::LOCAL_SENSEVOICE_PROVIDER
+                {
+                    crate::local_models::ready_fallback_model(
+                        &self.app_handle,
+                        preferred_local.as_deref(),
+                    )
+                } else {
+                    None
+                };
+
+                let mut recovered_text: Option<String> = None;
+                if let Some((fallback_id, fallback_dir)) = fallback_local {
+                    tracing::warn!(
+                        "STT failed ({}); attempting automatic local fallback ({})",
+                        error.code,
+                        fallback_id
+                    );
+                    match transcribe_pcm_local(fallback_dir, fallback_id, &buffered_pcm, &hotwords)
+                        .await
+                    {
+                        Ok(text) if !text.trim().is_empty() => {
+                            config.stt_provider =
+                                stt::config::LOCAL_SENSEVOICE_PROVIDER.to_string();
+                            config.stt_models.insert(
+                                stt::config::LOCAL_SENSEVOICE_PROVIDER.to_string(),
+                                fallback_id.to_string(),
+                            );
+                            self.audio_recovery.clear();
+                            let _ = self.app_handle.emit("pipeline:audio_recovery_cleared", ());
+                            let _ = self.app_handle.emit(
+                                "pipeline:warning",
+                                &crate::error::UserError {
+                                    code: "stt_local_fallback".to_string(),
+                                    details: None,
+                                    retry_count: 0,
+                                },
+                            );
+                            recovered_text = Some(text);
+                        }
+                        Ok(_) => {
+                            tracing::warn!("Local STT fallback returned empty transcript");
+                        }
+                        Err(local_err) => {
+                            tracing::warn!("Local STT fallback failed: {}", local_err);
+                        }
+                    }
                 }
-                self.set_state(PipelineState::Idle);
-                return Ok(());
+
+                if let Some(text) = recovered_text {
+                    text
+                } else {
+                    let duration_ms = self.take_recording_duration_ms();
+                    let _ = self.app_handle.emit("pipeline:error", &error);
+
+                    if !buffered_pcm.is_empty() {
+                        let audio_ms = duration_ms
+                            .and_then(|d| u64::try_from(d).ok())
+                            .filter(|&d| d > 0)
+                            .unwrap_or_else(|| {
+                                crate::audio::recovery::pcm_duration_ms(buffered_pcm.len(), 16_000)
+                            });
+                        let has_local_fallback = crate::local_models::ready_fallback_model(
+                            &self.app_handle,
+                            preferred_local.as_deref(),
+                        )
+                        .is_some();
+                        let snapshot = crate::audio::recovery::AudioRecoverySnapshot {
+                            pcm: buffered_pcm,
+                            sample_rate: 16_000,
+                            duration_ms: audio_ms,
+                            captured_at: std::time::Instant::now(),
+                            app_ctx: app_ctx.clone(),
+                            voice_mode,
+                            selected_text: selected_text.clone(),
+                            dictionary_words: dictionary_words.clone(),
+                            correction_rules: correction_rules.clone(),
+                            hotwords: hotwords.clone(),
+                            partial_text: partial.clone(),
+                            reason: error.details.clone().or_else(|| Some(error.code.clone())),
+                            translation_target: finalized_translation_target.clone(),
+                        };
+                        let notice = snapshot.notice(has_local_fallback);
+                        self.audio_recovery.save(snapshot);
+                        let _ = self.app_handle.emit("pipeline:audio_recovery", &notice);
+                    } else if let Some(ref partial_text) = partial {
+                        self.offer_rescue(partial_text);
+                    }
+
+                    if let Some(ref partial_text) = partial {
+                        self.save_history(
+                            partial_text,
+                            partial_text,
+                            &app_ctx,
+                            duration_ms,
+                            &config,
+                            HistoryOutputMetadata {
+                                status: Some("fallback".to_string()),
+                                error: Some(
+                                    "Speech recognition failed; kept the partial transcript without typing it"
+                                        .to_string(),
+                                ),
+                            },
+                        )
+                        .await;
+                    }
+                    if let Some(control) = &stt_control {
+                        self.clear_stt_session(control.id);
+                    }
+                    self.set_state(PipelineState::Idle);
+                    return Ok(());
+                }
             }
             SttWait::Nothing => {
+                self.session_pcm
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clear();
                 if let Some(control) = &stt_control {
                     self.clear_stt_session(control.id);
                 }
@@ -2471,12 +2810,313 @@ impl PipelineHandle {
         Ok(())
     }
 
+    /// Re-run recognition on the last failed recording preserved in memory.
+    pub async fn retry_last_audio(&self, use_local: bool) -> Result<()> {
+        let guard = self.pipeline_lock.lock().await;
+        if self
+            .state
+            .compare_exchange(
+                PipelineState::Idle.as_u8(),
+                PipelineState::Transcribing.as_u8(),
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_err()
+        {
+            return Ok(());
+        }
+        let Some(snapshot) = self.audio_recovery.peek_valid(std::time::Instant::now()) else {
+            let _ = self.app_handle.emit("pipeline:audio_recovery_cleared", ());
+            self.set_state(PipelineState::Idle);
+            return Ok(());
+        };
+        self.abort_flag.store(false, Ordering::SeqCst);
+        self.set_state(PipelineState::Transcribing);
+
+        let mut config = self.load_config().await;
+        if let Some(target) = snapshot.translation_target.clone() {
+            config.translate_enabled = true;
+            config.translation.active_target = target.clone();
+            config.target_lang = target;
+        }
+        let session_token = if config.llm_provider == "cloud" {
+            self.app_handle
+                .state::<SessionTokenStore>()
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        } else {
+            String::new()
+        };
+        drop(guard);
+
+        let retry_start = std::time::Instant::now();
+        let preferred_local = config
+            .stt_models
+            .get(stt::config::LOCAL_SENSEVOICE_PROVIDER)
+            .cloned();
+
+        let stt_result: std::result::Result<(String, Option<String>), crate::error::AppError> =
+            if use_local {
+                match crate::local_models::ready_fallback_model(
+                    &self.app_handle,
+                    preferred_local.as_deref(),
+                ) {
+                    Some((model_id, model_dir)) => {
+                        transcribe_pcm_local(model_dir, model_id, &snapshot.pcm, &snapshot.hotwords)
+                            .await
+                            .map(|text| (text, Some(model_id.to_string())))
+                    }
+                    None => Err(crate::error::AppError::Config(
+                        "Local recognition model is not downloaded".to_string(),
+                    )),
+                }
+            } else {
+                let primary_result = self
+                    .transcribe_snapshot_with_config(&snapshot, &config)
+                    .await;
+                match primary_result {
+                    Ok(text) if !text.trim().is_empty() => Ok((text, None)),
+                    primary_err => {
+                        if config.stt_provider != stt::config::LOCAL_SENSEVOICE_PROVIDER {
+                            if let Some((model_id, model_dir)) =
+                                crate::local_models::ready_fallback_model(
+                                    &self.app_handle,
+                                    preferred_local.as_deref(),
+                                )
+                            {
+                                tracing::warn!(
+                                    "Retry primary STT failed; falling back to local model {}",
+                                    model_id
+                                );
+                                match transcribe_pcm_local(
+                                    model_dir,
+                                    model_id,
+                                    &snapshot.pcm,
+                                    &snapshot.hotwords,
+                                )
+                                .await
+                                {
+                                    Ok(text) if !text.trim().is_empty() => {
+                                        let _ = self.app_handle.emit(
+                                            "pipeline:warning",
+                                            &crate::error::UserError {
+                                                code: "stt_local_fallback".to_string(),
+                                                details: None,
+                                                retry_count: 0,
+                                            },
+                                        );
+                                        Ok((text, Some(model_id.to_string())))
+                                    }
+                                    _ => primary_err.map(|t| (t, None)),
+                                }
+                            } else {
+                                primary_err.map(|t| (t, None))
+                            }
+                        } else {
+                            primary_err.map(|t| (t, None))
+                        }
+                    }
+                }
+            };
+
+        let (raw_text, local_model_used) = match stt_result {
+            Ok((text, local_model)) if !text.trim().is_empty() => (text, local_model),
+            Ok(_) => {
+                let _ = self
+                    .app_handle
+                    .emit("pipeline:error", no_speech_user_error());
+                self.audio_recovery.clear();
+                let _ = self.app_handle.emit("pipeline:audio_recovery_cleared", ());
+                self.set_state(PipelineState::Idle);
+                return Ok(());
+            }
+            Err(error) => {
+                let user_error = error.to_user_error();
+                let _ = self.app_handle.emit("pipeline:error", &user_error);
+                let has_local_fallback = crate::local_models::ready_fallback_model(
+                    &self.app_handle,
+                    preferred_local.as_deref(),
+                )
+                .is_some();
+                let mut notice = snapshot.notice(has_local_fallback);
+                notice.reason = user_error.details.or(Some(user_error.code));
+                let _ = self.app_handle.emit("pipeline:audio_recovery", &notice);
+                self.set_state(PipelineState::Idle);
+                return Ok(());
+            }
+        };
+
+        if let Some(model_id) = local_model_used {
+            config.stt_provider = stt::config::LOCAL_SENSEVOICE_PROVIDER.to_string();
+            config
+                .stt_models
+                .insert(stt::config::LOCAL_SENSEVOICE_PROVIDER.to_string(), model_id);
+        }
+        self.audio_recovery.clear();
+        let _ = self.app_handle.emit("pipeline:audio_recovery_cleared", ());
+
+        let stt_elapsed = retry_start.elapsed();
+        if self.abort_flag.load(Ordering::SeqCst) {
+            self.set_state(PipelineState::Idle);
+            return Ok(());
+        }
+
+        let voice_intent = route_pipeline_voice_intent(
+            snapshot.voice_mode,
+            &raw_text,
+            snapshot.selected_text.as_deref(),
+            &config,
+        );
+        let spoken_command = selected_text_has_content(snapshot.selected_text.as_deref())
+            || voice_intent_requires_generated_output(voice_intent.kind);
+        self.output_trouble.store(false, Ordering::SeqCst);
+        let polish_outcome = self
+            .polish_text(PolishTextInput {
+                raw_text: &raw_text,
+                voice_mode: snapshot.voice_mode,
+                config: &config,
+                app_ctx: &snapshot.app_ctx,
+                dictionary_words: snapshot.dictionary_words,
+                correction_rules: snapshot.correction_rules,
+                selected_text: snapshot.selected_text,
+                session_token,
+                operation_id: Some(generate_cloud_operation_id()),
+                voice_intent,
+                popup_fallback_enabled: true,
+            })
+            .await;
+        let final_text = polish_outcome.final_text;
+        let output_trouble = self.output_trouble.swap(false, Ordering::SeqCst);
+        if polish_outcome.history_output_status.is_some() || output_trouble {
+            if let Some(text) = rescue_text(&final_text, &raw_text, spoken_command) {
+                self.offer_rescue(text);
+            }
+        }
+        let total_elapsed = retry_start.elapsed();
+        let _ = self.app_handle.emit(
+            "pipeline:timing",
+            serde_json::json!({
+                "stt_ms": stt_elapsed.as_millis() as u64,
+                "llm_ms": polish_outcome.llm_elapsed.as_millis() as u64,
+                "total_ms": total_elapsed.as_millis() as u64,
+                "recording_ms": snapshot.duration_ms as i64,
+                "polish_skipped": polish_outcome.polish_skipped,
+            }),
+        );
+        let _ = self
+            .app_handle
+            .emit("pipeline:context", snapshot.app_ctx.summary());
+        self.save_history(
+            &raw_text,
+            &final_text,
+            &snapshot.app_ctx,
+            Some(snapshot.duration_ms as i64),
+            &config,
+            HistoryOutputMetadata {
+                status: polish_outcome.history_output_status,
+                error: polish_outcome.history_output_error,
+            },
+        )
+        .await;
+        self.set_state(PipelineState::Idle);
+        Ok(())
+    }
+
+    async fn transcribe_snapshot_with_config(
+        &self,
+        snapshot: &crate::audio::recovery::AudioRecoverySnapshot,
+        config: &storage::AppConfig,
+    ) -> std::result::Result<String, crate::error::AppError> {
+        let stt_api_key = if config.stt_provider == "cloud" {
+            self.app_handle
+                .state::<SessionTokenStore>()
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        } else {
+            resolve_stt_config_secret(config, &SystemCredentialVault)
+                .map_err(|e| crate::error::AppError::Config(e.to_string()))?
+        };
+        if stt::config::stt_provider_requires_api_key(&config.stt_provider)
+            && stt_api_key.is_empty()
+        {
+            return Err(crate::error::AppError::Config(
+                "STT API key is not configured".to_string(),
+            ));
+        }
+        let custom_whisper_config = if config.stt_provider == stt::config::CUSTOM_WHISPER_PROVIDER {
+            Some(
+                stt::config::build_custom_whisper_config(
+                    &config.stt_custom_base_url,
+                    &config.stt_custom_model,
+                )
+                .map_err(crate::error::AppError::Config)?,
+            )
+        } else {
+            stt::config::selected_whisper_config(config)
+        };
+        let vocabulary_id =
+            stt::aliyun_vocabulary::cached_vocabulary_id_for_config(&self.app_handle, config);
+        let stt_config = SttConfig {
+            api_key: stt_api_key,
+            language: if config.stt_language == "multi" {
+                None
+            } else {
+                Some(config.stt_language.clone())
+            },
+            smart_format: true,
+            sample_rate: snapshot.sample_rate,
+            resource_id: if config.stt_provider == stt::volcengine::VOLCENGINE_DOUBAO_PROVIDER {
+                Some(config.stt_volcengine_resource_id.clone())
+            } else {
+                None
+            },
+            operation_id: Some(generate_cloud_operation_id()),
+            managed_audio: stt::capabilities::managed_audio_encoding_config(
+                config,
+                chrono::Utc::now().timestamp(),
+            ),
+            provider_region: stt::provider_region_setting(config),
+            model_dir: crate::local_models::model_dir_for(
+                &self.app_handle,
+                &config.stt_provider,
+                config
+                    .stt_models
+                    .get(&config.stt_provider)
+                    .map(String::as_str),
+            ),
+            model: config.stt_models.get(&config.stt_provider).cloned(),
+            hotwords: snapshot.hotwords.clone(),
+            vocabulary_id,
+        };
+        let mut provider = stt::create_provider(
+            &config.stt_provider,
+            custom_whisper_config,
+            Some(self.shared_client.clone()),
+        )?;
+        let pace = if is_streaming_stt_provider(&config.stt_provider) {
+            std::time::Duration::from_millis(20)
+        } else {
+            std::time::Duration::ZERO
+        };
+        transcribe_pcm_with_provider(provider.as_mut(), &stt_config, &snapshot.pcm, pace).await
+    }
+
+    pub fn dismiss_last_audio(&self) {
+        self.audio_recovery.clear();
+        let _ = self.app_handle.emit("pipeline:audio_recovery_cleared", ());
+    }
+
     /// Wait for the STT task to complete and return what it recognized.
     async fn wait_for_stt(
         &self,
         stt_control: Option<SttTaskControl>,
         heard_voice: bool,
     ) -> Result<SttWait> {
+        let mut timed_out = false;
         if let Some(control) = &stt_control {
             tokio::select! {
                 _ = control.done.notified() => {
@@ -2484,6 +3124,7 @@ impl PipelineHandle {
                 }
                 _ = tokio::time::sleep(std::time::Duration::from_secs(STT_FINALIZE_TIMEOUT_SECS)) => {
                     tracing::warn!("STT timed out after {}s", STT_FINALIZE_TIMEOUT_SECS);
+                    timed_out = true;
                 }
             }
 
@@ -2495,18 +3136,38 @@ impl PipelineHandle {
                 tracing::info!("Ignoring stale or aborted STT task");
                 return Ok(SttWait::Nothing);
             }
-            if take_matching_stt_error(&self.stt_error, control.id).is_some() {
+            if let Some(error) = take_matching_stt_error(&self.stt_error, control.id) {
                 let partial = self
                     .accumulated_text
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .trim()
                     .to_string();
-                if heard_voice && !partial.is_empty() {
-                    return Ok(SttWait::PartialAfterError(partial));
+                if heard_voice {
+                    return Ok(SttWait::Failed {
+                        error,
+                        partial: (!partial.is_empty()).then_some(partial),
+                    });
                 }
+                let _ = self.app_handle.emit("pipeline:error", error);
                 self.set_state(PipelineState::Idle);
                 return Ok(SttWait::Nothing);
+            }
+            if timed_out && heard_voice {
+                let partial = self
+                    .accumulated_text
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .trim()
+                    .to_string();
+                return Ok(SttWait::Failed {
+                    error: crate::error::UserError {
+                        code: "stt_timeout".to_string(),
+                        details: None,
+                        retry_count: 0,
+                    },
+                    partial: (!partial.is_empty()).then_some(partial),
+                });
             }
         } else {
             tracing::warn!("No STT session was available to wait for");
@@ -4722,5 +5383,128 @@ mod tests {
             history_provider_kind(&config),
             storage::HistoryProviderKind::Local
         );
+    }
+
+    struct FakeReplayStt {
+        received_bytes: usize,
+        events: std::collections::VecDeque<
+            std::result::Result<Option<TranscriptEvent>, crate::error::AppError>,
+        >,
+        disconnect_result: Option<std::result::Result<Option<String>, crate::error::AppError>>,
+    }
+
+    #[async_trait::async_trait]
+    impl stt::SttProvider for FakeReplayStt {
+        async fn connect(
+            &mut self,
+            _config: &SttConfig,
+        ) -> std::result::Result<(), crate::error::AppError> {
+            Ok(())
+        }
+
+        async fn send_audio(
+            &mut self,
+            chunk: &[u8],
+        ) -> std::result::Result<(), crate::error::AppError> {
+            self.received_bytes += chunk.len();
+            Ok(())
+        }
+
+        async fn recv_transcript(
+            &mut self,
+        ) -> std::result::Result<Option<TranscriptEvent>, crate::error::AppError> {
+            if let Some(event) = self.events.pop_front() {
+                event
+            } else {
+                std::future::pending().await
+            }
+        }
+
+        async fn disconnect(
+            &mut self,
+        ) -> std::result::Result<Option<String>, crate::error::AppError> {
+            self.disconnect_result.take().unwrap_or(Ok(None))
+        }
+
+        fn name(&self) -> &str {
+            "fake-replay-stt"
+        }
+    }
+
+    #[tokio::test]
+    async fn transcribe_pcm_with_provider_replays_batch_and_streaming_audio() {
+        let pcm = vec![0x22u8; 6400];
+        let cfg = local_fallback_stt_config("/tmp/model".into(), "qwen3", &["Penfall".into()]);
+
+        let mut batch = FakeReplayStt {
+            received_bytes: 0,
+            events: std::collections::VecDeque::new(),
+            disconnect_result: Some(Ok(Some("本地识别结果".to_string()))),
+        };
+        let text = transcribe_pcm_with_provider(&mut batch, &cfg, &pcm, std::time::Duration::ZERO)
+            .await
+            .unwrap();
+        assert_eq!(batch.received_bytes, 6400);
+        assert_eq!(text, "本地识别结果");
+
+        let mut streaming = FakeReplayStt {
+            received_bytes: 0,
+            events: std::collections::VecDeque::from([
+                Ok(Some(TranscriptEvent::Partial {
+                    text: "半句".to_string(),
+                })),
+                Ok(Some(TranscriptEvent::Final {
+                    text: "第一句".to_string(),
+                    confidence: 1.0,
+                })),
+            ]),
+            disconnect_result: Some(Ok(Some("第二句".to_string()))),
+        };
+        let streamed_text = transcribe_pcm_with_provider(
+            &mut streaming,
+            &cfg,
+            &pcm,
+            std::time::Duration::from_millis(2),
+        )
+        .await
+        .unwrap();
+        assert_eq!(streaming.received_bytes, 6400);
+        assert_eq!(streamed_text, "第一句 第二句");
+    }
+
+    #[tokio::test]
+    async fn transcribe_pcm_with_provider_surfaces_stream_errors() {
+        let pcm = vec![0x22u8; 3200];
+        let cfg = local_fallback_stt_config("/tmp/model".into(), "qwen3", &[]);
+        let mut failing = FakeReplayStt {
+            received_bytes: 0,
+            events: std::collections::VecDeque::from([Ok(Some(TranscriptEvent::Error {
+                message: "upstream disconnected".to_string(),
+            }))]),
+            disconnect_result: None,
+        };
+        let err = transcribe_pcm_with_provider(
+            &mut failing,
+            &cfg,
+            &pcm,
+            std::time::Duration::from_millis(2),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("upstream disconnected"));
+    }
+
+    #[test]
+    fn streaming_provider_classification_matches_realtime_vs_batch() {
+        assert!(is_streaming_stt_provider(
+            stt::aliyun_qwen_audio::ALIYUN_QWEN_AUDIO_PROVIDER
+        ));
+        assert!(is_streaming_stt_provider(
+            stt::aliyun_qwen3_asr::ALIYUN_QWEN3_ASR_PROVIDER
+        ));
+        assert!(!is_streaming_stt_provider(
+            stt::config::LOCAL_SENSEVOICE_PROVIDER
+        ));
+        assert!(!is_streaming_stt_provider("openai"));
     }
 }

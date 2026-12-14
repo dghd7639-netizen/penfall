@@ -99,7 +99,8 @@
     "output_streaming_partial": "L'insertion en streaming s'est arrêtée trop tôt. Le texte inséré a été conservé. {{details}}",
     "llm_failed": "Le polissage IA a échoué. Le texte original a été sorti à la place. {{details}}",
     "llm_quota_exceeded": "Le quota IA cloud est dépassé. Passez à Pro ou utilisez le mode BYOK.",
-    "output_wayland_clipboard_copy_only": "Copied to clipboard. Paste manually on Wayland."
+    "output_wayland_clipboard_copy_only": "Copied to clipboard. Paste manually on Wayland.",
+    "stt_local_fallback": "Reconnaissance vocale cloud indisponible — basculement automatique vers le modèle local"
   },
   "cloudRecovery": {
     "title": "Penfall Cloud est temporairement indisponible",
@@ -338,7 +339,10 @@
     "rescueCopied": "Copié, prêt à coller",
     "rescueCopyFailed": "Échec de la copie",
     "rescueDismiss": "Fermer",
-    "rescueHint": "Ce texte n’a pas pu être saisi à l’endroit prévu ; copiez-le puis collez-le"
+    "rescueHint": "Ce texte n’a pas pu être saisi à l’endroit prévu ; copiez-le puis collez-le",
+    "rescueAudioSaved": "Audio conservé · {{seconds}}s",
+    "rescueRetry": "Réessayer",
+    "rescueAudioHint": "Échec de la reconnaissance, mais l'audio est conservé — cliquez sur Réessayer"
   },
   "settings": {
     "title": "Paramètres",
@@ -811,7 +815,9 @@
     "filterPolished": "Retouché",
     "filterIssues": "Incidents",
     "deleteEntry": "Supprimer l'entrée",
-    "failedToDeleteEntry": "Impossible de supprimer l'entrée"
+    "failedToDeleteEntry": "Impossible de supprimer l'entrée",
+    "allApps": "Toutes les apps",
+    "filterByApp": "Filtrer par app"
   },
   "upgrade": {
     "title": "Upgrade",

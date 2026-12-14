@@ -213,4 +213,26 @@ describe('History', () => {
     window.dispatchEvent(new CustomEvent(FOCUS_SEARCH_EVENT))
     expect(screen.getByPlaceholderText('history.searchPlaceholder')).toHaveFocus()
   })
+
+  it('filters history entries by recognized application when multiple apps exist', () => {
+    const orcaEntry: HistoryEntry = {
+      ...entry,
+      id: 2,
+      context_profile_id: 'prompt.orca',
+      context_label: 'Orca',
+      context_icon_key: 'prompt-code',
+      context_family: 'prompt_or_code',
+      raw_text: 'fix the tests',
+      polished_text: 'Fix the unit tests',
+    }
+    useAppStore.setState({ history: [entry, orcaEntry] })
+    render(<History />)
+
+    const appSelect = screen.getByRole('combobox', { name: 'history.filterByApp' })
+    fireEvent.click(appSelect)
+    fireEvent.click(screen.getByRole('option', { name: 'Orca (1)' }))
+
+    expect(screen.getByText('Fix the unit tests')).toBeInTheDocument()
+    expect(screen.queryByText('OpenTypeless')).toBeNull()
+  })
 })

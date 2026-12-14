@@ -2,6 +2,7 @@ pub mod capture;
 pub mod cue;
 pub mod monitor;
 pub mod recording;
+pub mod recovery;
 
 pub use capture::{AudioCaptureHandle, AudioConfig, CaptureState};
 

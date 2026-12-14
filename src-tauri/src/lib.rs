@@ -581,6 +581,23 @@ fn abort_recording(state: tauri::State<'_, pipeline::PipelineHandle>) -> Result<
     Ok(())
 }
 
+#[tauri::command]
+async fn retry_last_audio(
+    use_local: Option<bool>,
+    state: tauri::State<'_, pipeline::PipelineHandle>,
+) -> Result<(), String> {
+    state
+        .retry_last_audio(use_local.unwrap_or(false))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn dismiss_last_audio(state: tauri::State<'_, pipeline::PipelineHandle>) -> Result<(), String> {
+    state.dismiss_last_audio();
+    Ok(())
+}
+
 #[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LinuxLaunchEnv {
@@ -1291,6 +1308,8 @@ pub fn run() {
             start_recording,
             stop_recording,
             abort_recording,
+            retry_last_audio,
+            dismiss_last_audio,
             commands::ask::ask_anything,
             commands::ask::start_ask_dictation,
             commands::ask::stop_ask_dictation,

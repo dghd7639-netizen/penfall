@@ -99,7 +99,8 @@
     "output_streaming_partial": "ストリーミング挿入が途中で停止しました。挿入済みのテキストは保持されました。{{details}}",
     "llm_failed": "AIによる整形に失敗しました。代わりに元のテキストを出力しました。{{details}}",
     "llm_quota_exceeded": "クラウドAIの利用枠を超えました。Proにアップグレードするか、BYOKモードに切り替えてください。",
-    "output_wayland_clipboard_copy_only": "Copied to clipboard. Paste manually on Wayland."
+    "output_wayland_clipboard_copy_only": "Copied to clipboard. Paste manually on Wayland.",
+    "stt_local_fallback": "クラウド音声認識に接続できなかったため、ローカルモデルに自動切替しました"
   },
   "cloudRecovery": {
     "title": "Penfall Cloud は一時的に利用できません",
@@ -338,7 +339,10 @@
     "rescueCopied": "コピーしました。貼り付けできます",
     "rescueCopyFailed": "コピーに失敗しました",
     "rescueDismiss": "閉じる",
-    "rescueHint": "このテキストは元の場所に入力できませんでした。コピーして貼り付けてください"
+    "rescueHint": "このテキストは元の場所に入力できませんでした。コピーして貼り付けてください",
+    "rescueAudioSaved": "録音を保持 · {{seconds}}秒",
+    "rescueRetry": "再認識",
+    "rescueAudioHint": "認識に失敗しましたが録音は一時保持されています。「再認識」でやり直せます"
   },
   "settings": {
     "title": "設定",
@@ -811,7 +815,9 @@
     "filterPolished": "推敲済み",
     "filterIssues": "問題あり",
     "deleteEntry": "この履歴を削除",
-    "failedToDeleteEntry": "履歴の削除に失敗しました"
+    "failedToDeleteEntry": "履歴の削除に失敗しました",
+    "allApps": "すべてのアプリ",
+    "filterByApp": "アプリで絞り込む"
   },
   "upgrade": {
     "title": "アップグレード",
