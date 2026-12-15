@@ -493,6 +493,10 @@ export function VaultPane() {
                 </label>
                 <input
                   type="text"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
                   value={form.username}
                   onChange={(e) => setForm({ ...form, username: e.target.value })}
                   placeholder={t('vault.fieldUsernamePlaceholder')}
@@ -521,6 +525,9 @@ export function VaultPane() {
                   <input
                     type={showFormPassword ? 'text' : 'password'}
                     autoComplete="new-password"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
                     value={form.password}
                     onChange={(e) =>
                       setForm({

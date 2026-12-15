@@ -224,15 +224,26 @@ impl VaultPickerState {
             }
         }
 
-        type_vault_value(
+        let result = type_vault_value(
             app_handle,
-            &secret,
-            kind == VaultFieldKind::Password,
-            target_guard.native_identity.as_deref(),
-            &paste_shortcut,
-            restore_clipboard_after_paste,
+            VaultOutputRequest {
+                value: &secret,
+                is_credential: true,
+                is_secret: kind == VaultFieldKind::Password,
+                native_identity: target_guard.native_identity.as_deref(),
+                paste_shortcut: &paste_shortcut,
+                restore_clipboard_after_paste,
+            },
         )
         .await?;
+
+        tracing::info!(
+            "Vault fill completed: field={:?}, chars={}, strategy={:?}, status={:?}",
+            kind,
+            secret.chars().count(),
+            result.strategy_used,
+            result.status
+        );
 
         let _ = store.touch_last_used(entry_id);
         if kind == VaultFieldKind::Username {
@@ -270,35 +281,60 @@ impl VaultPickerState {
 
         type_vault_value(
             app_handle,
-            &session.raw_text,
-            false,
-            session.target_guard.native_identity.as_deref(),
-            &session.paste_shortcut,
-            session.restore_clipboard_after_paste,
+            VaultOutputRequest {
+                value: &session.raw_text,
+                is_credential: false,
+                is_secret: false,
+                native_identity: session.target_guard.native_identity.as_deref(),
+                paste_shortcut: &session.paste_shortcut,
+                restore_clipboard_after_paste: session.restore_clipboard_after_paste,
+            },
         )
         .await
+        .map(|_| ())
     }
+}
+
+struct VaultOutputRequest<'a> {
+    value: &'a str,
+    is_credential: bool,
+    is_secret: bool,
+    native_identity: Option<&'a str>,
+    paste_shortcut: &'a str,
+    restore_clipboard_after_paste: bool,
+}
+
+/// Decides whether a vault insertion should use clipboard paste instead of simulated keystrokes.
+///
+/// On macOS, `enigo::Keyboard::text()` posts up to 20 characters in a single `CGEvent` with
+/// `keycode = 0` via `CGEventKeyboardSetUnicodeString`. In Chromium/Electron `<input type="password">`,
+/// `<input type="tel">`, `<input type="number">`, and native `NSSecureTextField` (where IME is disabled
+/// and `EnableSecureEventInput()` is active), multi-character `CGEventKeyboardSetUnicodeString` payloads
+/// are truncated (e.g., Blink's `WebKeyboardEvent::text[4]` 3-char cap) or mangled by active modifiers.
+/// Using a concealed, transient `NSPasteboard` write + native `Cmd+V` + lossless clipboard restore
+/// guarantees byte-for-byte fidelity across every browser and app while keeping clipboard history clean.
+fn should_use_clipboard_for_vault(is_credential: bool, strategy: InsertionStrategy) -> bool {
+    if cfg!(target_os = "macos") && is_credential {
+        return true;
+    }
+    strategy == InsertionStrategy::ClipboardPaste
 }
 
 async fn type_vault_value(
     app_handle: &AppHandle,
-    value: &str,
-    is_secret: bool,
-    native_identity: Option<&str>,
-    paste_shortcut: &str,
-    restore_clipboard_after_paste: bool,
-) -> Result<(), String> {
-    let strategy = InsertionStrategy::Auto.for_target(native_identity);
-    let use_clipboard = strategy == InsertionStrategy::ClipboardPaste;
+    req: VaultOutputRequest<'_>,
+) -> Result<crate::output::InsertResult, String> {
+    let strategy = InsertionStrategy::Auto.for_target(req.native_identity);
+    let use_clipboard = should_use_clipboard_for_vault(req.is_credential, strategy);
 
     if use_clipboard {
         let options = ClipboardOutputOptions {
-            restore_after_paste: restore_clipboard_after_paste || is_secret,
-            paste_shortcut: PasteShortcut::from_config_value(paste_shortcut),
+            restore_after_paste: req.restore_clipboard_after_paste || req.is_credential,
+            paste_shortcut: PasteShortcut::from_config_value(req.paste_shortcut),
             auto_paste: true,
         };
         #[cfg(target_os = "macos")]
-        let output = if is_secret {
+        let output = if req.is_secret {
             ClipboardOutput::with_concealed_options(options)
         } else {
             ClipboardOutput::with_options(options)
@@ -306,30 +342,26 @@ async fn type_vault_value(
         #[cfg(not(target_os = "macos"))]
         let output = ClipboardOutput::with_options(options);
 
-        output.type_text(value).await.map_err(|e| e.to_string())?;
-        return Ok(());
+        return output.type_text(req.value).await.map_err(|e| e.to_string());
     }
 
-    // Prefer direct keyboard input so passwords never touch the system clipboard
-    // and work even in fields that block Cmd+V paste.
     let keyboard = KeyboardOutput::new(app_handle);
-    match keyboard.type_text(value).await {
-        Ok(_) => Ok(()),
+    match keyboard.type_text(req.value).await {
+        Ok(res) => Ok(res),
         Err(kb_err) => {
-            if is_secret {
+            if req.is_secret {
                 #[cfg(target_os = "macos")]
                 {
                     let options = ClipboardOutputOptions {
                         restore_after_paste: true,
-                        paste_shortcut: PasteShortcut::from_config_value(paste_shortcut),
+                        paste_shortcut: PasteShortcut::from_config_value(req.paste_shortcut),
                         auto_paste: true,
                     };
                     let output = ClipboardOutput::with_concealed_options(options);
                     output
-                        .type_text(value)
+                        .type_text(req.value)
                         .await
-                        .map_err(|e| format!("{kb_err}; {e}"))?;
-                    Ok(())
+                        .map_err(|e| format!("{kb_err}; {e}"))
                 }
                 #[cfg(not(target_os = "macos"))]
                 {
@@ -337,15 +369,14 @@ async fn type_vault_value(
                 }
             } else {
                 let options = ClipboardOutputOptions {
-                    restore_after_paste: restore_clipboard_after_paste,
-                    paste_shortcut: PasteShortcut::from_config_value(paste_shortcut),
+                    restore_after_paste: req.restore_clipboard_after_paste,
+                    paste_shortcut: PasteShortcut::from_config_value(req.paste_shortcut),
                     auto_paste: true,
                 };
                 ClipboardOutput::with_options(options)
-                    .type_text(value)
+                    .type_text(req.value)
                     .await
-                    .map_err(|e| format!("{kb_err}; {e}"))?;
-                Ok(())
+                    .map_err(|e| format!("{kb_err}; {e}"))
             }
         }
     }
@@ -411,4 +442,33 @@ pub fn try_intercept_dictation(
         },
     );
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn macos_credential_fills_always_use_concealed_transient_clipboard_paste() {
+        let chrome_strategy = InsertionStrategy::Auto.for_target(Some("com.google.Chrome"));
+        let wechat_strategy = InsertionStrategy::Auto.for_target(Some("com.tencent.xinWeChat"));
+
+        #[cfg(target_os = "macos")]
+        {
+            assert!(should_use_clipboard_for_vault(true, chrome_strategy));
+            assert!(should_use_clipboard_for_vault(true, wechat_strategy));
+            // Raw spoken phrase escape hatch still respects normal target strategy.
+            assert!(!should_use_clipboard_for_vault(false, chrome_strategy));
+            assert!(should_use_clipboard_for_vault(false, wechat_strategy));
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert!(!should_use_clipboard_for_vault(true, chrome_strategy));
+            assert!(should_use_clipboard_for_vault(
+                true,
+                InsertionStrategy::ClipboardPaste
+            ));
+        }
+    }
 }

@@ -339,19 +339,84 @@ fn restore_clipboard_if_safe(
 }
 
 #[cfg(target_os = "macos")]
+fn simulate_paste_cgevent() -> Result<(), AppError> {
+    use std::ffi::c_void;
+
+    const KEYCODE_V: u16 = 0x09; // kVK_ANSI_V
+    const FLAG_MASK_COMMAND: u64 = 0x0010_0000; // kCGEventFlagMaskCommand
+    const HID_EVENT_TAP: u32 = 0; // kCGHIDEventTap
+    const PRIVATE_STATE: i32 = -1; // kCGEventSourceStatePrivate (clean modifiers, no CapsLock/Shift leak)
+    const EVENT_SOURCE_USER_DATA: u32 = 42;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceCreate(state_id: i32) -> *mut c_void;
+        fn CGEventCreateKeyboardEvent(
+            source: *const c_void,
+            keycode: u16,
+            key_down: bool,
+        ) -> *mut c_void;
+        fn CGEventSetFlags(event: *mut c_void, flags: u64);
+        fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
+        fn CGEventPost(tap: u32, event: *mut c_void);
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFRelease(cf: *const c_void);
+    }
+
+    // SAFETY: CoreGraphics event source and keyboard events are created, configured,
+    // posted, and released strictly within this scope.
+    unsafe {
+        let source = CGEventSourceCreate(PRIVATE_STATE);
+        if source.is_null() {
+            return Err(AppError::Output(
+                "Failed to create CoreGraphics event source for paste".to_string(),
+            ));
+        }
+
+        let mut result = Ok(());
+        for key_down in [true, false] {
+            let event = CGEventCreateKeyboardEvent(source, KEYCODE_V, key_down);
+            if event.is_null() {
+                result = Err(AppError::Output(
+                    "Failed to create CoreGraphics keyboard event for paste".to_string(),
+                ));
+                break;
+            }
+            CGEventSetFlags(event, FLAG_MASK_COMMAND);
+            CGEventSetIntegerValueField(
+                event,
+                EVENT_SOURCE_USER_DATA,
+                i64::from(enigo::EVENT_MARKER),
+            );
+            CGEventPost(HID_EVENT_TAP, event);
+            CFRelease(event);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        CFRelease(source);
+        result
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn simulate_paste(_shortcut: PasteShortcut) -> Result<(), AppError> {
-    let status = std::process::Command::new("osascript")
-        .args([
-            "-e",
-            r#"tell application "System Events" to keystroke "v" using command down"#,
-        ])
-        .status()
-        .map_err(|e| AppError::Output(format!("osascript error: {}", e)))?;
-    if !status.success() {
-        return Err(AppError::Output(format!(
-            "osascript paste failed with exit code: {:?}",
-            status.code()
-        )));
+    if let Err(cg_err) = simulate_paste_cgevent() {
+        tracing::warn!("CGEvent Cmd+V failed ({cg_err}); falling back to osascript");
+        let status = std::process::Command::new("/usr/bin/osascript")
+            .args([
+                "-e",
+                r#"tell application "System Events" to keystroke "v" using command down"#,
+            ])
+            .status()
+            .map_err(|e| AppError::Output(format!("osascript error: {}", e)))?;
+        if !status.success() {
+            return Err(AppError::Output(format!(
+                "osascript paste failed with exit code: {:?}",
+                status.code()
+            )));
+        }
     }
     Ok(())
 }
