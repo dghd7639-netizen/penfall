@@ -826,3 +826,12 @@ export async function vaultTypeRawText(sessionId: number): Promise<void> {
 export async function dismissVaultPicker(sessionId?: number): Promise<void> {
   return invoke('dismiss_vault_picker', { sessionId: sessionId ?? null })
 }
+
+export async function setCapsuleBounds(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): Promise<void> {
+  return invoke('set_capsule_bounds', { x, y, width, height })
+}

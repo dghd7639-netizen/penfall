@@ -191,18 +191,23 @@ fn should_restore_main_window_on_reopen(_has_visible_windows: bool) -> bool {
     true
 }
 
-/// Clicking the capsule (e.g. the undo button) must not activate the app: activation raises
-/// every app window, so the main window would jump in front of what the user is working in.
+/// Configures the macOS capsule window so clicking it never activates the app (which would
+/// raise the main window in front of what the user is working in), and places it at
+/// `NSStatusWindowLevel` (above the Dock and app floating panels, below native pop-up menus
+/// and Touch ID prompts) with `FullScreenAuxiliary` so pickers stay unobstructed.
 #[cfg(target_os = "macos")]
-fn prevent_capsule_activation(window: &tauri::WebviewWindow) {
+fn configure_capsule_window(window: &tauri::WebviewWindow) {
     use objc2::runtime::{AnyObject, Bool, Sel};
     use objc2::{msg_send, sel};
+
+    const NS_STATUS_WINDOW_LEVEL: isize = 25;
+    const NS_WINDOW_COLLECTION_BEHAVIOR_FULL_SCREEN_AUXILIARY: usize = 1 << 8;
 
     let Ok(ptr) = window.ns_window() else { return };
     let ns_window = ptr as *mut AnyObject;
     let selector: Sel = sel!(_setPreventsActivation:);
-    // SAFETY: `ns_window` is the live NSWindow of the capsule; the private selector is only
-    // sent after checking that this macOS version implements it.
+    // SAFETY: `ns_window` is the live NSWindow of the capsule on the main thread during setup;
+    // `_setPreventsActivation:` is only sent after verifying `respondsToSelector:`.
     unsafe {
         let responds: Bool = msg_send![ns_window, respondsToSelector: selector];
         if responds.as_bool() {
@@ -210,6 +215,160 @@ fn prevent_capsule_activation(window: &tauri::WebviewWindow) {
         } else {
             tracing::warn!("NSWindow does not support _setPreventsActivation:");
         }
+        let _: () = msg_send![ns_window, setLevel: NS_STATUS_WINDOW_LEVEL];
+        let behavior: usize = msg_send![ns_window, collectionBehavior];
+        let _: () = msg_send![
+            ns_window,
+            setCollectionBehavior: behavior | NS_WINDOW_COLLECTION_BEHAVIOR_FULL_SCREEN_AUXILIARY
+        ];
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CocoaPoint {
+    x: f64,
+    y: f64,
+}
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CocoaSize {
+    width: f64,
+    height: f64,
+}
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CocoaRect {
+    origin: CocoaPoint,
+    size: CocoaSize,
+}
+
+#[cfg(target_os = "macos")]
+// SAFETY: `CocoaPoint`, `CocoaSize`, and `CocoaRect` have identical C layout and Obj-C type
+// encodings to 64-bit macOS `CGPoint` / `CGSize` / `CGRect` (`NSPoint` / `NSSize` / `NSRect`).
+unsafe impl objc2::Encode for CocoaPoint {
+    const ENCODING: objc2::Encoding =
+        objc2::Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+}
+
+#[cfg(target_os = "macos")]
+unsafe impl objc2::Encode for CocoaSize {
+    const ENCODING: objc2::Encoding =
+        objc2::Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
+}
+
+#[cfg(target_os = "macos")]
+unsafe impl objc2::Encode for CocoaRect {
+    const ENCODING: objc2::Encoding =
+        objc2::Encoding::Struct("CGRect", &[CocoaPoint::ENCODING, CocoaSize::ENCODING]);
+}
+
+#[cfg(target_os = "macos")]
+fn top_left_rect_to_cocoa_rect(
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    primary_screen_height: f64,
+) -> CocoaRect {
+    CocoaRect {
+        origin: CocoaPoint {
+            x,
+            y: primary_screen_height - (y + height),
+        },
+        size: CocoaSize { width, height },
+    }
+}
+
+/// Atomically updates the capsule window's position and size in top-left logical coordinates.
+///
+/// On macOS, calling Tauri's `setPosition` and `setSize` separately dispatches `setFrameTopLeftPoint:`
+/// and `setContentSize:` asynchronously (`setContentSize:` keeps the bottom-left corner fixed!),
+/// causing vertical jumps and coordinate drift whenever height changes. Calling
+/// `-[NSWindow setFrame:display:]` on the main thread updates both in one atomic frame commit.
+#[tauri::command]
+async fn set_capsule_bounds(
+    app: tauri::AppHandle,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    if !x.is_finite()
+        || !y.is_finite()
+        || !width.is_finite()
+        || !height.is_finite()
+        || width <= 0.0
+        || height <= 0.0
+    {
+        return Err("invalid_capsule_bounds".to_string());
+    }
+
+    let window = app
+        .get_webview_window("capsule")
+        .ok_or_else(|| "capsule_window_missing".to_string())?;
+
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::rc::autoreleasepool;
+        use objc2::runtime::{AnyObject, Bool};
+        use objc2::{class, msg_send};
+
+        let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+        let win_for_main = window.clone();
+        window
+            .run_on_main_thread(move || {
+                let outcome = autoreleasepool(|_| -> Result<(), String> {
+                    let screens: *mut AnyObject = unsafe { msg_send![class!(NSScreen), screens] };
+                    let primary_screen: *mut AnyObject = if screens.is_null() {
+                        std::ptr::null_mut()
+                    } else {
+                        unsafe { msg_send![screens, firstObject] }
+                    };
+                    if primary_screen.is_null() {
+                        win_for_main
+                            .set_size(tauri::LogicalSize::new(width, height))
+                            .map_err(|e| e.to_string())?;
+                        win_for_main
+                            .set_position(tauri::LogicalPosition::new(x, y))
+                            .map_err(|e| e.to_string())?;
+                        return Ok(());
+                    }
+
+                    let primary_frame: CocoaRect = unsafe { msg_send![primary_screen, frame] };
+                    let target =
+                        top_left_rect_to_cocoa_rect(x, y, width, height, primary_frame.size.height);
+
+                    let ptr = win_for_main.ns_window().map_err(|e| e.to_string())?;
+                    let ns_window = ptr as *mut AnyObject;
+                    // SAFETY: `ns_window` is the live capsule NSWindow on the AppKit main thread,
+                    // and `CocoaRect` matches `NSRect`/`CGRect` layout and Objective-C encoding.
+                    unsafe {
+                        let _: () = msg_send![ns_window, setFrame: target display: Bool::YES];
+                    }
+                    Ok(())
+                });
+                let _ = tx.send(outcome);
+            })
+            .map_err(|e| e.to_string())?;
+
+        rx.await.map_err(|e| e.to_string())?
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        window
+            .set_size(tauri::LogicalSize::new(width, height))
+            .map_err(|e| e.to_string())?;
+        window
+            .set_position(tauri::LogicalPosition::new(x, y))
+            .map_err(|e| e.to_string())?;
+        Ok(())
     }
 }
 
@@ -326,6 +485,85 @@ mod tests {
     #[test]
     fn dock_reopen_restores_main_window_even_when_capsule_is_visible() {
         assert!(should_restore_main_window_on_reopen(true));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn top_left_rect_converts_to_cocoa_bottom_left_coordinates() {
+        // Primary screen 1512x982: upward-expanded popover at y=523..883 -> Cocoa y=99..459
+        let rect = top_left_rect_to_cocoa_rect(726.0, 523.0, 344.0, 360.0, 982.0);
+        assert_eq!(rect.origin, CocoaPoint { x: 726.0, y: 99.0 });
+        assert_eq!(
+            rect.size,
+            CocoaSize {
+                width: 344.0,
+                height: 360.0
+            }
+        );
+
+        // Secondary display stacked above primary (top-left y = -1080, height = 300)
+        let above = top_left_rect_to_cocoa_rect(100.0, -1080.0, 344.0, 300.0, 982.0);
+        assert_eq!(
+            above.origin,
+            CocoaPoint {
+                x: 100.0,
+                y: 1762.0
+            }
+        );
+
+        // Secondary display below primary (top-left y = 1762, height = 300)
+        let below = top_left_rect_to_cocoa_rect(100.0, 1762.0, 344.0, 300.0, 982.0);
+        assert_eq!(
+            below.origin,
+            CocoaPoint {
+                x: 100.0,
+                y: -1080.0
+            }
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cocoa_rect_encoding_matches_nsscreen_frame() {
+        use objc2::rc::autoreleasepool;
+        use objc2::runtime::{AnyObject, Bool};
+        use objc2::{class, msg_send, sel};
+
+        autoreleasepool(|_| unsafe {
+            let screens: *mut AnyObject = msg_send![class!(NSScreen), screens];
+            if !screens.is_null() {
+                let primary: *mut AnyObject = msg_send![screens, firstObject];
+                if !primary.is_null() {
+                    let frame: CocoaRect = msg_send![primary, frame];
+                    assert!(frame.size.width > 0.0);
+                    assert!(frame.size.height > 0.0);
+                }
+            }
+
+            // Verify NSWindow exposes `setFrame:display:`, `setLevel:`, and `collectionBehavior`
+            // with the exact Rust ABI encodings used at runtime.
+            let ns_window_cls = class!(NSWindow);
+            assert_eq!(
+                ns_window_cls.verify_sel::<(CocoaRect, Bool), ()>(sel!(setFrame:display:)),
+                Ok(()),
+                "CocoaRect encoding must match -[NSWindow setFrame:display:]"
+            );
+            assert_eq!(
+                ns_window_cls.verify_sel::<(isize,), ()>(sel!(setLevel:)),
+                Ok(()),
+                "isize encoding must match -[NSWindow setLevel:]"
+            );
+            assert_eq!(
+                ns_window_cls.verify_sel::<(), usize>(sel!(collectionBehavior)),
+                Ok(()),
+                "usize encoding must match -[NSWindow collectionBehavior]"
+            );
+            assert_eq!(
+                ns_window_cls.verify_sel::<(usize,), ()>(sel!(setCollectionBehavior:)),
+                Ok(()),
+                "usize encoding must match -[NSWindow setCollectionBehavior:]"
+            );
+        });
     }
 
     #[test]
@@ -974,7 +1212,7 @@ pub fn run() {
 
             #[cfg(target_os = "macos")]
             if let Some(window) = app.get_webview_window("capsule") {
-                prevent_capsule_activation(&window);
+                configure_capsule_window(&window);
             }
 
             let app_handle = app.handle().clone();
@@ -1333,6 +1571,7 @@ pub fn run() {
             commands::app_mappings::reset_custom_app_mappings,
             commands::app_mappings::set_family_scene_assignment,
             show_ask_window,
+            set_capsule_bounds,
             commands::misc::check_accessibility_permission,
             commands::misc::request_accessibility_permission,
             commands::misc::request_browser_access,

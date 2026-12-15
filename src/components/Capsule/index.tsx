@@ -74,7 +74,7 @@ export function Capsule() {
   const dragStart = useRef<{ x: number; y: number } | null>(null)
   const isDragging = useRef(false)
 
-  useCapsuleResize()
+  const { popoverHorizontal = 'right' } = useCapsuleResize()
 
   const hasError = pipelineError !== null
   const hasLearnedNotice = useAppStore((s) => s.learnedCorrections.length > 0)
@@ -127,6 +127,7 @@ export function Capsule() {
 
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault()
+    if (hasVaultPicker) return
     if (!contextMenuOpen) {
       setTranslationTargetMenuOpen(false)
       setContextMenuOpen(true)
@@ -147,23 +148,33 @@ export function Capsule() {
     }
   }, [capsuleState, pipelineState, setTranslationTargetMenuOpen, translationTargetMenuOpen])
 
+  const containerAlignment = hasVaultPicker
+    ? `items-end p-3 ${popoverHorizontal === 'left' ? 'justify-end' : 'justify-start'}`
+    : contextMenuOpen
+      ? `items-end ${popoverHorizontal === 'left' ? 'justify-end' : 'justify-start'}`
+      : 'items-center justify-start'
+
+  const shellPositionClass = contextMenuOpen
+    ? popoverHorizontal === 'left'
+      ? 'right-3 bottom-3'
+      : 'left-3 bottom-3'
+    : 'left-3'
+
   return (
     <div
-      className="w-full h-full flex items-center justify-start relative"
+      className={`w-full h-full flex relative ${containerAlignment}`}
       style={{ background: 'transparent' }}
       onContextMenu={handleContextMenu}
     >
       {hasVaultPicker ? (
-        <div className="pl-3">
-          <VaultPickerPopover />
-        </div>
+        <VaultPickerPopover align={popoverHorizontal} />
       ) : (
         <>
           {/* Persistent outer shell — jelly capsule */}
           <motion.div
             layout
             transition={{ layout: { duration: 0.2, ease: [0.2, 0, 0, 1] } }}
-            className={`absolute left-3 rounded-full pointer-events-auto shrink-0 ${
+            className={`absolute ${shellPositionClass} rounded-full pointer-events-auto shrink-0 ${
               capsuleState === 'error'
                 ? 'jelly-capsule-error text-white'
                 : capsuleState === 'idle'
@@ -201,9 +212,9 @@ export function Capsule() {
             </AnimatePresence>
           </motion.div>
 
-          {/* Context menu appears to the right of capsule */}
+          {/* Context menu expands upward beside the capsule */}
           {contextMenuOpen && contextMenuReady && (
-            <div className="ml-2">
+            <div className={popoverHorizontal === 'left' ? 'mr-[56px] mb-3' : 'ml-[56px] mb-3'}>
               <CapsuleContextMenu onClose={handleCloseMenu} />
             </div>
           )}

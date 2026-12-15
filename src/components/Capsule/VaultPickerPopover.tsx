@@ -1,8 +1,14 @@
 import { useState } from 'react'
+import { motion, useReducedMotion } from 'framer-motion'
 import { useTranslation } from 'react-i18next'
 import { KeyRound, User, X, CornerDownLeft, Settings2, Lock } from 'lucide-react'
+import type { PopoverHorizontal } from '../../hooks/useCapsuleResize'
 import { useAppStore, type VaultMatchReason } from '../../stores/appStore'
 import { dismissVaultPicker, fillVaultEntry, vaultTypeRawText } from '../../lib/tauri'
+
+interface Props {
+  align?: PopoverHorizontal
+}
 
 function matchReasonBadgeKey(reason: VaultMatchReason | null): string | null {
   switch (reason) {
@@ -25,8 +31,9 @@ function errorKeyForFillFailure(error: unknown): string {
   return 'vault.picker.fillFailed'
 }
 
-export function VaultPickerPopover() {
+export function VaultPickerPopover({ align = 'right' }: Props) {
   const { t } = useTranslation()
+  const reduceMotion = useReducedMotion()
   const vaultPicker = useAppStore((s) => s.vaultPicker)
   const setVaultPicker = useAppStore((s) => s.setVaultPicker)
   const [busyId, setBusyId] = useState<number | 'raw' | null>(null)
@@ -90,15 +97,20 @@ export function VaultPickerPopover() {
   }
 
   return (
-    <div
+    <motion.div
       role="dialog"
       aria-label={isPassword ? t('vault.picker.passwordTitle') : t('vault.picker.accountTitle')}
+      data-align={align}
       onPointerDown={stopPointer}
       onPointerUp={stopPointer}
-      className="relative z-50 w-[304px] max-h-[316px] flex flex-col overflow-hidden pointer-events-auto capsule-popover"
+      initial={reduceMotion ? false : { opacity: 0, y: 8, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
+      style={{ transformOrigin: align === 'left' ? 'bottom right' : 'bottom left' }}
+      className="relative z-50 w-[320px] max-h-full flex flex-col overflow-hidden pointer-events-auto capsule-popover"
     >
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border shrink-0">
+      <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-border shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
           {isPassword ? (
             <KeyRound size={13} className="text-text-secondary shrink-0" />
@@ -109,7 +121,7 @@ export function VaultPickerPopover() {
             {isPassword ? t('vault.picker.passwordTitle') : t('vault.picker.accountTitle')}
           </span>
           {vaultPicker.query && (
-            <span className="px-1.5 py-0.5 rounded-[5px] bg-bg-secondary text-[10.5px] text-text-secondary truncate max-w-[84px]">
+            <span className="px-1.5 py-0.5 rounded-[5px] bg-bg-secondary text-[10.5px] text-text-secondary truncate max-w-[96px]">
               {vaultPicker.query}
             </span>
           )}
@@ -133,7 +145,7 @@ export function VaultPickerPopover() {
 
       {/* Entry list or empty state */}
       {vaultPicker.items.length === 0 ? (
-        <div className="px-3.5 py-4 text-center space-y-2.5">
+        <div className="px-4 py-5 text-center space-y-2.5">
           <p className="text-[12px] text-text-secondary">
             {isPassword ? t('vault.picker.emptyPasswords') : t('vault.picker.emptyAccounts')}
           </p>
@@ -146,7 +158,7 @@ export function VaultPickerPopover() {
           </button>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 overflow-y-auto p-1 space-y-0.5">
+        <div className="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-0.5">
           {vaultPicker.items.map((item) => {
             const badgeKey = matchReasonBadgeKey(item.match_reason)
             const isFilling = busyId === item.id
@@ -156,11 +168,11 @@ export function VaultPickerPopover() {
                 type="button"
                 disabled={busyId !== null}
                 onClick={() => void handleSelect(item.id)}
-                className="group w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[7px] border-none bg-transparent hover:bg-[var(--color-sidebar-hover)] disabled:opacity-60 cursor-pointer text-left transition-colors"
+                className="group w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[8px] border-none bg-transparent hover:bg-[var(--color-sidebar-hover)] disabled:opacity-60 cursor-pointer text-left transition-colors"
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-[12.5px] font-medium text-text-primary truncate">
+                    <span className="text-[12.5px] leading-[18px] font-medium text-text-primary truncate">
                       {item.label}
                     </span>
                     {badgeKey && (
@@ -169,7 +181,7 @@ export function VaultPickerPopover() {
                       </span>
                     )}
                   </div>
-                  <div className="text-[11px] text-text-tertiary truncate mt-0.5 font-mono">
+                  <div className="text-[11px] leading-[16px] text-text-tertiary truncate mt-0.5 font-mono">
                     {isPassword
                       ? item.username
                         ? `${item.username} · ••••••••`
@@ -197,7 +209,7 @@ export function VaultPickerPopover() {
       )}
 
       {/* Footer: escape hatch + manage */}
-      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-t border-border bg-bg-secondary/40 shrink-0">
+      <div className="flex items-center justify-between gap-2 px-2.5 py-2 border-t border-border bg-bg-secondary/40 shrink-0">
         <button
           type="button"
           disabled={busyId !== null}
@@ -216,6 +228,6 @@ export function VaultPickerPopover() {
           {t('vault.picker.manage')}
         </button>
       </div>
-    </div>
+    </motion.div>
   )
 }

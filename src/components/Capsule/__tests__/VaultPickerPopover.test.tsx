@@ -139,4 +139,27 @@ describe('VaultPickerPopover', () => {
     })
     expect(useAppStore.getState().vaultPicker).toBeNull()
   })
+
+  it('anchors its upward reveal transform origin to bottom-left or bottom-right by alignment', () => {
+    useAppStore.setState({
+      vaultPicker: {
+        session_id: 15,
+        kind: 'username',
+        raw_text: '我的账号',
+        query: null,
+        items: [],
+      },
+    })
+
+    const { rerender } = render(<VaultPickerPopover align="right" />)
+    const dialogRight = screen.getByRole('dialog')
+    expect(dialogRight).toHaveAttribute('data-align', 'right')
+    expect(dialogRight.style.transformOrigin).toBe('bottom left')
+    expect(dialogRight.className).toContain('max-h-full')
+
+    rerender(<VaultPickerPopover align="left" />)
+    const dialogLeft = screen.getByRole('dialog')
+    expect(dialogLeft).toHaveAttribute('data-align', 'left')
+    expect(dialogLeft.style.transformOrigin).toBe('bottom right')
+  })
 })
