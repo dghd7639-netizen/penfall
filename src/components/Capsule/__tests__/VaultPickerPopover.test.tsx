@@ -1,8 +1,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { VaultPickerPopover } from '../VaultPickerPopover'
 import { useAppStore } from '../../../stores/appStore'
-import { dismissVaultPicker, fillVaultEntry, vaultTypeRawText } from '../../../lib/tauri'
+import {
+  dismissVaultPicker,
+  fillVaultEntry,
+  setCapsulePointerTracking,
+  vaultTypeRawText,
+} from '../../../lib/tauri'
+
+type PointerEventHandler = (event: { payload: { x: number; y: number; inside: boolean } }) => void
+let pointerListener: PointerEventHandler | null = null
+
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn((eventName: string, handler: PointerEventHandler) => {
+    if (eventName === 'capsule:pointer') {
+      pointerListener = handler
+    }
+    return Promise.resolve(() => {
+      if (eventName === 'capsule:pointer' && pointerListener === handler) {
+        pointerListener = null
+      }
+    })
+  }),
+}))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -15,11 +36,13 @@ vi.mock('../../../lib/tauri', () => ({
   fillVaultEntry: vi.fn().mockResolvedValue(undefined),
   vaultTypeRawText: vi.fn().mockResolvedValue(undefined),
   dismissVaultPicker: vi.fn().mockResolvedValue(undefined),
+  setCapsulePointerTracking: vi.fn().mockResolvedValue(undefined),
 }))
 
 describe('VaultPickerPopover', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    pointerListener = null
     useAppStore.setState({ vaultPicker: null })
   })
 
@@ -161,5 +184,111 @@ describe('VaultPickerPopover', () => {
     const dialogLeft = screen.getByRole('dialog')
     expect(dialogLeft).toHaveAttribute('data-align', 'left')
     expect(dialogLeft.style.transformOrigin).toBe('bottom right')
+  })
+
+  it('tracks macOS capsule:pointer hover and press highlights repeatedly across sessions', async () => {
+    const items = [
+      {
+        id: 1,
+        label: '主账号',
+        username: 'main@example.com',
+        has_password: true,
+        domain: '',
+        pinned: false,
+        match_reason: null,
+      },
+      {
+        id: 2,
+        label: '副账号',
+        username: 'alt@example.com',
+        has_password: true,
+        domain: '',
+        pinned: false,
+        match_reason: null,
+      },
+    ]
+
+    const originalElementFromPoint = document.elementFromPoint
+    try {
+      // Session 1
+      useAppStore.setState({
+        vaultPicker: {
+          session_id: 21,
+          kind: 'username',
+          raw_text: '我的账号',
+          query: null,
+          items,
+        },
+      })
+      const view1 = render(<VaultPickerPopover key={21} />)
+      await waitFor(() => {
+        expect(setCapsulePointerTracking).toHaveBeenCalledWith(true)
+        expect(pointerListener).not.toBeNull()
+      })
+
+      const row1 = screen.getByRole('button', { name: /主账号/ })
+      const row2 = screen.getByRole('button', { name: /副账号/ })
+      document.elementFromPoint = vi.fn((x: number, y: number) =>
+        x === 80 && y === 60 ? row1 : x === 80 && y === 120 ? row2 : null,
+      )
+
+      act(() => {
+        pointerListener?.({ payload: { x: 80, y: 60, inside: true } })
+      })
+      expect(row1).toHaveAttribute('data-hovered', 'true')
+      expect(row2).not.toHaveAttribute('data-hovered')
+
+      act(() => {
+        pointerListener?.({ payload: { x: 80, y: 120, inside: true } })
+      })
+      expect(row1).not.toHaveAttribute('data-hovered')
+      expect(row2).toHaveAttribute('data-hovered', 'true')
+
+      fireEvent.pointerDown(row2, { button: 0 })
+      expect(row2).toHaveAttribute('data-pressed', 'true')
+      fireEvent.pointerUp(window)
+      expect(row2).not.toHaveAttribute('data-pressed')
+
+      act(() => {
+        pointerListener?.({ payload: { x: -1, y: -1, inside: false } })
+      })
+      expect(row2).not.toHaveAttribute('data-hovered')
+
+      view1.unmount()
+      await waitFor(() => {
+        expect(setCapsulePointerTracking).toHaveBeenCalledWith(false)
+      })
+
+      // Session 2 (must work identically on subsequent popups!)
+      vi.mocked(setCapsulePointerTracking).mockClear()
+      useAppStore.setState({
+        vaultPicker: {
+          session_id: 22,
+          kind: 'password',
+          raw_text: '我的密码',
+          query: null,
+          items,
+        },
+      })
+      render(<VaultPickerPopover key={22} />)
+      await waitFor(() => {
+        expect(setCapsulePointerTracking).toHaveBeenCalledWith(true)
+        expect(pointerListener).not.toBeNull()
+      })
+
+      const secondRow1 = screen.getByRole('button', { name: /主账号/ })
+      const secondRow2 = screen.getByRole('button', { name: /副账号/ })
+      document.elementFromPoint = vi.fn((x: number, y: number) =>
+        x === 80 && y === 60 ? secondRow1 : x === 80 && y === 120 ? secondRow2 : null,
+      )
+
+      act(() => {
+        pointerListener?.({ payload: { x: 80, y: 120, inside: true } })
+      })
+      expect(secondRow2).toHaveAttribute('data-hovered', 'true')
+      expect(secondRow1).not.toHaveAttribute('data-hovered')
+    } finally {
+      document.elementFromPoint = originalElementFromPoint
+    }
   })
 })

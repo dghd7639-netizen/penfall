@@ -79,7 +79,8 @@ export function Capsule() {
   const hasError = pipelineError !== null
   const hasLearnedNotice = useAppStore((s) => s.learnedCorrections.length > 0)
   const hasRescue = useAppStore((s) => s.rescue !== null)
-  const hasVaultPicker = useAppStore((s) => s.vaultPicker !== null)
+  const vaultPickerSessionId = useAppStore((s) => s.vaultPicker?.session_id ?? null)
+  const hasVaultPicker = vaultPickerSessionId !== null
   const capsuleState = getCapsuleState(pipelineState, hasError, hasLearnedNotice, hasRescue)
   const capsuleShellSize = getCapsuleShellSize(capsuleState)
 
@@ -167,7 +168,7 @@ export function Capsule() {
       onContextMenu={handleContextMenu}
     >
       {hasVaultPicker ? (
-        <VaultPickerPopover align={popoverHorizontal} />
+        <VaultPickerPopover key={vaultPickerSessionId} align={popoverHorizontal} />
       ) : (
         <>
           {/* Persistent outer shell — jelly capsule */}

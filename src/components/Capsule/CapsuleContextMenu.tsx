@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Settings,
@@ -12,6 +13,7 @@ import {
 } from 'lucide-react'
 import { setActiveTranslationTarget, setCapsuleAutoHide, updateConfig } from '../../lib/tauri'
 import { TARGET_LANGUAGES } from '../../lib/constants'
+import { useCapsulePointerHover } from '../../hooks/useCapsulePointerHover'
 import { useAppStore, type PolishStyle } from '../../stores/appStore'
 
 interface Props {
@@ -31,6 +33,30 @@ export function CapsuleContextMenu({ onClose }: Props) {
   const updateStoreConfig = useAppStore((s) => s.updateConfig)
   const capsuleAutoHide = config.capsule_auto_hide
   const targets = config.translation.targets
+  const menuRef = useRef<HTMLDivElement | null>(null)
+
+  const { hoveredId, pressedId, getItemHandlers } = useCapsulePointerHover({
+    active: true,
+    containerRef: menuRef,
+  })
+
+  const menuItemClass = (id: string) =>
+    `flex items-center gap-2.5 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary transition-[background-color,transform] duration-100 border-none cursor-pointer text-left ${
+      pressedId === id
+        ? 'bg-[var(--color-popover-item-active)] scale-[0.985]'
+        : hoveredId === id
+          ? 'bg-[var(--color-popover-item-hover)]'
+          : 'bg-transparent hover:bg-[var(--color-popover-item-hover)] active:bg-[var(--color-popover-item-active)] active:scale-[0.985]'
+    }`
+
+  const toggleItemClass = (id: string) =>
+    `flex items-center justify-between gap-2 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary transition-[background-color,transform] duration-100 border-none cursor-pointer text-left ${
+      pressedId === id
+        ? 'bg-[var(--color-popover-item-active)] scale-[0.985]'
+        : hoveredId === id
+          ? 'bg-[var(--color-popover-item-hover)]'
+          : 'bg-transparent hover:bg-[var(--color-popover-item-hover)] active:bg-[var(--color-popover-item-active)] active:scale-[0.985]'
+    }`
 
   const persistPatch = async (patch: Partial<typeof config>) => {
     const nextConfig = { ...useAppStore.getState().config, ...patch }
@@ -76,15 +102,16 @@ export function CapsuleContextMenu({ onClose }: Props) {
   return (
     <>
       <div className="fixed inset-0 z-40" onClick={onClose} />
-      <div className="relative z-50 w-[232px] p-1.5 capsule-popover" role="menu">
+      <div ref={menuRef} className="relative z-50 w-[232px] p-1.5 capsule-popover" role="menu">
         <button
           type="button"
+          {...getItemHandlers('open-main')}
           onClick={() => {
             void openMainWindow('#/')
             onClose()
           }}
           role="menuitem"
-          className="flex items-center gap-2.5 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-[var(--color-sidebar-hover)] transition-colors bg-transparent border-none cursor-pointer text-left"
+          className={menuItemClass('open-main')}
         >
           <AppWindow size={13.5} className="text-text-secondary shrink-0" />
           {t('capsule.menu.openMainWindow')}
@@ -97,8 +124,9 @@ export function CapsuleContextMenu({ onClose }: Props) {
           type="button"
           role="menuitemcheckbox"
           aria-checked={config.polish_enabled}
+          {...getItemHandlers('polish')}
           onClick={() => void persistPatch({ polish_enabled: !config.polish_enabled })}
-          className="flex items-center justify-between gap-2 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-[var(--color-sidebar-hover)] transition-colors bg-transparent border-none cursor-pointer text-left"
+          className={toggleItemClass('polish')}
         >
           <span className="flex items-center gap-2.5 min-w-0">
             <Sparkles size={13.5} className="text-text-secondary shrink-0" />
@@ -122,17 +150,25 @@ export function CapsuleContextMenu({ onClose }: Props) {
           >
             {POLISH_STYLES.map((style) => {
               const active = config.polish_style === style.value
+              const id = `style:${style.value}`
+              const hovered = hoveredId === id
+              const pressed = pressedId === id
               return (
                 <button
                   key={style.value}
                   type="button"
                   role="radio"
                   aria-checked={active}
+                  {...getItemHandlers(id)}
                   onClick={() => void persistPatch({ polish_style: style.value })}
                   className={`h-[24px] rounded-[6px] border-none px-1 text-[11px] cursor-pointer transition-colors truncate ${
                     active
                       ? 'bg-accent text-on-accent font-medium'
-                      : 'bg-bg-secondary text-text-secondary hover:bg-bg-tertiary hover:text-text-primary'
+                      : pressed
+                        ? 'bg-[var(--color-popover-item-active)] text-text-primary'
+                        : hovered
+                          ? 'bg-[var(--color-popover-item-hover)] text-text-primary'
+                          : 'bg-bg-secondary text-text-secondary hover:bg-[var(--color-popover-item-hover)] hover:text-text-primary'
                   }`}
                 >
                   {t(style.labelKey)}
@@ -147,8 +183,9 @@ export function CapsuleContextMenu({ onClose }: Props) {
           type="button"
           role="menuitemcheckbox"
           aria-checked={config.translate_enabled}
+          {...getItemHandlers('translate')}
           onClick={() => void persistPatch({ translate_enabled: !config.translate_enabled })}
-          className="flex items-center justify-between gap-2 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-[var(--color-sidebar-hover)] transition-colors bg-transparent border-none cursor-pointer text-left"
+          className={toggleItemClass('translate')}
         >
           <span className="flex items-center gap-2.5 min-w-0">
             <Languages size={13.5} className="text-text-secondary shrink-0" />
@@ -172,17 +209,25 @@ export function CapsuleContextMenu({ onClose }: Props) {
           >
             {targets.map((code) => {
               const active = config.translation.active_target === code
+              const id = `target:${code}`
+              const hovered = hoveredId === id
+              const pressed = pressedId === id
               return (
                 <button
                   key={code}
                   type="button"
                   role="radio"
                   aria-checked={active}
+                  {...getItemHandlers(id)}
                   onClick={() => void handleSelectTranslationTarget(code)}
                   className={`inline-flex items-center gap-1 h-[22px] rounded-[6px] border-none px-2 text-[11px] cursor-pointer transition-colors ${
                     active
                       ? 'bg-accent text-on-accent font-medium'
-                      : 'bg-bg-secondary text-text-secondary hover:bg-bg-tertiary hover:text-text-primary'
+                      : pressed
+                        ? 'bg-[var(--color-popover-item-active)] text-text-primary'
+                        : hovered
+                          ? 'bg-[var(--color-popover-item-hover)] text-text-primary'
+                          : 'bg-bg-secondary text-text-secondary hover:bg-[var(--color-popover-item-hover)] hover:text-text-primary'
                   }`}
                 >
                   {active && <Check size={10} />}
@@ -197,12 +242,13 @@ export function CapsuleContextMenu({ onClose }: Props) {
 
         <button
           type="button"
+          {...getItemHandlers('auto-hide')}
           onClick={async () => {
             await setCapsuleAutoHide(!capsuleAutoHide)
             onClose()
           }}
           role="menuitem"
-          className="flex items-center gap-2.5 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-[var(--color-sidebar-hover)] transition-colors bg-transparent border-none cursor-pointer text-left"
+          className={menuItemClass('auto-hide')}
         >
           {capsuleAutoHide ? (
             <Eye size={13.5} className="text-text-secondary shrink-0" />
@@ -214,12 +260,13 @@ export function CapsuleContextMenu({ onClose }: Props) {
 
         <button
           type="button"
+          {...getItemHandlers('settings')}
           onClick={() => {
             void openMainWindow('#/settings')
             onClose()
           }}
           role="menuitem"
-          className="flex items-center gap-2.5 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-[var(--color-sidebar-hover)] transition-colors bg-transparent border-none cursor-pointer text-left"
+          className={menuItemClass('settings')}
         >
           <Settings size={13.5} className="text-text-secondary shrink-0" />
           {t('capsule.menu.settings')}
@@ -227,12 +274,13 @@ export function CapsuleContextMenu({ onClose }: Props) {
 
         <button
           type="button"
+          {...getItemHandlers('history')}
           onClick={() => {
             void openMainWindow('#/history')
             onClose()
           }}
           role="menuitem"
-          className="flex items-center gap-2.5 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-[var(--color-sidebar-hover)] transition-colors bg-transparent border-none cursor-pointer text-left"
+          className={menuItemClass('history')}
         >
           <History size={13.5} className="text-text-secondary shrink-0" />
           {t('capsule.menu.history')}
@@ -242,6 +290,7 @@ export function CapsuleContextMenu({ onClose }: Props) {
 
         <button
           type="button"
+          {...getItemHandlers('exit')}
           onClick={() => {
             import('@tauri-apps/api/core')
               .then(({ invoke }) => invoke('plugin:process|exit', { code: 0 }))
@@ -249,7 +298,7 @@ export function CapsuleContextMenu({ onClose }: Props) {
             onClose()
           }}
           role="menuitem"
-          className="flex items-center gap-2.5 w-full px-2.5 py-1.5 rounded-[7px] text-[12.5px] text-text-primary hover:bg-[var(--color-sidebar-hover)] transition-colors bg-transparent border-none cursor-pointer text-left"
+          className={menuItemClass('exit')}
         >
           <LogOut size={13.5} className="text-text-secondary shrink-0" />
           {t('capsule.menu.exit')}

@@ -34,8 +34,13 @@ vi.mock('react-i18next', () => ({
   }),
 }))
 
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn().mockResolvedValue(() => {}),
+}))
+
 vi.mock('../../../lib/tauri', () => ({
   setCapsuleAutoHide: vi.fn().mockResolvedValue(undefined),
+  setCapsulePointerTracking: vi.fn().mockResolvedValue(undefined),
   updateConfig: vi.fn().mockResolvedValue(undefined),
   setActiveTranslationTarget: vi.fn().mockResolvedValue({
     targets: ['en', 'ja'],

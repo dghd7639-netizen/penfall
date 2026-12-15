@@ -285,6 +285,155 @@ fn top_left_rect_to_cocoa_rect(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+struct CapsulePointerPayload {
+    x: f64,
+    y: f64,
+    inside: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct CapsulePointerTracker {
+    active_generation: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl CapsulePointerTracker {
+    pub(crate) fn stop(&self) {
+        self.active_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn cocoa_mouse_to_content_local(
+    mouse: CocoaPoint,
+    content_rect: CocoaRect,
+) -> CapsulePointerPayload {
+    let local_x = mouse.x - content_rect.origin.x;
+    let local_y = (content_rect.origin.y + content_rect.size.height) - mouse.y;
+    let inside = local_x >= 0.0
+        && local_x <= content_rect.size.width
+        && local_y >= 0.0
+        && local_y <= content_rect.size.height;
+    if inside {
+        CapsulePointerPayload {
+            x: local_x.round(),
+            y: local_y.round(),
+            inside: true,
+        }
+    } else {
+        CapsulePointerPayload {
+            x: -1.0,
+            y: -1.0,
+            inside: false,
+        }
+    }
+}
+
+/// Enables or disables real-time cursor-in-capsule tracking on macOS while a floating capsule
+/// popover (Vault picker or context menu) is open.
+///
+/// Because the capsule window is non-activating (`_setPreventsActivation: YES`, `focusable: false`),
+/// macOS `WKWebView`'s `NSTrackingActiveInKeyWindow` tracking area drops `mouseMoved:` events when
+/// another app is frontmost. Sampling `[NSEvent mouseLocation]` against the capsule window's Cocoa
+/// content rect while a popover is open emits `capsule:pointer` coordinates so hover highlights
+/// stay responsive on every popup regardless of active application.
+#[tauri::command]
+async fn set_capsule_pointer_tracking(
+    app: tauri::AppHandle,
+    tracker: tauri::State<'_, CapsulePointerTracker>,
+    enabled: bool,
+) -> Result<(), String> {
+    if !enabled {
+        tracker.stop();
+        return Ok(());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::rc::autoreleasepool;
+        use objc2::runtime::{AnyObject, Bool};
+        use objc2::{class, msg_send};
+
+        let generation = tracker
+            .active_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let active_generation = tracker.active_generation.clone();
+
+        tauri::async_runtime::spawn(async move {
+            let mut last_emitted: Option<(i32, i32, bool)> = None;
+            loop {
+                if active_generation.load(std::sync::atomic::Ordering::SeqCst) != generation {
+                    break;
+                }
+                let Some(window) = app.get_webview_window("capsule") else {
+                    break;
+                };
+
+                let (tx, rx) = tokio::sync::oneshot::channel::<Option<CapsulePointerPayload>>();
+                let win_for_main = window.clone();
+                if window
+                    .run_on_main_thread(move || {
+                        let sample = autoreleasepool(|_| {
+                            let ptr = win_for_main.ns_window().ok()?;
+                            let ns_window = ptr as *mut AnyObject;
+                            // SAFETY: `ns_window` is the live capsule NSWindow on the AppKit main
+                            // thread; all selector encodings are verified by unit tests.
+                            unsafe {
+                                let visible: Bool = msg_send![ns_window, isVisible];
+                                if !visible.as_bool() {
+                                    return Some(CapsulePointerPayload {
+                                        x: -1.0,
+                                        y: -1.0,
+                                        inside: false,
+                                    });
+                                }
+                                let mouse: CocoaPoint = msg_send![class!(NSEvent), mouseLocation];
+                                let frame: CocoaRect = msg_send![ns_window, frame];
+                                let content: CocoaRect =
+                                    msg_send![ns_window, contentRectForFrameRect: frame];
+                                Some(cocoa_mouse_to_content_local(mouse, content))
+                            }
+                        });
+                        let _ = tx.send(sample);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+
+                let Ok(Some(payload)) = rx.await else {
+                    break;
+                };
+
+                if active_generation.load(std::sync::atomic::Ordering::SeqCst) != generation {
+                    break;
+                }
+
+                let key = if payload.inside {
+                    (payload.x as i32, payload.y as i32, true)
+                } else {
+                    (-1, -1, false)
+                };
+                if last_emitted != Some(key) {
+                    last_emitted = Some(key);
+                    let _ = app.emit_to("capsule", "capsule:pointer", payload);
+                }
+
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        });
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+    }
+
+    Ok(())
+}
+
 /// Atomically updates the capsule window's position and size in top-left logical coordinates.
 ///
 /// On macOS, calling Tauri's `setPosition` and `setSize` separately dispatches `setFrameTopLeftPoint:`
@@ -563,7 +712,82 @@ mod tests {
                 Ok(()),
                 "usize encoding must match -[NSWindow setCollectionBehavior:]"
             );
+            assert_eq!(
+                ns_window_cls.verify_sel::<(), Bool>(sel!(isVisible)),
+                Ok(()),
+                "Bool encoding must match -[NSWindow isVisible]"
+            );
+            assert_eq!(
+                ns_window_cls.verify_sel::<(), CocoaRect>(sel!(frame)),
+                Ok(()),
+                "CocoaRect encoding must match -[NSWindow frame]"
+            );
+            assert_eq!(
+                ns_window_cls.verify_sel::<(CocoaRect,), CocoaRect>(sel!(contentRectForFrameRect:)),
+                Ok(()),
+                "CocoaRect encoding must match -[NSWindow contentRectForFrameRect:]"
+            );
+            let mouse_location: CocoaPoint = msg_send![class!(NSEvent), mouseLocation];
+            assert!(mouse_location.x.is_finite() && mouse_location.y.is_finite());
         });
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cocoa_mouse_to_content_local_maps_cocoa_points_to_top_left_viewport() {
+        let content = CocoaRect {
+            origin: CocoaPoint { x: 200.0, y: 100.0 },
+            size: CocoaSize {
+                width: 344.0,
+                height: 280.0,
+            },
+        };
+
+        // Top-left corner of window is Cocoa y = origin.y + height = 380.
+        assert_eq!(
+            cocoa_mouse_to_content_local(CocoaPoint { x: 245.4, y: 330.2 }, content),
+            CapsulePointerPayload {
+                x: 45.0,
+                y: 50.0,
+                inside: true,
+            }
+        );
+
+        // Outside window bounds returns inside = false.
+        assert_eq!(
+            cocoa_mouse_to_content_local(CocoaPoint { x: 199.0, y: 200.0 }, content),
+            CapsulePointerPayload {
+                x: -1.0,
+                y: -1.0,
+                inside: false,
+            }
+        );
+
+        // Secondary display with negative Cocoa Y coordinates.
+        let lower_display = CocoaRect {
+            origin: CocoaPoint {
+                x: 100.0,
+                y: -600.0,
+            },
+            size: CocoaSize {
+                width: 344.0,
+                height: 200.0,
+            },
+        };
+        assert_eq!(
+            cocoa_mouse_to_content_local(
+                CocoaPoint {
+                    x: 180.0,
+                    y: -440.0
+                },
+                lower_display
+            ),
+            CapsulePointerPayload {
+                x: 80.0,
+                y: 40.0,
+                inside: true,
+            }
+        );
     }
 
     #[test]
@@ -1274,6 +1498,7 @@ pub fn run() {
             app.manage(dictionary_store);
             app.manage(vault_store);
             app.manage(vault::VaultPickerState::new());
+            app.manage(CapsulePointerTracker::default());
             app.manage(app_mapping_store);
             app.manage(shared_client);
             app.manage(context_detector);
@@ -1572,6 +1797,7 @@ pub fn run() {
             commands::app_mappings::set_family_scene_assignment,
             show_ask_window,
             set_capsule_bounds,
+            set_capsule_pointer_tracking,
             commands::misc::check_accessibility_permission,
             commands::misc::request_accessibility_permission,
             commands::misc::request_browser_access,

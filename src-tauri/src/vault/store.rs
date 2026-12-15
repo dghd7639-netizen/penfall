@@ -86,8 +86,8 @@ pub struct VaultPickerItem {
     pub match_reason: Option<VaultMatchReason>,
 }
 
-/// Active app/site hints collected when dictation started, used to sort matching
-/// accounts/passwords to the top of the floating picker.
+/// Active app/site hints collected when dictation started, used to annotate matching
+/// accounts/passwords with a badge in the floating picker without changing entry order.
 #[derive(Clone, Debug, Default)]
 pub struct ActiveContextHints {
     pub app_label: String,
@@ -137,7 +137,7 @@ impl VaultStore {
             "SELECT id, label, username, password_enc IS NOT NULL AND password_enc != '',
                     domain, aliases, pinned, last_used_at, updated_at
              FROM vault_entries
-             ORDER BY pinned DESC, COALESCE(last_used_at, '') DESC, updated_at DESC, id DESC",
+             ORDER BY pinned DESC, id ASC",
         )?;
         let rows = stmt.query_map([], map_summary_row)?;
         let mut items = Vec::new();
@@ -434,8 +434,9 @@ fn entry_matches_context(entry: &VaultEntrySummary, ctx: &ActiveContextHints) ->
     false
 }
 
-/// Filters and ranks vault entries for the floating picker:
-/// query match > recent filled account (for password mode) > current app/site > pinned > last used.
+/// Filters vault entries for the floating picker while keeping a completely fixed order
+/// (`pinned DESC, id ASC`). Context, spoken query, and recently filled account are still
+/// attached as `match_reason` badges in place without reordering items.
 pub fn rank_entries_for_picker(
     entries: &[VaultEntrySummary],
     kind: VaultFieldKind,
@@ -447,7 +448,7 @@ pub fn rank_entries_for_picker(
         .map(normalize_trigger_phrase)
         .filter(|q| !q.is_empty());
 
-    let mut scored: Vec<(u8, bool, String, String, i64, VaultPickerItem)> = entries
+    let mut items: Vec<VaultPickerItem> = entries
         .iter()
         .filter(|entry| match kind {
             VaultFieldKind::Username => !entry.username.is_empty(),
@@ -461,17 +462,17 @@ pub fn rank_entries_for_picker(
                 kind == VaultFieldKind::Password && recent_account_entry_id == Some(entry.id);
             let ctx_hit = entry_matches_context(entry, ctx);
 
-            let (priority, match_reason) = if query_hit {
-                (3u8, Some(VaultMatchReason::Query))
+            let match_reason = if query_hit {
+                Some(VaultMatchReason::Query)
             } else if recent_hit {
-                (2u8, Some(VaultMatchReason::RecentAccount))
+                Some(VaultMatchReason::RecentAccount)
             } else if ctx_hit {
-                (1u8, Some(VaultMatchReason::CurrentApp))
+                Some(VaultMatchReason::CurrentApp)
             } else {
-                (0u8, None)
+                None
             };
 
-            let item = VaultPickerItem {
+            VaultPickerItem {
                 id: entry.id,
                 label: entry.label.clone(),
                 username: entry.username.clone(),
@@ -479,30 +480,12 @@ pub fn rank_entries_for_picker(
                 domain: entry.domain.clone(),
                 pinned: entry.pinned,
                 match_reason,
-            };
-            (
-                priority,
-                entry.pinned,
-                entry.last_used_at.clone().unwrap_or_default(),
-                entry.updated_at.clone(),
-                entry.id,
-                item,
-            )
+            }
         })
         .collect();
 
-    scored.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| b.1.cmp(&a.1))
-            .then_with(|| b.2.cmp(&a.2))
-            .then_with(|| b.3.cmp(&a.3))
-            .then_with(|| b.4.cmp(&a.4))
-    });
-
-    scored
-        .into_iter()
-        .map(|(_, _, _, _, _, item)| item)
-        .collect()
+    items.sort_by(|a, b| b.pinned.cmp(&a.pinned).then_with(|| a.id.cmp(&b.id)));
+    items
 }
 
 #[cfg(test)]
@@ -615,7 +598,65 @@ mod tests {
     }
 
     #[test]
-    fn ranking_prioritizes_query_then_recent_account_then_current_app_then_pinned() {
+    fn list_summaries_keeps_fixed_order_after_use_and_edit() {
+        let (store, dir) = temp_store();
+        let primary = store
+            .create_entry(CreateVaultEntryInput {
+                label: "主账号".to_string(),
+                username: "main@example.com".to_string(),
+                password: Some("pw-main".to_string()),
+                domain: String::new(),
+                aliases: String::new(),
+                pinned: false,
+            })
+            .unwrap();
+        let secondary = store
+            .create_entry(CreateVaultEntryInput {
+                label: "副账号".to_string(),
+                username: "alt@example.com".to_string(),
+                password: Some("pw-alt".to_string()),
+                domain: String::new(),
+                aliases: String::new(),
+                pinned: false,
+            })
+            .unwrap();
+        let pinned = store
+            .create_entry(CreateVaultEntryInput {
+                label: "置顶账号".to_string(),
+                username: "pin@example.com".to_string(),
+                password: Some("pw-pin".to_string()),
+                domain: String::new(),
+                aliases: String::new(),
+                pinned: true,
+            })
+            .unwrap();
+
+        // Using or editing the second entry must NOT reorder the list.
+        store.touch_last_used(secondary.id).unwrap();
+        store
+            .update_entry(UpdateVaultEntryInput {
+                id: secondary.id,
+                label: "副账号（已更新）".to_string(),
+                username: "alt@example.com".to_string(),
+                password: None,
+                domain: String::new(),
+                aliases: String::new(),
+                pinned: false,
+            })
+            .unwrap();
+
+        let ids: Vec<i64> = store
+            .list_summaries()
+            .unwrap()
+            .into_iter()
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(ids, vec![pinned.id, primary.id, secondary.id]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn picker_keeps_fixed_order_while_attaching_match_badges() {
         let entries = vec![
             VaultEntrySummary {
                 id: 1,
@@ -636,7 +677,7 @@ mod tests {
                 domain: "github.com".to_string(),
                 aliases: String::new(),
                 pinned: false,
-                last_used_at: None,
+                last_used_at: Some("2026-12-14 01:00:00".to_string()),
                 updated_at: "2026-12-14 00:00:02".to_string(),
             },
             VaultEntrySummary {
@@ -647,8 +688,8 @@ mod tests {
                 domain: "aliyun.com".to_string(),
                 aliases: String::new(),
                 pinned: false,
-                last_used_at: None,
-                updated_at: "2026-12-14 00:00:03".to_string(),
+                last_used_at: Some("2026-12-15 12:00:00".to_string()),
+                updated_at: "2026-12-15 12:00:00".to_string(),
             },
             VaultEntrySummary {
                 id: 4,
@@ -669,23 +710,25 @@ mod tests {
             candidate_value: "github.com".to_string(),
         };
 
-        // Password mode omits entries without a password, puts recent_account first, then current_app, then pinned.
+        // Password mode omits entries without a password and keeps fixed order [1, 2, 3]
+        // even when entry 3 was recently filled and entry 2 matches the current site.
         let ranked_pw =
             rank_entries_for_picker(&entries, VaultFieldKind::Password, None, &ctx, Some(3));
         assert_eq!(
             ranked_pw.iter().map(|i| i.id).collect::<Vec<_>>(),
-            vec![3, 2, 1]
+            vec![1, 2, 3]
         );
-        assert_eq!(
-            ranked_pw[0].match_reason,
-            Some(VaultMatchReason::RecentAccount)
-        );
+        assert_eq!(ranked_pw[0].match_reason, None);
         assert_eq!(
             ranked_pw[1].match_reason,
             Some(VaultMatchReason::CurrentApp)
         );
+        assert_eq!(
+            ranked_pw[2].match_reason,
+            Some(VaultMatchReason::RecentAccount)
+        );
 
-        // Explicit spoken query outranks everything else.
+        // Spoken query marks the matching row without moving it out of its fixed position.
         let ranked_q = rank_entries_for_picker(
             &entries,
             VaultFieldKind::Username,
@@ -693,9 +736,11 @@ mod tests {
             &ctx,
             None,
         );
-        assert_eq!(ranked_q[0].id, 3);
-        assert_eq!(ranked_q[0].match_reason, Some(VaultMatchReason::Query));
-        assert_eq!(ranked_q[1].id, 2);
+        assert_eq!(
+            ranked_q.iter().map(|i| i.id).collect::<Vec<_>>(),
+            vec![1, 2, 3, 4]
+        );
         assert_eq!(ranked_q[1].match_reason, Some(VaultMatchReason::CurrentApp));
+        assert_eq!(ranked_q[2].match_reason, Some(VaultMatchReason::Query));
     }
 }

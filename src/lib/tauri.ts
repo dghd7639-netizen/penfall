@@ -835,3 +835,7 @@ export async function setCapsuleBounds(
 ): Promise<void> {
   return invoke('set_capsule_bounds', { x, y, width, height })
 }
+
+export async function setCapsulePointerTracking(enabled: boolean): Promise<void> {
+  return invoke('set_capsule_pointer_tracking', { enabled })
+}

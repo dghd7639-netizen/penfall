@@ -30,7 +30,7 @@ use self::auth::{AuthGate, VaultPasswordAuthPolicy};
 use self::intent::VaultFieldKind;
 use self::store::{rank_entries_for_picker, ActiveContextHints, VaultPickerItem, VaultStore};
 
-/// How long the most recently filled username entry gets boosted to #1 in password mode.
+/// How long the most recently filled username entry gets the "recently filled" badge in password mode.
 const RECENT_ACCOUNT_BOOST_TTL: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Debug, Serialize)]
@@ -158,6 +158,9 @@ impl VaultPickerState {
             }
         };
         if cleared {
+            if let Some(tracker) = app_handle.try_state::<crate::CapsulePointerTracker>() {
+                tracker.stop();
+            }
             let _ = app_handle.emit("vault:picker_closed", ());
         }
     }

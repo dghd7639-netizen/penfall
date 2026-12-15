@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'framer-motion'
 import { useTranslation } from 'react-i18next'
 import { KeyRound, User, X, CornerDownLeft, Settings2, Lock } from 'lucide-react'
 import type { PopoverHorizontal } from '../../hooks/useCapsuleResize'
+import { useCapsulePointerHover } from '../../hooks/useCapsulePointerHover'
 import { useAppStore, type VaultMatchReason } from '../../stores/appStore'
 import { dismissVaultPicker, fillVaultEntry, vaultTypeRawText } from '../../lib/tauri'
 
@@ -38,6 +39,13 @@ export function VaultPickerPopover({ align = 'right' }: Props) {
   const setVaultPicker = useAppStore((s) => s.setVaultPicker)
   const [busyId, setBusyId] = useState<number | 'raw' | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const containerRef = useRef<HTMLDivElement | null>(null)
+
+  const { hoveredId, pressedId, getItemHandlers, recheckHover } = useCapsulePointerHover({
+    active: vaultPicker !== null,
+    containerRef,
+    resetKey: vaultPicker?.session_id,
+  })
 
   if (!vaultPicker) return null
 
@@ -96,13 +104,22 @@ export function VaultPickerPopover({ align = 'right' }: Props) {
     }
   }
 
+  const closeHovered = hoveredId === 'close'
+  const closePressed = pressedId === 'close'
+  const rawHovered = hoveredId === 'raw'
+  const rawPressed = pressedId === 'raw'
+  const manageHovered = hoveredId === 'manage'
+  const managePressed = pressedId === 'manage'
+
   return (
     <motion.div
+      ref={containerRef}
       role="dialog"
       aria-label={isPassword ? t('vault.picker.passwordTitle') : t('vault.picker.accountTitle')}
       data-align={align}
       onPointerDown={stopPointer}
       onPointerUp={stopPointer}
+      onAnimationComplete={recheckHover}
       initial={reduceMotion ? false : { opacity: 0, y: 8, scale: 0.97 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
@@ -128,9 +145,18 @@ export function VaultPickerPopover({ align = 'right' }: Props) {
         </div>
         <button
           type="button"
+          {...getItemHandlers('close')}
+          data-hovered={closeHovered ? 'true' : undefined}
+          data-pressed={closePressed ? 'true' : undefined}
           onClick={() => void handleClose()}
           aria-label={t('common.close')}
-          className="flex h-5 w-5 items-center justify-center rounded-[5px] border-none bg-transparent text-text-tertiary hover:bg-bg-secondary hover:text-text-primary cursor-pointer transition-colors shrink-0"
+          className={`flex h-5 w-5 items-center justify-center rounded-[5px] border-none cursor-pointer transition-colors shrink-0 ${
+            closePressed
+              ? 'bg-[var(--color-popover-item-active)] text-text-primary'
+              : closeHovered
+                ? 'bg-[var(--color-popover-item-hover)] text-text-primary'
+                : 'bg-transparent text-text-tertiary hover:bg-[var(--color-popover-item-hover)] hover:text-text-primary active:bg-[var(--color-popover-item-active)]'
+          }`}
         >
           <X size={12.5} />
         </button>
@@ -151,24 +177,45 @@ export function VaultPickerPopover({ align = 'right' }: Props) {
           </p>
           <button
             type="button"
+            {...getItemHandlers('empty-add')}
+            data-hovered={hoveredId === 'empty-add' ? 'true' : undefined}
+            data-pressed={pressedId === 'empty-add' ? 'true' : undefined}
             onClick={() => void openVaultSettings()}
-            className="inline-flex items-center justify-center gap-1.5 h-7 px-3 rounded-[7px] border-none bg-accent text-on-accent text-[11.5px] font-medium cursor-pointer hover:bg-accent-hover transition-colors"
+            className={`inline-flex items-center justify-center gap-1.5 h-7 px-3 rounded-[7px] border-none text-on-accent text-[11.5px] font-medium cursor-pointer transition-[background-color,transform] duration-100 ${
+              pressedId === 'empty-add'
+                ? 'bg-accent-hover scale-[0.985]'
+                : hoveredId === 'empty-add'
+                  ? 'bg-accent-hover'
+                  : 'bg-accent hover:bg-accent-hover active:scale-[0.985]'
+            }`}
           >
             {t('vault.picker.openVaultToAdd')}
           </button>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-0.5">
+        <div onScroll={recheckHover} className="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-0.5">
           {vaultPicker.items.map((item) => {
+            const hoverKey = `item:${item.id}`
             const badgeKey = matchReasonBadgeKey(item.match_reason)
             const isFilling = busyId === item.id
+            const isHovered = hoveredId === hoverKey
+            const isPressed = pressedId === hoverKey
             return (
               <button
                 key={item.id}
                 type="button"
                 disabled={busyId !== null}
+                {...getItemHandlers(hoverKey)}
+                data-hovered={isHovered ? 'true' : undefined}
+                data-pressed={isPressed ? 'true' : undefined}
                 onClick={() => void handleSelect(item.id)}
-                className="group w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[8px] border-none bg-transparent hover:bg-[var(--color-sidebar-hover)] disabled:opacity-60 cursor-pointer text-left transition-colors"
+                className={`group w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[8px] border-none disabled:opacity-60 cursor-pointer text-left transition-[background-color,transform] duration-100 ${
+                  isPressed
+                    ? 'bg-[var(--color-popover-item-active)] scale-[0.985]'
+                    : isHovered
+                      ? 'bg-[var(--color-popover-item-hover)]'
+                      : 'bg-transparent hover:bg-[var(--color-popover-item-hover)] active:bg-[var(--color-popover-item-active)] active:scale-[0.985]'
+                }`}
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 min-w-0">
@@ -181,7 +228,11 @@ export function VaultPickerPopover({ align = 'right' }: Props) {
                       </span>
                     )}
                   </div>
-                  <div className="text-[11px] leading-[16px] text-text-tertiary truncate mt-0.5 font-mono">
+                  <div
+                    className={`text-[11px] leading-[16px] truncate mt-0.5 font-mono transition-colors ${
+                      isHovered || isPressed ? 'text-text-secondary' : 'text-text-tertiary'
+                    }`}
+                  >
                     {isPassword
                       ? item.username
                         ? `${item.username} · ••••••••`
@@ -190,7 +241,12 @@ export function VaultPickerPopover({ align = 'right' }: Props) {
                   </div>
                 </div>
                 <div className="shrink-0 flex items-center gap-1 text-text-tertiary">
-                  {isPassword && <Lock size={11} className="opacity-60" />}
+                  {isPassword && (
+                    <Lock
+                      size={11}
+                      className={isHovered || isPressed ? 'opacity-90' : 'opacity-60'}
+                    />
+                  )}
                   {isFilling ? (
                     <span className="text-[10.5px] text-text-secondary">
                       {t('vault.picker.filling')}
@@ -198,7 +254,11 @@ export function VaultPickerPopover({ align = 'right' }: Props) {
                   ) : (
                     <CornerDownLeft
                       size={12}
-                      className="opacity-0 group-hover:opacity-80 transition-opacity"
+                      className={`transition-opacity ${
+                        isHovered || isPressed
+                          ? 'opacity-90 text-text-primary'
+                          : 'opacity-0 group-hover:opacity-90'
+                      }`}
                     />
                   )}
                 </div>
@@ -213,16 +273,34 @@ export function VaultPickerPopover({ align = 'right' }: Props) {
         <button
           type="button"
           disabled={busyId !== null}
+          {...getItemHandlers('raw')}
+          data-hovered={rawHovered ? 'true' : undefined}
+          data-pressed={rawPressed ? 'true' : undefined}
           onClick={() => void handleTypeRaw()}
-          className="min-w-0 truncate rounded-[5px] border-none bg-transparent px-1.5 py-0.5 text-[11px] text-text-tertiary hover:bg-bg-secondary hover:text-text-primary cursor-pointer transition-colors disabled:opacity-50"
+          className={`min-w-0 truncate rounded-[5px] border-none px-1.5 py-0.5 text-[11px] cursor-pointer transition-colors disabled:opacity-50 ${
+            rawPressed
+              ? 'bg-[var(--color-popover-item-active)] text-text-primary'
+              : rawHovered
+                ? 'bg-[var(--color-popover-item-hover)] text-text-primary'
+                : 'bg-transparent text-text-tertiary hover:bg-[var(--color-popover-item-hover)] hover:text-text-primary active:bg-[var(--color-popover-item-active)]'
+          }`}
           title={t('vault.picker.typeOriginal', { text: vaultPicker.raw_text })}
         >
           {t('vault.picker.typeOriginal', { text: vaultPicker.raw_text })}
         </button>
         <button
           type="button"
+          {...getItemHandlers('manage')}
+          data-hovered={manageHovered ? 'true' : undefined}
+          data-pressed={managePressed ? 'true' : undefined}
           onClick={() => void openVaultSettings()}
-          className="shrink-0 inline-flex items-center gap-1 rounded-[5px] border-none bg-transparent px-1.5 py-0.5 text-[11px] text-text-tertiary hover:bg-bg-secondary hover:text-text-primary cursor-pointer transition-colors"
+          className={`shrink-0 inline-flex items-center gap-1 rounded-[5px] border-none px-1.5 py-0.5 text-[11px] cursor-pointer transition-colors ${
+            managePressed
+              ? 'bg-[var(--color-popover-item-active)] text-text-primary'
+              : manageHovered
+                ? 'bg-[var(--color-popover-item-hover)] text-text-primary'
+                : 'bg-transparent text-text-tertiary hover:bg-[var(--color-popover-item-hover)] hover:text-text-primary active:bg-[var(--color-popover-item-active)]'
+          }`}
         >
           <Settings2 size={11} />
           {t('vault.picker.manage')}
